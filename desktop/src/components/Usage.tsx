@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ProviderIcon } from "./common";
 import { ago, levelOf, live, remaining, resetClock, resetIn, tightest, useUsage, type ProviderUsage, type UsageMap } from "../lib/usage";
@@ -8,26 +8,34 @@ const NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", a
 
 /** Compact chips for the sidebar: provider icon + remaining % of the tightest window; hover shows every window. */
 export function UsageChips({ open }: { open: (provider: string) => void }) {
-  const { usage, now } = useUsage();
+  const { usage, now, loading, refresh } = useUsage();
   const [tip, setTip] = useState<{ id: string; x: number; y: number } | null>(null);
+  // The card stays open while the pointer travels from the chip into it, so its Refresh button can be pressed.
+  const closeTimer = useRef<number | undefined>(undefined);
+  const keep = () => window.clearTimeout(closeTimer.current);
+  const hide = () => { keep(); closeTimer.current = window.setTimeout(() => setTip(null), 220); };
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
   const items = Object.values(usage).filter(u => u.windows.length).map(u => ({ ...u, windows: u.windows.map(w => live(w, now)) }));
   if (!items.length) return null;
-  const show = (id: string, el: HTMLElement) => { const r = el.getBoundingClientRect(); setTip({ id, x: Math.max(8, Math.min(r.left, window.innerWidth - 348)), y: r.bottom + 6 }); };
+  const show = (id: string, el: HTMLElement) => { keep(); const r = el.getBoundingClientRect(); setTip({ id, x: Math.max(8, Math.min(r.left, window.innerWidth - 348)), y: r.bottom + 4 }); };
   const shown = tip && items.find(u => u.provider === tip.id);
-  return <div className="usage-bar" role="group" aria-label="Usage limits" onMouseLeave={() => setTip(null)}>
+  const busy = !!(shown && loading[shown.provider]);
+  return <div className="usage-bar" role="group" aria-label="Usage limits" onMouseLeave={hide}>
     {items.map(u => {
       // Same number as the tooltip: % used of the tightest window.
       const w = tightest(u)!; const left = remaining(w), used = Math.round(w.usedPercent);
       return <button type="button" key={u.provider} className={`usage-chip ${levelOf(left)}${u.stale ? " stale" : ""}`} data-provider={u.provider}
         aria-label={`${NAMES[u.provider] || u.provider}: ${used}% used, ${w.label}. Open in Providers`}
-        onMouseEnter={e => show(u.provider, e.currentTarget)} onFocus={e => show(u.provider, e.currentTarget)} onBlur={() => setTip(null)} onClick={() => open(u.provider)}>
+        onMouseEnter={e => show(u.provider, e.currentTarget)} onFocus={e => show(u.provider, e.currentTarget)} onBlur={hide} onClick={() => open(u.provider)}>
         <ProviderIcon className="usage-icon" provider={u.provider} alt="" /><span>{used}%</span>
       </button>;
     })}
     {/* Rendered on <body>: a panel with backdrop-filter (Frosted Glass) becomes the containing block of position:fixed
         children, which pushed the tooltip off screen and clipped it. */}
-    {tip && shown && createPortal(<div className="usage-tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
-      <div className="usage-tip-title"><ProviderIcon className="usage-icon" provider={shown.provider} alt="" /><b>{NAMES[shown.provider] || shown.provider}</b><span className="grow" />{shown.plan && <small>{shown.plan}</small>}</div>
+    {tip && shown && createPortal(<div className="usage-tip" role="dialog" aria-label={`${NAMES[shown.provider] || shown.provider} usage`} style={{ left: tip.x, top: tip.y }} onMouseEnter={keep} onMouseLeave={hide} onFocus={keep} onBlur={hide}>
+      <div className="usage-tip-title"><ProviderIcon className="usage-icon" provider={shown.provider} alt="" /><b>{NAMES[shown.provider] || shown.provider}</b><span className="grow" />{shown.plan && <small>{shown.plan}</small>}
+        <button type="button" className="button secondary usage-refresh" disabled={busy} onClick={() => void refresh(shown.provider)}
+          title={shown.provider === "antigravity" ? "Read the Antigravity limit now. It costs one model turn." : "Read the limit now"}>{busy ? "Refreshing…" : "Refresh"}</button></div>
       {shown.windows.map(w => { const left = remaining(w), level = levelOf(left); return <div className={`usage-tip-row ${level}`} key={w.id}>
         <span>{w.label}</span><b>{Math.round(w.usedPercent)}% used</b>
         <div className={`usage-meter ${level}`}><i style={{ width: `${Math.min(100, w.usedPercent)}%` }} /></div>

@@ -195,6 +195,7 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(-
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .rail-item svg { width: 18px; height: 18px; }
+.rail-item .rail-tool-icon { width: 18px; height: 18px; object-fit: contain; border-radius: 4px; }
 .rail-item .rail-color { width: 20px; height: 20px; }
 .rail-item:hover:not(:disabled) { color: var(--text); background: var(--hover); }
 .rail-item.active { color: var(--text-on-primary); background: var(--primary); }
@@ -445,7 +446,12 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .recipient svg { position: absolute; right: 6px; pointer-events: none; color: var(--text-3); width: 12px; }
 .send, .stop { height: 28px; }
 .stop { animation: pop var(--dur) var(--ease-out); }
-.composer-working { margin-right: 4px; animation: fade var(--dur) var(--ease-out); }
+.composer-working { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--text-2); }
+.composer-status { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.composer-status > div { min-height: 0; overflow: hidden; display: flex; align-items: center; gap: 10px; }
+.composer-status.on { grid-template-rows: 1fr; opacity: 1; }
+.composer-status > div > * { margin-top: 6px; }
+.composer-status .stop { animation: none; }
 .composer-working .status i { animation: pulse 1.2s var(--ease-in-out) infinite; }
 .drop-hint { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; border-radius: var(--radius-lg); background: var(--surface); color: var(--text-2); }
 .attachment-list { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin-bottom: 8px; }

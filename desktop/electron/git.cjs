@@ -14,8 +14,18 @@ async function repos(workspace) {
   return names.map(n => ({ dir: path.join(workspace, n), prefix: n + '/' }));
 }
 
-function lines(file) {
-  try { const st = fs.statSync(file); if (!st.isFile() || st.size > 2 << 20) return 0; const t = fs.readFileSync(file, 'utf8'); if (t.includes('\0')) return 0; return t ? t.split('\n').length - (t.endsWith('\n') ? 1 : 0) : 0; } catch { return 0; }
+// Line counts of untracked files, read off the main thread and kept per mtime+size: the side panel asks every 5 s,
+// and reading hundreds of new files synchronously on each poll froze the whole app while agents were writing them.
+const lineCache = new Map();
+async function lines(file) {
+  try {
+    const st = await fs.promises.stat(file); if (!st.isFile() || st.size > 2 << 20) return 0;
+    const key = st.mtimeMs + ':' + st.size, hit = lineCache.get(file); if (hit && hit.key === key) return hit.n;
+    const buf = await fs.promises.readFile(file);
+    let n = 0; if (buf.includes(0)) n = 0; else { for (let i = 0; i < buf.length; i++) if (buf[i] === 10) n++; if (buf.length && buf[buf.length - 1] !== 10) n++; }
+    if (lineCache.size > 5000) lineCache.clear();
+    lineCache.set(file, { key, n }); return n;
+  } catch { return 0; }
 }
 
 async function changes(workspace) {
@@ -37,7 +47,7 @@ async function changes(workspace) {
       const e = entries[i]; if (e.length < 4) continue;
       const code = e.slice(0, 2), file = e.slice(3);
       if (code[0] === 'R' || code[0] === 'C') i++; // next entry is the old path
-      const s = stats.get(file) || (code === '??' ? { add: lines(path.join(r.dir, file)), del: 0 } : { add: 0, del: 0 });
+      const s = stats.get(file) || (code === '??' ? { add: await lines(path.join(r.dir, file)), del: 0 } : { add: 0, del: 0 });
       out.push({ path: r.prefix + file, add: s.add, del: s.del, status: code === '??' ? 'new' : code.includes('D') ? 'deleted' : 'modified' });
       if (out.length >= 500) return out;
     }
