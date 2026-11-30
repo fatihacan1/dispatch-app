@@ -7,6 +7,7 @@ import { afterFirstPaint, hideBoot, setBootStatus, waitForResponsive } from "../
 import { ThemeSettings } from "../theme/ThemeSettings";
 import { useThemeId } from "../theme/theme";
 import { PixelBeam } from "../components/PixelBeam";
+import { PixelWave } from "../components/PixelWave";
 import { UsageChips } from "../components/Usage";
 import { Dictation, joinSpoken } from "../voice/dictation";
 import { Visualizer } from "../voice/Visualizer";
@@ -1245,7 +1246,7 @@ export function App() {
                 onDragOver={e => { const types = Array.from(e.dataTransfer.types); if (types.includes("application/x-dispatch-path")) { e.preventDefault(); e.dataTransfer.dropEffect = "link"; return; } if (types.includes("Files")) { e.preventDefault(); setDraggingFiles(true); } }}
                 onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDraggingFiles(false); }}
                 onDrop={e => { e.preventDefault(); setDraggingFiles(false); if (archive || sending) return; const path = e.dataTransfer.getData("application/x-dispatch-path"); if (path) insertPath(path); else addFiles(e.dataTransfer.files); }}>
-                {themeId === "courier" && <div className="pixel-beam-clip"><PixelBeam state={voice === "on" ? "listening" : working[selected] ? "working" : "idle"} analyser={voiceAnalyser} /></div>}
+                {themeId === "courier" && <div className="pixel-beam-clip">{/* Mic on: the pixel wave follows your voice. Agent working (Stop shown): the RGB snake runs round the box. */}<PixelWave state={voice === "on" ? "listening" : "idle"} analyser={voiceAnalyser} /><PixelBeam state={voice !== "on" && working[selected] ? "working" : "idle"} /></div>}
                 {mode === "chat" && !atBottom && <button type="button" className="jump-bottom" aria-label="Scroll to the latest message" title="Latest message" onClick={() => toBottom(true)}><ArrowDownIcon aria-hidden="true" /></button>}
                 {draggingFiles && <div className="drop-hint">Drop files to attach</div>}
                 {mention && !archive && <MentionMenu items={mentionList} index={Math.min(mention.index, Math.max(0, mentionList.length - 1))} query={mention.query} loading={mentionAll.loading} pick={pickMention} hover={i => setMention(v => v && { ...v, index: i })} />}

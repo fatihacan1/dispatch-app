@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 /**
  * 1px RGB snake running continuously around the rounded-rect border of the composer box
- * while an agent is working or the mic is listening. Idle: nothing is drawn and the loop sleeps.
+ * while an agent is working (the mic has its own pixel wave, PixelWave). Idle: nothing is drawn and the loop sleeps.
  */
 export type BeamState = "idle" | "listening" | "working";
 
