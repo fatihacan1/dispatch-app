@@ -7,6 +7,7 @@ import { ask } from "../components/ask";
 import { UsageDetails } from "../components/Usage";
 import { useUsage } from "../lib/usage";
 import type { Account } from "../lib/types";
+import "./providers.css";
 
 const SUPPORTS_USAGE = ["claude", "codex", "antigravity"];
 const MULTI_ACCOUNT_PROVIDERS = ["claude", "codex"];
@@ -21,8 +22,10 @@ const VERB: Record<string, string> = { update: "Updating", install: "Installing"
 export function Providers({ focus = "" }: { focus?: string }) {
   const [rows, setRows] = useState<Status[]>([]);
   const { usage, loading: usageLoading, refresh: refreshUsage, now } = useUsage();
-  const [details, setDetails] = useState<Record<string, boolean>>(focus ? { [focus]: true } : {});
-  useEffect(() => { if (!focus) return; setDetails(d => ({ ...d, [focus]: true })); setTimeout(() => document.querySelector(`[data-prov="${focus}"]`)?.scrollIntoView({ block: "nearest" }), 120); }, [focus]);
+  const [sel, setSel] = useState(focus);
+  useEffect(() => { if (!focus) return; setSel(focus); setTimeout(() => document.querySelector(`[data-prov="${focus}"]`)?.scrollIntoView({ block: "nearest" }), 120); }, [focus]);
+  // Nothing chosen yet: the first installed provider opens.
+  useEffect(() => { if (!sel && rows.length) setSel((rows.find(r => r.installed) || rows[0]).id); }, [rows, sel]);
   const [localFormOpen, setLocalFormOpen] = useState(false);
   const [local, setLocal] = useState<{ baseURL: string; model: string; name: string; icon: string; apiKey?: string; hasKey?: boolean; clearKey?: boolean }>({ baseURL: "http://127.0.0.1:8080/v1", model: "local-qwen", name: "", icon: "default" });
   const [localStatus, setLocalStatus] = useState("");
@@ -280,45 +283,54 @@ export function Providers({ focus = "" }: { focus?: string }) {
         <section className="local-provider"><div className="local-provider-head"><div><h2>Custom AI</h2><p>Any OpenAI-compatible server through OpenCode: a local one (llama.cpp, LM Studio, Ollama) or a hosted one with an API key (EVREN, OpenRouter, Groq…). Saved for all workspaces.</p></div></div><div className="local-provider-fields"><label>Provider name<input aria-label="Local provider name" value={local.name || ""} onChange={e => setLocal(v => ({ ...v, name: e.target.value }))} placeholder="Ornith" /></label><label>Server URL<input aria-label="Local server URL" value={local.baseURL} onChange={e => setLocal(v => ({ ...v, baseURL: e.target.value }))} placeholder="http://127.0.0.1:8080/v1 or https://…/v1" /></label><label>API key<input aria-label="API key" type="password" autoComplete="off" value={local.apiKey || ""} onChange={e => setLocal(v => ({ ...v, apiKey: e.target.value, clearKey: false }))} placeholder={local.hasKey && !local.clearKey ? "Saved · leave empty to keep" : "Only for hosted servers"} /></label><label>Model ID<input aria-label="Local model ID" value={local.model} onChange={e => setLocal(v => ({ ...v, model: e.target.value }))} placeholder="local-qwen" /></label></div><div className="local-icon-row"><span>Icon</span><div className="icon-picker-wrap" ref={pickerRef}><button type="button" className="icon-picker-trigger" aria-label="Choose icon" aria-expanded={iconPicker} onClick={() => { setIconPicker(v => !v); setIconSearch(""); }}><img src={iconSource} alt="" /><span>{selectedIcon?.label || "Custom"}</span><ChevronDownIcon aria-hidden="true" /></button>{iconPicker && <div className="icon-picker-panel" role="dialog" aria-label="Choose icon"><input autoFocus aria-label="Search icons" placeholder="Search icons…" value={iconSearch} onChange={e => setIconSearch(e.target.value)} /><div className="icon-picker-grid">{localIcons.filter(icon => icon.label.toLowerCase().includes(iconSearch.trim().toLowerCase())).map(icon => <button type="button" key={icon.id} title={icon.label} aria-label={icon.label} aria-pressed={local.icon === icon.id} className="icon-picker-item" onClick={() => { setLocal(v => ({ ...v, icon: icon.id })); setIconPicker(false); }}><img src={icon.src} alt="" /></button>)}{!localIcons.some(icon => icon.label.toLowerCase().includes(iconSearch.trim().toLowerCase())) && <p>No icons found.</p>}</div><button type="button" className="icon-picker-upload" onClick={() => void chooseIcon()}><FolderIcon aria-hidden="true" />Choose</button></div>}</div></div><div className="local-provider-actions"><Button className="primary" onClick={() => void saveLocal()}>Save provider</Button><Button className="secondary" disabled={localBusy} onClick={() => void testLocal()}>{localBusy ? "Checking…" : "Test connection"}</Button>{localStatus && <span role="status">{localStatus}</span>}</div>{savedNotice && <div className="local-save-notice" role="status"><span><strong>Saved globally</strong><small>This provider is available in every workspace. API keys are stored encrypted on this computer.</small></span><button type="button" className="icon-button" aria-label="Dismiss notification" onClick={() => setSavedNotice(false)}><XMarkIcon /></button></div>}{!localAvailable && <p className="local-provider-notice" role="status">Quit and restart Dispatch to enable Local AI settings. Closing the window may leave it running in the system tray.</p>}{detectedModels.length > 0 && <div className="local-models"><span className="local-models-label">Detected</span>{detectedModels.map(model => <button type="button" className={"local-model-choice " + (local.model === model ? "selected" : "")} aria-pressed={local.model === model} key={model} onClick={() => { setLocal(v => ({ ...v, model })); setLocalStatus("Model selected. Save to apply."); }}>{model}</button>)}</div>}</section>
         </div></div>
 
-        {rows.map(p => {
-          const [label, tone]: [string, Tone] = p.auth === "checking" || busy[p.id] ? ["Checking…", "idle"] as [string, Tone] : CHIP[p.auth] || ["Unknown", "idle"] as [string, Tone];
-          return (
-            <div className="prov-row prov-wrap" key={p.id} data-prov={p.id}>
+        {/* Rack on the left (one pass card per provider), the chosen one opens in the focus panel on the right. */}
+        <div className="prov-split">
+        <div className="prov-rack" role="tablist" aria-label="Providers">
+          {rows.map((p, i) => {
+            const [label, tone]: [string, Tone] = p.auth === "checking" || busy[p.id] ? ["Checking…", "idle"] as [string, Tone] : CHIP[p.auth] || ["Unknown", "idle"] as [string, Tone];
+            const u = usage[p.id]; const w = u?.windows?.length ? u.windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)) : null;
+            return <button type="button" role="tab" aria-selected={sel === p.id} key={p.id} data-prov={p.id} className={"prov-card" + (sel === p.id ? " on" : "") + (p.installed ? "" : " off")} style={{ animationDelay: `${i * 45}ms` }} onClick={() => setSel(p.id)}>
               <img className="prov-icon" src={`./providers/${p.id}.svg`} alt="" />
-              <div className="prov-main">
-                <div className="prov-title"><b>{p.name}</b><StatusDot tone={tone} label={label} /></div>
-                <small>{p.installed ? [p.version && `v${p.version}`, p.detail].filter(Boolean).join(" · ") || "Installed" : "Not found on this computer"}
+              <span className="prov-card-text"><b>{p.name}</b><StatusDot tone={tone} label={label} /></span>
+              {w && <span className="prov-card-leds" aria-label={`${Math.round(w.usedPercent)}% used`}>{Array.from({ length: 10 }, (_, k) => <i key={k} className={k < Math.round(w.usedPercent / 10) ? "on" : ""} />)}</span>}
+            </button>;
+          })}
+        </div>
+        {(() => {
+          const p = rows.find(r => r.id === sel) || rows[0]; if (!p) return null;
+          const [label, tone]: [string, Tone] = p.auth === "checking" || busy[p.id] ? ["Checking…", "idle"] as [string, Tone] : CHIP[p.auth] || ["Unknown", "idle"] as [string, Tone];
+          const u = usage[p.id]; const w = u?.windows?.length ? u.windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)) : null;
+          return <section className="prov-focus" key={p.id} data-prov-focus={p.id} aria-label={p.name}>
+            <header className="prov-focus-head">
+              <img className="prov-focus-icon" src={`./providers/${p.id}.svg`} alt="" />
+              <div><h2>{p.name}</h2>
+                <p><StatusDot tone={tone} label={label} /><span>{p.installed ? [p.version && `v${p.version}`, p.detail].filter(Boolean).join(" · ") || "Installed" : "Not found on this computer"}</span>
                   {p.update === "current" && <span className="prov-upd"> · Up to date</span>}
-                  {p.update === "available" && <span className="prov-upd new"> · Update available v{p.latest}</span>}
-                </small>
-                {p.installed && p.models && p.models.length > 0 && (
-                  <div className="prov-models">
-                    {p.models.slice(0, 5).map(m => <span key={m}>{m}</span>)}
-                    {p.models.length > 5 && <span className="more">+{p.models.length - 5}</span>}
-                  </div>
-                )}
-              </div>
-              <div className="prov-actions">
-                {!p.installed && p.auth !== "checking" && <Button className="primary" onClick={() => act(p.id, "install")}>Install</Button>}
-                {p.installed && p.auth === "signed-out" && <Button className="primary" onClick={() => act(p.id, "login")}>Sign in</Button>}
-                {p.installed && p.auth === "unknown" && <Button className="secondary" onClick={() => act(p.id, "login")}>Open to sign in</Button>}
-                {p.installed && p.auth === "signed-in" && p.canLogout && <Button className="ghost" onClick={() => act(p.id, "logout")}>Sign out</Button>}
-                {p.canRepair && <Button className="primary" onClick={() => act(p.id, "repair")}>Repair</Button>}
-                {p.update === "available" && <Button className="primary" onClick={() => act(p.id, "update")}>Update</Button>}
-                {p.update === "manual" && <Button className="ghost" onClick={() => act(p.id, "update")}>Check for updates</Button>}
-                {p.installed && <Button className="secondary" onClick={() => refreshModels(p.id)} disabled={busy[p.id]}>Refresh models</Button>}
-                {p.installed && SUPPORTS_USAGE.includes(p.id) && <Button className="secondary" aria-expanded={!!details[p.id]} onClick={() => setDetails(d => ({ ...d, [p.id]: !d[p.id] }))}>{details[p.id] ? "Hide details" : "Show details"}</Button>}
-                {p.installed && MULTI_ACCOUNT_PROVIDERS.includes(p.id) && (
-                  <Button className="secondary" onClick={() => openAccountModal(p.id)}>
-                    Switch account · {(accounts[p.id]?.find(a => a.active)?.label) || "Default"}
-                  </Button>
-                )}
-                {p.installed && <Button className="danger-ghost" title="Uninstall" onClick={() => act(p.id, "uninstall")}>Uninstall</Button>}
-              </div>
-              {p.installed && details[p.id] && <UsageDetails u={usage[p.id]} now={now} loading={usageLoading[p.id]} refresh={() => void refreshUsage(p.id)} manual={p.id === "antigravity"} />}
+                  {p.update === "available" && <span className="prov-upd new"> · Update available v{p.latest}</span>}</p></div>
+              {w && <div className="prov-flap" aria-label={`${Math.round(w.usedPercent)}% used, ${w.label}`}>
+                <span className="prov-flap-digits">{String(Math.round(w.usedPercent)).padStart(2, "0").split("").map((d, k) => <span key={k} className="flap" style={{ animationDelay: `${120 + k * 90}ms` }}><span>{d}</span></span>)}<span className="flap pct"><span>%</span></span></span>
+                <small>used · {w.label}</small>
+              </div>}
+            </header>
+            <div className="prov-actions">
+              {!p.installed && p.auth !== "checking" && <Button className="primary" onClick={() => act(p.id, "install")}>Install</Button>}
+              {p.installed && p.auth === "signed-out" && <Button className="primary" onClick={() => act(p.id, "login")}>Sign in</Button>}
+              {p.installed && p.auth === "unknown" && <Button className="secondary" onClick={() => act(p.id, "login")}>Open to sign in</Button>}
+              {p.canRepair && <Button className="primary" onClick={() => act(p.id, "repair")}>Repair</Button>}
+              {p.update === "available" && <Button className="primary" onClick={() => act(p.id, "update")}>Update</Button>}
+              {p.update === "manual" && <Button className="ghost" onClick={() => act(p.id, "update")}>Check for updates</Button>}
+              {p.installed && <Button className="secondary" onClick={() => refreshModels(p.id)} disabled={busy[p.id]}>Refresh models</Button>}
+              {p.installed && MULTI_ACCOUNT_PROVIDERS.includes(p.id) && <Button className="secondary" onClick={() => openAccountModal(p.id)}>Switch account · {(accounts[p.id]?.find(a => a.active)?.label) || "Default"}</Button>}
+              <span className="grow" />
+              {p.installed && p.auth === "signed-in" && p.canLogout && <Button className="ghost" onClick={() => act(p.id, "logout")}>Sign out</Button>}
+              {p.installed && <Button className="danger-ghost" title="Uninstall" onClick={() => act(p.id, "uninstall")}>Uninstall</Button>}
             </div>
-          );
-        })}
+            {p.installed && SUPPORTS_USAGE.includes(p.id) && <div className="prov-block"><h3>Usage</h3><UsageDetails u={usage[p.id]} now={now} loading={usageLoading[p.id]} refresh={() => void refreshUsage(p.id)} manual={p.id === "antigravity"} /></div>}
+            {p.installed && p.models && p.models.length > 0 && <div className="prov-block"><h3>Models <small>{p.models.length}</small></h3><div className="prov-models">{p.models.map((m, k) => <span key={m} style={{ animationDelay: `${180 + k * 25}ms` }}>{m}</span>)}</div></div>}
+            {!p.installed && <p className="prov-empty">{p.name} is not on this computer yet. Install it here; Dispatch finds it on the PATH afterwards.</p>}
+          </section>;
+        })()}
+        </div>
         {localItems.map(item => <div className="prov-row local-saved-row" key={item.model}><img className="prov-icon" src={item.icon?.startsWith("data:image/png;") ? item.icon : localIcons.find(icon => icon.id === item.icon)?.src || "./providers/local.svg"} alt="" /><div className="prov-main"><div className="prov-title"><b>{item.name || item.model}</b><span className="tag">{/^http:/.test(item.baseURL) ? "Local" : "Remote"}</span>{item.hasKey && <span className="tag">Key</span>}</div><small>{item.model} · {item.baseURL}</small></div><div className="prov-actions"><Button className="secondary" onClick={() => { setLocal({ ...item, apiKey: "", clearKey: false }); setSavedNotice(false); setLocalFormOpen(true); document.querySelector('.prov-list')?.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</Button><Button className="danger-ghost" aria-label={`Remove ${item.model}`} onClick={() => setDeletingLocal(item.model)}>Remove</Button></div></div>)}
 
       </div>

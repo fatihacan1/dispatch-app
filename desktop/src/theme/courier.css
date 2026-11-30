@@ -14,6 +14,8 @@
   padding: 0 var(--gutter);
 }
 :root[data-theme="courier"] .topbar { border-bottom: 0; background: transparent; padding: 0 0 0 4px; gap: 12px; }
+/* Windows draws its min / max / close buttons over the top right: keep Search clear of them */
+:root[data-theme="courier"].os-win .topbar, :root[data-theme="courier"] .os-win .topbar { padding-right: calc(150px / var(--zoom, 1)); }
 :root[data-theme="courier"] .brand strong { font: 700 20px/1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; }
 :root[data-theme="courier"] .brand img { width: 24px; height: 24px; border-radius: 7px; }
 :root[data-theme="courier"] .search-trigger { width: 240px; height: 34px; border: 0; border-radius: 999px; background: var(--surface); }
@@ -23,7 +25,7 @@
 
 /* Rail: a floating pill with big icons and labels */
 :root[data-theme="courier"] .rail {
-  border: 0; border-radius: 26px; background: var(--surface); padding: 8px; gap: 2px; margin-bottom: var(--gutter);
+  border: 0; border-radius: 26px; background: var(--surface); padding: 8px; gap: 2px; margin-bottom: 0;
   scrollbar-width: none;
 }
 :root[data-theme="courier"] .rail::-webkit-scrollbar { display: none; }
@@ -45,15 +47,18 @@
 
 /* Main column and the right sidebar sit in rounded panels */
 :root[data-theme="courier"] .main { min-width: 0; }
-:root[data-theme="courier"] .view { border-radius: var(--radius-lg); overflow: hidden; margin-bottom: var(--gutter); }
-:root[data-theme="courier"] .sidebar { border: 0; background: transparent; margin-bottom: var(--gutter); }
-:root[data-theme="courier"] .side-panes { gap: var(--gutter); }
+:root[data-theme="courier"] .view { border-radius: var(--radius-lg); overflow: hidden; margin-bottom: 0; }
+:root[data-theme="courier"] .sidebar { border: 0; background: transparent; margin-bottom: 0; }
+:root[data-theme="courier"] .side-panes { gap: 0; }
 :root[data-theme="courier"] .side-section,
 :root[data-theme="courier"] .side-files { border: 0; border-radius: var(--radius-lg); background: var(--surface); padding: 14px 16px 16px; }
 :root[data-theme="courier"] .side-toggle { font: 700 17px/1 var(--font-display); letter-spacing: .06em; color: var(--text); height: 30px; }
 :root[data-theme="courier"] .side-toggle:hover { color: var(--text); }
 :root[data-theme="courier"] .side-meta { font-size: 11px; }
-:root[data-theme="courier"] .side-sash { opacity: 0; }
+:root[data-theme="courier"] .side-sash { height: 10px; background: transparent; box-shadow: none; }
+:root[data-theme="courier"] .side-sash:not(.idle):hover, :root[data-theme="courier"] .side-sash.dragging { background: transparent; box-shadow: none; }
+:root[data-theme="courier"] .side-sash::before { content: ""; position: absolute; left: 40%; right: 40%; top: 4px; height: 2px; border-radius: 1px; background: transparent; transition: background var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .side-sash:not(.idle):hover::before, :root[data-theme="courier"] .side-sash.dragging::before { background: var(--line-strong); }
 
 /* Changes / Outputs / Terminals: a pill segment */
 :root[data-theme="courier"] .side-tabs { border: 0; padding: 3px; gap: 2px; border-radius: 999px; background: var(--bg); margin-bottom: 12px; }
@@ -99,7 +104,7 @@
 :root[data-theme="courier"] .feed li { grid-template-columns: 46px 1fr; gap: 10px; }
 
 /* ---------- Bottom bar: servers + version ---------- */
-:root[data-theme="courier"] .rail-servers { border: 0; background: transparent; padding: 0 0 10px 4px; gap: 8px; min-height: 44px; }
+:root[data-theme="courier"] .rail-servers { border: 0; background: transparent; padding: 8px 0 8px 4px; gap: 8px; min-height: 0; }
 :root[data-theme="courier"] .rail-servers-label { font: 700 13px var(--font-display); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); margin-right: 4px; }
 :root[data-theme="courier"] .rail-server { height: 30px; padding: 0 12px 0 4px; border-radius: 999px; background: var(--surface); }
 :root[data-theme="courier"] .rail-server:hover { background: var(--raised); }
@@ -132,7 +137,7 @@
 :root[data-theme="courier"] .toast { border-radius: 18px; }
 
 /* ---------- Pages: big condensed titles, generous padding ---------- */
-:root[data-theme="courier"] .page { padding: 28px 32px; background: var(--surface); }
+:root[data-theme="courier"] .page { background: var(--surface); }
 :root[data-theme="courier"] .page h1 { font: 700 44px/.95 var(--font-display); letter-spacing: .005em; text-transform: uppercase; }
 :root[data-theme="courier"] .page h2 { font: 700 20px/1.1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; }
 :root[data-theme="courier"] .label { font: 700 13px var(--font-display); letter-spacing: .08em; }
@@ -225,7 +230,7 @@
 
 /* Pages rendered straight into main (Home, Servers…) get the same rounded panel */
 :root[data-theme="courier"] .main > .page, :root[data-theme="courier"] .main > .view > .page { border-radius: var(--radius-lg); }
-:root[data-theme="courier"] .main > .page { margin-bottom: var(--gutter); }
+:root[data-theme="courier"] .main > .page { margin-bottom: 0; }
 /* Composer bits */
 :root[data-theme="courier"] .recipient select { background: transparent; border: 0; }
 :root[data-theme="courier"] .composer-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -237,7 +242,7 @@
 :root[data-theme="courier"] input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 :root[data-theme="courier"] input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 999px; }
 /* List columns inside pages: a tonal well instead of a 1px divider */
-:root[data-theme="courier"] .threads, :root[data-theme="courier"] .tpl-list, :root[data-theme="courier"] .server-list { border-right: 0; background: var(--raised); border-radius: 18px; margin: 12px 0 12px 12px; }
+:root[data-theme="courier"] .threads, :root[data-theme="courier"] .tpl-list, :root[data-theme="courier"] .server-list { border-right: 0; background: var(--raised); border-radius: 18px; margin: 12px 0 12px 12px; align-self: stretch; }
 :root[data-theme="courier"] .mem-list { border-right: 0; background: var(--raised); border-radius: 18px; padding: 10px; margin-right: 16px; }
 /* Disabled buttons: quiet, readable */
 :root[data-theme="courier"] .button:disabled { opacity: 1; background: var(--raised); color: var(--text-3); }
@@ -268,3 +273,77 @@
 :root[data-theme="courier"] .tpl-list-head .tpl-tabs { flex: 1 1 auto; min-width: 0; margin-left: 0; }
 :root[data-theme="courier"] .tpl-list-head .tpl-tabs .tab { padding: 0 6px; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 :root[data-theme="courier"] .tpl-list-head > :not(.tpl-tabs) { flex: none; }
+
+/* Sub-tabs (Team/Tasks/Messages, Tools/Plugins, Templates/Skills/Memory) and the page under them are one panel: no seam */
+:root[data-theme="courier"] .main > .view > .page-switch + .page { border-radius: 0; }
+:root[data-theme="courier"] .page-switch { border-bottom: 0; box-shadow: none; }
+
+/* ---------- Overview > Team: a wall of agent monitors ---------- */
+:root[data-theme="courier"] .overview { padding: 16px; background: var(--surface); }
+:root[data-theme="courier"] .tile-grid { gap: 14px; }
+:root[data-theme="courier"] .tile {
+  border: 0; border-radius: 22px; background: var(--term-bg); box-shadow: inset 0 0 0 1px var(--line);
+  animation: courier-tile var(--dur-slow) var(--ease-out) both;
+  transition: transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+:root[data-theme="courier"] .tile:nth-child(2) { animation-delay: 70ms; } :root[data-theme="courier"] .tile:nth-child(3) { animation-delay: 140ms; } :root[data-theme="courier"] .tile:nth-child(n+4) { animation-delay: 210ms; }
+@keyframes courier-tile { from { opacity: 0; transform: translateY(16px) scale(.985); } }
+:root[data-theme="courier"] .tile:hover { transform: translateY(-3px); box-shadow: inset 0 0 0 1px var(--line-strong), 0 22px 50px rgba(0, 0, 0, .45); }
+/* A working agent's monitor breathes with a soft white ring */
+:root[data-theme="courier"] .tile:has(.status-working) { animation: courier-tile var(--dur-slow) var(--ease-out) both, courier-live 2.4s ease-in-out 600ms infinite; }
+@keyframes courier-live { 50% { box-shadow: inset 0 0 0 1.5px rgba(245, 245, 247, .55); } }
+:root[data-theme="courier"] .tile-head { height: 50px; padding: 0 10px 0 16px; border: 0; background: var(--raised); }
+:root[data-theme="courier"] .tile-head .agent-id b, :root[data-theme="courier"] .tile-head b { font: 700 19px/1 var(--font-display); letter-spacing: .05em; text-transform: uppercase; }
+:root[data-theme="courier"] .tile .terminal { padding: 12px 0 12px 16px; }
+
+/* ---------- Overview > Tasks: columns are folder-tab stacks (R08) ---------- */
+:root[data-theme="courier"] .task-board { gap: 14px; padding: 8px 24px 24px; }
+:root[data-theme="courier"] .task-col { border: 0; border-radius: 22px; background: var(--raised); }
+:root[data-theme="courier"] .task-col-head { padding: 16px 16px 10px; font: 700 17px/1 var(--font-display); letter-spacing: .06em; text-transform: uppercase; }
+:root[data-theme="courier"] .task-card { border: 0; border-radius: 14px; padding: 12px 14px; background: var(--bg); transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out); animation: courier-tile var(--dur) var(--ease-out) both; }
+:root[data-theme="courier"] .task-card:hover { transform: translateY(-2px); background: var(--hover); }
+
+/* ---------- Settings: sticky section index on the left, rows on the right (R07) ---------- */
+:root[data-theme="courier"] .page.settings { max-width: none; padding: 32px max(40px, calc((100% - 1000px) / 2)); }
+:root[data-theme="courier"] .settings-group { display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 32px; margin-bottom: 36px; animation: courier-in var(--dur-slow) var(--ease-out) both; }
+:root[data-theme="courier"] .settings-group > .label, :root[data-theme="courier"] .settings-group > h2 { grid-column: 1; grid-row: 1 / span 40; align-self: start; position: sticky; top: 0; padding-top: 16px; font: 700 24px/1 var(--font-display); letter-spacing: .04em; color: var(--text); }
+:root[data-theme="courier"] .settings-group > :not(.label):not(h2) { grid-column: 2; }
+:root[data-theme="courier"] .setting-row { border-bottom-color: var(--line); }
+
+/* ---------- Search palette: big type, results rise in ---------- */
+:root[data-theme="courier"] .palette { max-width: 620px; background: var(--raised); }
+:root[data-theme="courier"] .palette-input { border: 0; padding: 4px 12px; border-radius: 16px; background: var(--bg); }
+:root[data-theme="courier"] .palette-input input { height: 52px; font: 600 22px var(--font-ui); background: transparent; border: 0; }
+:root[data-theme="courier"] .palette-list > * { animation: courier-row var(--dur) var(--ease-out) both; }
+:root[data-theme="courier"] .palette-list > :nth-child(2) { animation-delay: 25ms; } :root[data-theme="courier"] .palette-list > :nth-child(3) { animation-delay: 50ms; } :root[data-theme="courier"] .palette-list > :nth-child(4) { animation-delay: 75ms; } :root[data-theme="courier"] .palette-list > :nth-child(n+5) { animation-delay: 100ms; }
+@keyframes courier-row { from { opacity: 0; transform: translateY(6px); } }
+:root[data-theme="courier"] .palette-list .menu-item, :root[data-theme="courier"] .palette-list button { border-radius: 12px; min-height: 40px; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="courier"] .tile, :root[data-theme="courier"] .task-card, :root[data-theme="courier"] .settings-group, :root[data-theme="courier"] .palette-list > * { animation: none; }
+}
+
+/* ---------- Brain / Share: form pages read like a printed spec sheet ---------- */
+:root[data-theme="courier"] .tpl-section, :root[data-theme="courier"] .share-section { border-color: var(--line); padding: 26px 0; animation: courier-in var(--dur-slow) var(--ease-out) both; }
+:root[data-theme="courier"] .tpl-section:nth-of-type(2), :root[data-theme="courier"] .share-section:nth-of-type(2) { animation-delay: 60ms; }
+:root[data-theme="courier"] .tpl-section:nth-of-type(3), :root[data-theme="courier"] .share-section:nth-of-type(3) { animation-delay: 120ms; }
+:root[data-theme="courier"] .tpl-section:nth-of-type(n+4), :root[data-theme="courier"] .share-section:nth-of-type(n+4) { animation-delay: 180ms; }
+:root[data-theme="courier"] .tpl-section header h2, :root[data-theme="courier"] .share-section h2 { font: 700 22px/1 var(--font-display); letter-spacing: .05em; text-transform: uppercase; color: var(--text); }
+:root[data-theme="courier"] .tpl-section header { position: sticky; top: 12px; align-self: start; }
+:root[data-theme="courier"] .share-card { border: 0; border-radius: 18px; background: var(--raised); }
+:root[data-theme="courier"] .share-bar { border-top: 0; background: var(--raised); }
+/* List rows (templates, memory, skills, servers): rows slide right a touch on hover */
+:root[data-theme="courier"] .tpl-list .list-row, :root[data-theme="courier"] .mem-row, :root[data-theme="courier"] .server-row { border-radius: 12px; transition: background var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .tpl-list .list-row:hover, :root[data-theme="courier"] .mem-row:hover, :root[data-theme="courier"] .server-row:hover { transform: translateX(3px); }
+:root[data-theme="courier"] .skill-item { border-color: var(--line); }
+/* Skills board groups: rounded wells that lift when a skill is dragged over them */
+:root[data-theme="courier"] .sb-group { border: 0; border-radius: 22px; background: var(--raised); padding: 14px 16px 16px; transition: background var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .sb-group.over { transform: translateY(-3px); box-shadow: inset 0 0 0 1.5px var(--text); background: var(--hover); }
+:root[data-theme="courier"] .sb-group header b { font: 700 18px/1 var(--font-display); letter-spacing: .05em; text-transform: uppercase; }
+:root[data-theme="courier"] .sb-chip { border-radius: 999px; }
+/* Servers: the empty state and list in the same voice */
+:root[data-theme="courier"] .server-list-head h1 { font-size: 40px; }
+:root[data-theme="courier"] .server-empty h2, :root[data-theme="courier"] .empty h2 { font: 700 26px/1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .tpl-section, :root[data-theme="courier"] .share-section { animation: none; } }
+/* Servers with nothing saved yet: the pagoda from the rail stands over the empty state */
+:root[data-theme="courier"] .page.servers .empty::before { content: ""; display: block; width: 120px; height: 120px; margin: 0 auto 18px; background: url("/rail/servers.png") center / contain no-repeat; animation: courier-rise-art 700ms var(--ease-out) both; }
+@keyframes courier-rise-art { from { opacity: 0; transform: translateY(14px) scale(.96); } }

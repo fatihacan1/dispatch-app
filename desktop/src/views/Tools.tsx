@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import "./tools.css";
 import unrealSvg from "../../public/tools/unreal.svg?raw";
 import memorySvg from "../../public/tools/memory.svg?raw";
 import rustSvg from "../../public/tools/rustxng.svg?raw";
@@ -14,7 +15,9 @@ type Comfy = { installed: boolean; running: boolean; url: string; path: string; 
 const army = () => (window as any).army;
 // Single-color brand marks (simple-icons), inlined so they take the theme's text color.
 const MARKS: Record<string, string> = { blender: blenderSvg, unreal: unrealSvg, memory: memorySvg, rustxng: rustSvg, ddgs: ddgsSvg };
-const Mark = ({ id }: { id: string }) => <span className="prov-icon tool-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: MARKS[id].replace("<svg", '<svg fill="currentColor"') }} />;
+// Each mark in its own brand colour (the user wants real colours, not monochrome); Unreal's brand is black and white.
+const BRAND: Record<string, string> = { blender: "#EA7600", unreal: "#F5F5F7", memory: "#F5F5F7", rustxng: "#E0642F", ddgs: "#DE5833" };
+const Mark = ({ id }: { id: string }) => <span className="prov-icon tool-mark" style={{ ["--mark" as string]: BRAND[id], color: BRAND[id] }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MARKS[id].replace("<svg", '<svg fill="currentColor"') }} />;
 
 /** Local tools agents can use. Enable a tool per agent in Agent templates > Tools. */
 export function Tools({ openMemory }: { openMemory?: () => void }) {

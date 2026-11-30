@@ -1,0 +1,63 @@
+/* Providers: a rack of pass cards on the left, the chosen provider in a focus panel on the right (Studio deal:
+   browserbase sticky tab column + live panel, R09 split-flap hero stat). Tokens only, so every theme can use it. */
+.prov-split { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; }
+.prov-rack { position: sticky; top: 0; display: flex; flex-direction: column; gap: 6px; }
+.prov-card {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 10px 14px; border: 0; border-radius: var(--radius-lg);
+  background: var(--raised); color: var(--text); text-align: left; cursor: pointer; font: inherit;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out);
+  animation: prov-card-in var(--dur-slow) var(--ease-out) both;
+}
+@keyframes prov-card-in { from { opacity: 0; transform: translateX(-10px); } }
+.prov-card:hover { background: var(--hover); transform: translateX(3px); }
+.prov-card.on { background: var(--selected); box-shadow: inset 0 0 0 1.5px var(--text); }
+.prov-card.off { opacity: .55; }
+.prov-card.off:hover, .prov-card.off.on { opacity: 1; }
+.prov-card .prov-icon { width: 26px; height: 26px; flex: none; }
+.prov-card-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.prov-card-text b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prov-card-text .status { font-size: var(--text-xs); }
+.prov-card-leds { display: grid; grid-template-columns: repeat(10, 3px); gap: 2px; flex: none; }
+.prov-card-leds i { height: 14px; border-radius: 1px; background: var(--line-strong); }
+.prov-card-leds i.on { background: var(--text-2); }
+
+.prov-focus { min-width: 0; display: flex; flex-direction: column; gap: 22px; padding: 26px 28px 28px; border-radius: 24px; background: var(--raised); }
+/* The panel rebuilds per provider (keyed), so each part rises in on its own beat */
+.prov-focus > * { animation: prov-rise var(--dur-slow) var(--ease-out) both; }
+.prov-focus > :nth-child(2) { animation-delay: 60ms; } .prov-focus > :nth-child(3) { animation-delay: 120ms; } .prov-focus > :nth-child(4) { animation-delay: 180ms; }
+@keyframes prov-rise { from { opacity: 0; transform: translateY(10px); } }
+.prov-focus-head { display: flex; align-items: center; gap: 18px; }
+.prov-focus-icon { width: 56px; height: 56px; flex: none; }
+.prov-focus-head > div:not(.prov-flap) { flex: 1; min-width: 0; }
+.prov-focus-head h2 { font: 700 clamp(40px, 5vw, 60px)/.9 var(--font-display, var(--font-ui)); letter-spacing: .01em; text-transform: uppercase; }
+.prov-focus-head p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; color: var(--text-2); font-size: var(--text-sm); }
+.prov-focus .prov-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* R09 split-flap: each digit drops in like a station board */
+.prov-flap { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.prov-flap-digits { display: flex; gap: 4px; }
+.flap { position: relative; display: grid; place-items: center; width: 44px; height: 60px; border-radius: 10px; background: var(--bg); overflow: hidden; perspective: 200px; }
+.flap::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(0, 0, 0, .5); }
+.flap > span { font: 700 44px/1 var(--font-display, var(--font-mono)); color: var(--text); animation: flap-drop 520ms var(--ease-out) both; animation-delay: inherit; transform-origin: 50% 0; }
+.flap.pct { width: 30px; }
+.flap.pct > span { font-size: 26px; color: var(--text-2); }
+@keyframes flap-drop { 0% { transform: rotateX(-90deg); opacity: 0; } 60% { transform: rotateX(12deg); opacity: 1; } 100% { transform: none; } }
+.prov-flap small { color: var(--text-3); font-size: var(--text-xs); }
+
+.prov-block h3 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; font: 700 15px/1 var(--font-display, var(--font-ui)); letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); }
+.prov-block h3 small { font: 11px var(--font-mono); color: var(--text-3); letter-spacing: 0; }
+.prov-block .usage-details { padding: 0; max-width: none; }
+.prov-focus .prov-models { display: flex; flex-wrap: wrap; gap: 6px; }
+.prov-focus .prov-models span { padding: 5px 11px; border-radius: 999px; background: var(--bg); font: 12px var(--font-mono); color: var(--text-2); animation: prov-rise var(--dur) var(--ease-out) both; }
+.prov-empty { color: var(--text-2); max-width: 520px; }
+
+@media (max-width: 900px) { .prov-split { grid-template-columns: 1fr; } .prov-rack { position: static; } }
+@media (prefers-reduced-motion: reduce) {
+  .prov-card, .prov-focus > *, .flap > span, .prov-focus .prov-models span { animation: none; }
+  .prov-card:hover { transform: none; }
+}
+.prov-focus .prov-models span { border: 0; }
+.prov-focus .prov-actions { justify-content: flex-start; }
+.prov-focus .prov-actions .button { height: 32px; }
+.prov-split + .prov-row { margin-top: 16px; }
