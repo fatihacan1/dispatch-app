@@ -347,3 +347,96 @@
 /* Servers with nothing saved yet: the pagoda from the rail stands over the empty state */
 :root[data-theme="courier"] .page.servers .empty::before { content: ""; display: block; width: 120px; height: 120px; margin: 0 auto 18px; background: url("/rail/servers.png") center / contain no-repeat; animation: courier-rise-art 700ms var(--ease-out) both; }
 @keyframes courier-rise-art { from { opacity: 0; transform: translateY(14px) scale(.96); } }
+
+/* ---------- Sliding selection (theme/glider.ts): the highlight slides between buttons ---------- */
+.glider { display: none; }
+:root[data-theme="courier"] .has-glider { position: relative; isolation: isolate; }
+:root[data-theme="courier"] .has-glider > .glider {
+  display: block; position: absolute; left: 0; top: 0; z-index: 0; border-radius: 999px; background: var(--selected); pointer-events: none;
+  transition: transform var(--dur-slow) var(--ease-out), width var(--dur-slow) var(--ease-out), height var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out);
+}
+:root[data-theme="courier"] .has-glider > .glider.no-anim { transition: none; }
+:root[data-theme="courier"] .has-glider > button { position: relative; z-index: 1; transition: color var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .has-glider > button[aria-selected="true"], :root[data-theme="courier"] .has-glider > button.on, :root[data-theme="courier"] .has-glider > button[aria-pressed="true"] { background: transparent; }
+:root[data-theme="courier"] .mem-seg { border: 0; border-radius: 999px; padding: 3px; background: var(--raised); }
+:root[data-theme="courier"] .mem-seg button { border-radius: 999px; height: 28px; padding: 0 12px; }
+:root[data-theme="courier"] .seg.has-glider > .glider { background: var(--primary); }
+:root[data-theme="courier"] .seg button.on { color: var(--text-on-primary); }
+:root[data-theme="courier"] .sb-filters.has-glider > .glider { background: var(--text); }
+:root[data-theme="courier"] .sb-filters button { border-radius: 999px; }
+:root[data-theme="courier"] .sb-filters button[aria-selected="true"] { border-color: transparent; }
+:root[data-theme="courier"] .side-tabs.has-glider > .glider { background: var(--selected); }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .has-glider > .glider { transition: none; } }
+
+/* ---------- Sliding selection (theme/glider.ts): one pill glides under the chosen tab ---------- */
+:root[data-theme="courier"] .has-glider { position: relative; isolation: isolate; }
+:root[data-theme="courier"] .has-glider > .glider {
+  position: absolute; left: 0; top: 0; z-index: -1; border-radius: 999px; background: var(--selected); pointer-events: none;
+  transition: transform var(--dur-slow) var(--ease-out), width var(--dur-slow) var(--ease-out), height var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out);
+}
+:root[data-theme="courier"] .has-glider > :not(.glider)[aria-selected="true"],
+:root[data-theme="courier"] .has-glider > :not(.glider)[aria-checked="true"],
+:root[data-theme="courier"] .has-glider > :not(.glider)[aria-pressed="true"],
+:root[data-theme="courier"] .has-glider > :not(.glider).on { background: transparent !important; box-shadow: none !important; }
+:root[data-theme="courier"] .has-glider > button, :root[data-theme="courier"] .has-glider > [role="tab"] { transition: color var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .has-glider > .tab-indicator { display: none; }
+/* Skill group filters are white pills: the glider is white there too */
+:root[data-theme="courier"] .sb-filters.has-glider > .glider { background: var(--text); }
+:root[data-theme="courier"] .mem-seg, :root[data-theme="courier"] .ide-seg { border: 0; border-radius: 999px; padding: 3px; background: var(--bg); }
+:root[data-theme="courier"] .mem-seg button, :root[data-theme="courier"] .ide-seg button { border-radius: 999px; }
+
+/* The content under a tab fades and rises in when the tab changes (bodies that are keyed by tab remount) */
+:root[data-theme="courier"] .side-tab-body, :root[data-theme="courier"] .tpl-page > *, :root[data-theme="courier"] .mem-page > :not(.mem-toolbar),
+:root[data-theme="courier"] .skills-view > *, :root[data-theme="courier"] .share-page > * { animation: courier-in var(--dur-slow) var(--ease-out) both; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="courier"] .has-glider > .glider { transition: none; }
+}
+/* Templates list: tabs on their own row, the second row is search (Agents) or a full-width New button (Teams, Workflows) */
+.tpl-new { width: 100%; justify-content: flex-start; height: 34px; }
+
+/* ---------- Template editor: numbered sections on a vertical rail, the plumb marker sits on the section in use (R14) ---------- */
+:root[data-theme="courier"] .tpl-form, :root[data-theme="courier"] .tpl-scroll { counter-reset: tplsec; }
+:root[data-theme="courier"] .tpl-section { position: relative; counter-increment: tplsec; }
+:root[data-theme="courier"] .tpl-section header { padding-left: 26px; }
+:root[data-theme="courier"] .tpl-section header::before { content: counter(tplsec, decimal-leading-zero); display: block; margin-bottom: 8px; font: 500 11px var(--font-mono); color: var(--text-3); letter-spacing: .08em; }
+:root[data-theme="courier"] .tpl-section::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
+:root[data-theme="courier"] .tpl-section::after { content: ""; position: absolute; left: 2px; top: 30px; width: 9px; height: 9px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--text-3); transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .tpl-section:focus-within::after { background: var(--text); box-shadow: 0 0 0 5px rgba(245, 245, 247, .12); transform: scale(1.15); }
+:root[data-theme="courier"] .tpl-section header h2 { transition: color var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .tpl-page:has(.tpl-section:focus-within) .tpl-section:not(:focus-within) header h2 { color: var(--text-3); }
+
+/* ---------- Skills: numbered sections, hover a skill and the others dim (R13) ---------- */
+:root[data-theme="courier"] .page:has(.skill-label) { counter-reset: sksec; }
+:root[data-theme="courier"] .skill-label { counter-increment: sksec; font: 700 22px/1 var(--font-display) !important; letter-spacing: .05em; color: var(--text) !important; margin-top: 36px; }
+:root[data-theme="courier"] .skill-label::before { content: "(" counter(sksec, decimal-leading-zero) ") "; font: 500 12px var(--font-mono); color: var(--text-3); letter-spacing: .04em; vertical-align: 4px; }
+:root[data-theme="courier"] .skill-item { border: 0; border-radius: 16px; padding: 4px 12px; margin: 2px 0; transition: opacity var(--dur) var(--ease-out), background var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); animation: courier-row var(--dur-slow) var(--ease-out) both; }
+:root[data-theme="courier"] .skill-item:hover { background: var(--raised); transform: translateX(4px); }
+:root[data-theme="courier"] :has(> .skill-item:hover) > .skill-item:not(:hover) { opacity: .42; }
+
+/* ---------- Memory: the entry opens like a museum label sliding in; activity rows arrive one by one ---------- */
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) { padding: 22px 24px; margin-left: 4px; border-radius: 22px; background: var(--raised); animation: courier-label var(--dur-slow) var(--ease-out) both; }
+@keyframes courier-label { from { opacity: 0; transform: translateX(28px); clip-path: inset(0 0 0 12% round 22px); } to { clip-path: inset(0 0 0 0 round 22px); } }
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) > * { animation: courier-in var(--dur-slow) var(--ease-out) both; }
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) > :nth-child(2) { animation-delay: 80ms; }
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) > :nth-child(3) { animation-delay: 140ms; }
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) > :nth-child(n+4) { animation-delay: 200ms; }
+:root[data-theme="courier"] .mem-editor.mem-empty { font: 700 18px var(--font-display); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+:root[data-theme="courier"] .mem-facts { border-radius: 16px; background: var(--bg); line-height: 1.8; }
+:root[data-theme="courier"] .mem-table th { border-color: var(--line); font: 700 13px var(--font-display); letter-spacing: .08em; text-transform: uppercase; }
+:root[data-theme="courier"] .mem-table td { border-color: var(--line); }
+:root[data-theme="courier"] .mem-table tbody tr { animation: courier-row var(--dur) var(--ease-out) both; }
+:root[data-theme="courier"] .mem-table tbody tr:nth-child(2) { animation-delay: 30ms; }
+:root[data-theme="courier"] .mem-table tbody tr:nth-child(3) { animation-delay: 60ms; }
+:root[data-theme="courier"] .mem-table tbody tr:nth-child(n+4) { animation-delay: 90ms; }
+
+/* ---------- Share: numbered steps, the step you are in stays bright (giga), the bar is a console with one big button ---------- */
+:root[data-theme="courier"] .share-page { counter-reset: shstep; }
+:root[data-theme="courier"] .share-section { counter-increment: shstep; transition: opacity var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .share-section h2::before { content: counter(shstep, decimal-leading-zero) "  "; font: 500 12px var(--font-mono); color: var(--text-3); vertical-align: 5px; white-space: pre; }
+:root[data-theme="courier"] .share-page:has(.share-section:focus-within) .share-section:not(:focus-within) { opacity: .5; }
+:root[data-theme="courier"] .share-bar { margin: 0 16px 16px; border-radius: 22px; min-height: 64px; }
+:root[data-theme="courier"] .share-bar .button.primary { height: 44px; padding: 0 22px; font-weight: 600; transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .share-bar .button.primary:not(:disabled):hover { transform: scale(1.04); }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="courier"] .mem-editor:not(.mem-empty), :root[data-theme="courier"] .mem-editor > *, :root[data-theme="courier"] .skill-item, :root[data-theme="courier"] .mem-table tbody tr { animation: none; }
+}

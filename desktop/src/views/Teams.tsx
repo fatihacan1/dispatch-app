@@ -63,7 +63,8 @@ export function Teams({ tabs, templates, models, editTemplate }: { tabs: React.R
 
   return <>
     <div className="tpl-list">
-      <div className="tpl-list-head">{tabs}<button type="button" className="icon-button" aria-label="New team" title="New team" onClick={() => open(blank(bosses[0]?.name))}><PlusIcon /></button></div>
+      <div className="tpl-list-head">{tabs}</div>
+      <div className="tpl-list-head"><button type="button" className="button ghost tpl-new" aria-label="New team" title="New team" onClick={() => open(blank(bosses[0]?.name))}><PlusIcon aria-hidden="true" />New team</button></div>
       {groups.length === 0 && <p className="tpl-visibility-help">No teams yet. A team is a boss plus the agents it starts with, ready in any folder with one click.</p>}
       {groups.map(([scope, list]) => {
         const expanded = !collapsed[scope];

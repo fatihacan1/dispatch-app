@@ -53,7 +53,7 @@ export function Workflows({ tabs, templates, hasBoss }: { tabs: React.ReactNode;
   return <>
     <div className="tpl-list">
       <div className="tpl-list-head">{tabs}</div>
-      <div className="tpl-list-head"><span className="grow" /><button type="button" className="icon-button" aria-label="New workflow" title="New workflow" onClick={() => open(blank())}><PlusIcon /></button></div>
+      <div className="tpl-list-head"><button type="button" className="button ghost tpl-new" aria-label="New workflow" title="New workflow" onClick={() => open(blank())}><PlusIcon aria-hidden="true" />New workflow</button></div>
       {groups.length === 0 && <p className="tpl-visibility-help">No workflows yet. A workflow is a saved playbook of steps the boss follows, like review, test, release.</p>}
       {groups.map(([scope, list]) => {
         const expanded = !collapsed[scope];

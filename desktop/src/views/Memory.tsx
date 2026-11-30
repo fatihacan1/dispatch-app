@@ -126,7 +126,7 @@ export function Memory() {
           {!rows.length && <p className="mem-empty">{query ? "No entries match." : "No entries yet. The boss adds them while it works."}</p>}
         </div>
 
-        {draft ? <div className="mem-editor">
+        {draft ? <div className="mem-editor" key={draft.isNew ? "new" : draft.name}>
           <div className="mem-grid">
             <label className="field">Name<input value={draft.name} disabled={!draft.isNew} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="build-system" /></label>
             <label className="field">Type<input value={draft.entityType} onChange={e => setDraft({ ...draft, entityType: e.target.value })} placeholder="decision, preference, gotcha…" /></label>
