@@ -36,3 +36,14 @@
 .tools-page .prov-row > .tool-mark.tg-blue { color: #26A5E4; position: relative; }
 .tools-page .prov-row > .tool-mark.tg-blue::before { content: ""; position: absolute; inset: 24%; border-radius: 50%; background: #fff; }
 .tools-page .prov-row > .tool-mark.tg-blue svg { position: relative; }
+
+/* Every card is the same size; a long card (Telegram's setup, its how-to) keeps the rest folded away. Hover or
+   keyboard focus grows the card open in place, over its neighbours, and it folds back when the pointer leaves. */
+/* The lead text and the add-tool form keep their own height (first two rows); every card row is one fixed size */
+.tools-page .prov-list { grid-template-rows: auto auto; grid-auto-rows: 272px; }
+.tools-page .prov-row { height: 100%; min-height: 272px; align-self: start; interpolate-size: allow-keywords; transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), height 360ms var(--ease-out); }
+/* clip, not hidden: a focused field inside can never scroll the text away, and the status pill (positioned on the card) stays visible */
+.tools-page .prov-row > .prov-main { flex: 1; min-height: 0; overflow: clip; }
+.tools-page .prov-row:is(:hover, :focus-within) { height: auto; min-height: 100%; z-index: 4; transition-delay: 0s, 0s, 0s, 220ms; }
+.tools-page .prov-row:is(:hover, :focus-within) > .prov-main { overflow: visible; }
+@media (prefers-reduced-motion: reduce) { .tools-page .prov-row { transition: none; } }

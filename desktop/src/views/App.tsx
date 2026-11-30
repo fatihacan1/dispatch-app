@@ -1027,11 +1027,10 @@ export function App() {
         <div className="brand"><img src="./logo-dispatch.png" alt="" /><strong>Dispatch</strong></div>
         <ProjectTabs recent={workspaces} onError={setError} />
         <span className="grow" />
-        {agents.length > 0 && <div className="live" role="status">
-          <StatusDot tone={needs ? "needs" : "working"} />
-          <span>{agents.length} {agents.length === 1 ? "agent" : "agents"}</span>
-          {needs > 0 && <span className="live-needs">· {needs} {needs === 1 ? "needs" : "need"} you</span>}
-          {demo && <span className="live-tokens">· 12.4k tokens</span>}
+        {/* The team panel already shows who is on the team; the top bar only speaks up when someone needs you. */}
+        {needs > 0 && <div className="live" role="status">
+          <StatusDot tone="needs" />
+          <span className="live-needs">{needs} {needs === 1 ? "agent needs" : "agents need"} you</span>
         </div>}
         {themeId === "courier" && <UsageChips leds open={id => { setProviderFocus(id); setView("providers"); }} />}
         <Schedules key={workspace} />
@@ -1192,7 +1191,6 @@ export function App() {
             <div className="ide-resizer" role="separator" aria-orientation="vertical" aria-label="Resize files panel" tabIndex={ide ? 0 : -1} onPointerDown={startIdeResize} onKeyDown={e => { const d = e.key === "ArrowLeft" ? -32 : e.key === "ArrowRight" ? 32 : 0; if (!d) return; if (ideCompact) setTreeW(w => Math.min(520, Math.max(240, w + d))); else setIdeW(w => Math.max(420, w + d)); }} />
             <div className="chat">
               {office && <><div className="stage" style={{ height: stageH }}><Suspense fallback={null}>{heavyOk && <Office agents={team.filter(a => a.name !== "boss").map(a => ({ name: a.name, role: a.model }))} messages={messages} working={working} active={onAgentPage} load={officeByHand.current} onReady={() => setBootReady(b => b.office ? b : { ...b, office: true })} />}</Suspense>
-                {themeId === "courier" && (() => { const cur = team.find(a => a.name === selected); return <div className="stage-title" key={selected} aria-hidden="true"><h2>{selected}</h2><p>{working[selected] ? <span className="stage-pill live"><i />Working</span> : <span className="stage-pill">{cur?.status || "Idle"}</span>}{cur?.model && <span className="stage-pill"><b>{cur.model}</b></span>}</p></div>; })()}
               </div>
               <div className="splitter" role="separator" aria-orientation="horizontal" aria-label="Resize office" tabIndex={0} onPointerDown={startResize} onKeyDown={e => { if (e.key === "ArrowUp") setStageH(h => Math.max(160, h - 24)); if (e.key === "ArrowDown") setStageH(h => h + 24); }} /></>}
               <div className="chat-pane">

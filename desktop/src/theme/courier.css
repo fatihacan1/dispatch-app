@@ -192,31 +192,24 @@
 :root[data-theme="courier"] .music-backdrop { inset: 0; background: #000 url("/scenes/courier.jpg") right 68% / cover no-repeat !important; filter: none; transform: none; animation: courier-pan 40s ease-in-out infinite alternate; }
 :root[data-theme="courier"] .music-backdrop::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #000 0%, rgba(0,0,0,.72) 32%, rgba(0,0,0,0) 62%), linear-gradient(0deg, rgba(0,0,0,.55), transparent 40%); }
 @keyframes courier-pan { to { background-position: right 58%; } }
-:root[data-theme="courier"] .music-main { align-items: flex-end; gap: 14px; padding: 0 24px 12px; max-width: 480px; }
-:root[data-theme="courier"] .music-art { width: 64px; border-radius: 10px; }
-:root[data-theme="courier"] .music-info { gap: 2px; }
+/* Spotify-style: the cover big at the top left, the track and its controls under it */
+:root[data-theme="courier"] .music-main { display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: start; align-content: stretch; gap: 12px; padding: 20px 24px 10px; max-width: none; }
+:root[data-theme="courier"] .music-art { height: 100%; width: auto; max-height: 280px; min-height: 72px; aspect-ratio: 1; border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, .6); animation: courier-cover var(--dur-slow) var(--ease-out); }
+@keyframes courier-cover { from { opacity: 0; transform: scale(.94); } }
+:root[data-theme="courier"] .music-info { gap: 2px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; align-items: end; max-width: 520px; width: 100%; }
+:root[data-theme="courier"] .music-info > :not(.music-controls) { grid-column: 1; }
+:root[data-theme="courier"] .music-info > .music-controls { grid-column: 2; grid-row: 1 / span 5; align-self: end; }
 :root[data-theme="courier"] .music-title { font-size: 15px; font-weight: 600; -webkit-line-clamp: 1; }
 :root[data-theme="courier"] .music-artist { font-size: 12px; }
 :root[data-theme="courier"] .music-source { font-size: 11px; }
 :root[data-theme="courier"] .music-progress { height: 3px; margin-top: 6px; }
-:root[data-theme="courier"] .music-controls { position: absolute; left: 404px; bottom: 30px; margin: 0; gap: 6px; }
+:root[data-theme="courier"] .music-controls { position: static; margin: 0; gap: 6px; }
 :root[data-theme="courier"] .music-btn { width: 32px; height: 32px; }
 :root[data-theme="courier"] .music-btn svg { width: 18px; height: 18px; }
 :root[data-theme="courier"] .music-btn.main { width: 36px; height: 36px; }
 :root[data-theme="courier"] .music-viz { height: 18%; min-height: 32px; margin: 0; width: 100%; opacity: .55; }
 
-/* The agent's name over the scene (music scene only: the 3D and pixel offices keep their own picture) */
-.stage-title { display: none; }
-:root[data-theme="courier"] .stage:has(.music-scene) .stage-title { display: block; position: absolute; z-index: 2; left: 24px; top: 22px; pointer-events: none; animation: courier-title var(--dur-slow) var(--ease-out); }
-@keyframes courier-title { from { opacity: 0; transform: translateY(10px); } }
-.stage-title h2 { font: 700 clamp(44px, 9vh, 78px)/.9 var(--font-display); text-transform: uppercase; letter-spacing: -.005em; color: var(--text); }
-.stage-title p { display: flex; gap: 8px; margin-top: 10px; }
-.stage-pill { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 11px; border-radius: 999px; background: rgba(255,255,255,.1); color: var(--text-2); font-size: 12px; backdrop-filter: blur(8px); }
-.stage-pill b { color: var(--text); font-weight: 500; }
-.stage-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--status-working); animation: courier-beat 1.4s ease-in-out infinite; }
-.stage-pill.live { color: var(--text); }
-@keyframes courier-beat { 50% { transform: scale(.5); opacity: .6; } }
-@media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .music-backdrop, .stage-pill i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .music-backdrop, :root[data-theme="courier"] .music-art { animation: none; } }
 
 /* Message box: the textarea has no field look of its own */
 :root[data-theme="courier"] .composer textarea { background: transparent; border: 0; border-radius: 0; padding-left: 0; }
@@ -441,13 +434,13 @@
   :root[data-theme="courier"] .mem-editor:not(.mem-empty), :root[data-theme="courier"] .mem-editor > *, :root[data-theme="courier"] .skill-item, :root[data-theme="courier"] .mem-table tbody tr { animation: none; }
 }
 /* Mic while listening: same size as at rest, white with a soft pulse; the level itself is the pixel light below */
-:root[data-theme="courier"] .mic-button.recording { width: 40px; padding: 0; background: var(--text); color: var(--text-on-primary); animation: courier-mic 1.6s ease-in-out infinite; }
+:root[data-theme="courier"] .mic-button.recording { width: 40px; padding: 0; background: var(--selected); color: var(--text); animation: courier-mic 1.6s ease-in-out infinite; }
 :root[data-theme="courier"] .mic-button.starting { background: var(--selected); color: var(--text); }
 @keyframes courier-mic { 50% { box-shadow: 0 0 0 6px rgba(245, 245, 247, .16); } }
 @media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .mic-button.recording { animation: none; } }
 /* Long track names stop before the play controls instead of running under them */
-:root[data-theme="courier"] .music-info { max-width: 290px; }
-:root[data-theme="courier"] .music-title, :root[data-theme="courier"] .music-artist, :root[data-theme="courier"] .music-source { max-width: 290px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+:root[data-theme="courier"] .music-info { max-width: 520px; }
+:root[data-theme="courier"] .music-title, :root[data-theme="courier"] .music-artist, :root[data-theme="courier"] .music-source { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 /* Collapsed side panels: the header fits whole, with even space above and below (the panel padding used to clip it) */
 :root[data-theme="courier"] .side-section.side-pane:not(.open) { min-height: 54px; padding-top: 12px; padding-bottom: 12px; }
 :root[data-theme="courier"] .side-files.side-pane:not(.open) { min-height: 62px; padding-top: 12px; padding-bottom: 12px; }
