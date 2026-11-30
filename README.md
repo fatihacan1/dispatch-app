@@ -4,6 +4,8 @@
 
 <p align="center">Run a team of coding agents from one window. A boss agent plans the work, enlists specialists on Claude Code, Codex, Antigravity, Gemini, OpenCode or a local model, and reports back to you.</p>
 
+<p align="center"><a href="https://dispatch.mehmetfatihacan.com"><b>dispatch.mehmetfatihacan.com</b></a> &nbsp;·&nbsp; <a href="https://github.com/fatihacan1/dispatch-app/releases/latest">Download</a></p>
+
 ![Dispatch: files and editor on the left, the Music scene and the team chat in the middle, team and activity on the right](docs/images/hero.png)
 
 ## What it does
