@@ -108,7 +108,7 @@
 :root[data-theme="courier"] .rail-servers-label { font: 700 13px var(--font-display); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); margin-right: 4px; }
 :root[data-theme="courier"] .rail-server { height: 30px; padding: 0 12px 0 4px; border-radius: 999px; background: var(--surface); }
 :root[data-theme="courier"] .rail-server:hover { background: var(--raised); }
-:root[data-theme="courier"] .version-text { font-family: var(--font-mono); }
+:root[data-theme="courier"] .version-text, :root[data-theme="courier"] .site-link { font-family: var(--font-mono); }
 :root[data-theme="courier"] .version-update { height: 30px; border-radius: 999px; padding: 0 14px; color: var(--text-on-primary); }
 
 /* ---------- Controls ---------- */
@@ -147,6 +147,7 @@
 :root[data-theme="courier"] .chat-head { border: 0; height: 52px; padding: 0 12px; background: var(--surface); }
 :root[data-theme="courier"] .chat-title > b { font: 700 18px/1 var(--font-display); letter-spacing: .06em; text-transform: uppercase; }
 :root[data-theme="courier"] .chat-title .model-switch { border-radius: 999px; border: 0; background: var(--raised); padding: 4px 8px; min-height: 30px; }
+:root[data-theme="courier"] .chat { border-radius: var(--radius-lg); overflow: hidden; }
 :root[data-theme="courier"] .chat, :root[data-theme="courier"] .chat-pane { background: var(--surface); }
 :root[data-theme="courier"] .msg-bubble { border: 0; background: var(--raised); border-radius: 6px 18px 18px 18px; }
 :root[data-theme="courier"] .composer { border: 0; border-radius: var(--radius-lg); background: var(--raised); padding: 12px 12px 10px 18px; }
@@ -154,8 +155,6 @@
 :root[data-theme="courier"] .composer .send { width: 40px; height: 40px; padding: 0; border-radius: 50%; }
 :root[data-theme="courier"] .mic-button { width: 40px; height: 40px; }
 :root[data-theme="courier"] .recipient { height: 30px; border-radius: 999px; background: var(--surface); padding: 0 10px 0 12px; }
-:root[data-theme="courier"] .composer-status > div > * { margin-top: 8px; }
-:root[data-theme="courier"] .composer-status.on > div { border-top: 1px solid var(--line); margin-top: 8px; }
 :root[data-theme="courier"] .stop { border-radius: 999px; }
 :root[data-theme="courier"] .jump-bottom { border: 0; background: var(--raised); }
 
@@ -200,7 +199,7 @@
 :root[data-theme="courier"] .music-artist { font-size: 12px; }
 :root[data-theme="courier"] .music-source { font-size: 11px; }
 :root[data-theme="courier"] .music-progress { height: 3px; margin-top: 6px; }
-:root[data-theme="courier"] .music-controls { position: absolute; left: 330px; bottom: 30px; margin: 0; gap: 6px; }
+:root[data-theme="courier"] .music-controls { position: absolute; left: 404px; bottom: 30px; margin: 0; gap: 6px; }
 :root[data-theme="courier"] .music-btn { width: 32px; height: 32px; }
 :root[data-theme="courier"] .music-btn svg { width: 18px; height: 18px; }
 :root[data-theme="courier"] .music-btn.main { width: 36px; height: 36px; }
@@ -248,8 +247,9 @@
 :root[data-theme="courier"] .button:disabled { opacity: 1; background: var(--raised); color: var(--text-3); }
 :root[data-theme="courier"] .tpl-tabs .tab { padding: 0 10px; }
 /* Files / IDE panel: a rounded panel of its own beside the chat */
+:root[data-theme="courier"] .ide-slot { border-radius: var(--radius-lg); overflow: hidden; }
 :root[data-theme="courier"] .ide { background: var(--surface); border-radius: var(--radius-lg); overflow: hidden; }
-:root[data-theme="courier"] .workbench.ide-open { column-gap: 8px; }
+:root[data-theme="courier"] .workbench.ide-open { grid-template-columns: var(--ide-w) var(--gutter) minmax(0, 1fr); column-gap: 0; }
 :root[data-theme="courier"] .ide-resizer::after { background: transparent; }
 
 /* ---------- Home: the new operation starts on the courier print ---------- */
@@ -445,3 +445,12 @@
 :root[data-theme="courier"] .mic-button.starting { background: var(--selected); color: var(--text); }
 @keyframes courier-mic { 50% { box-shadow: 0 0 0 6px rgba(245, 245, 247, .16); } }
 @media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .mic-button.recording { animation: none; } }
+/* Long track names stop before the play controls instead of running under them */
+:root[data-theme="courier"] .music-info { max-width: 290px; }
+:root[data-theme="courier"] .music-title, :root[data-theme="courier"] .music-artist, :root[data-theme="courier"] .music-source { max-width: 290px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+/* Collapsed side panels: the header fits whole, with even space above and below (the panel padding used to clip it) */
+:root[data-theme="courier"] .side-section.side-pane:not(.open) { min-height: 54px; padding-top: 12px; padding-bottom: 12px; }
+:root[data-theme="courier"] .side-files.side-pane:not(.open) { min-height: 62px; padding-top: 12px; padding-bottom: 12px; }
+:root[data-theme="courier"] .side-files:not(.open) .side-tabs { margin-bottom: 0; }
+:root[data-theme="courier"] .side-section, :root[data-theme="courier"] .side-files { transition: flex-grow 280ms var(--ease-out), min-height 280ms var(--ease-out), padding 280ms var(--ease-out); }
+:root[data-theme="courier"] .live { white-space: nowrap; flex: none; }

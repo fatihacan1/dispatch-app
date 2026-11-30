@@ -870,29 +870,65 @@ export function App() {
   const [atBottom, setAtBottom] = useState(true);
   const pinned = useRef(true);
   const prevHeight = useRef(0);
+  const prevClientHeight = useRef(0);
   // The jump button glides with its own easing (the browser's smooth scroll snapped on long chats), following the
   // bottom if content grows meanwhile. Any later instant scroll, or the user's wheel, ends the glide.
   const glide = useRef(0);
   const toBottom = (smooth = false) => {
     const el = listRef.current; pinned.current = true; setAtBottom(true); cancelAnimationFrame(glide.current); glide.current = 0;
     if (!el) return;
+    prevClientHeight.current = el.clientHeight;
     if (!smooth || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { el.scrollTop = el.scrollHeight; return; }
     const from = el.scrollTop, t0 = performance.now(), ms = Math.min(700, 300 + (el.scrollHeight - from) / 20);
     const step = (now: number) => { const t = Math.min(1, (now - t0) / ms), k = 1 - Math.pow(1 - t, 3); el.scrollTop = from + (el.scrollHeight - el.clientHeight - from) * k; if (t < 1) glide.current = requestAnimationFrame(step); else glide.current = 0; };
     glide.current = requestAnimationFrame(step);
   };
   useEffect(() => { setShown(PAGE); pinned.current = true; setAtBottom(true); requestAnimationFrame(() => toBottom()); }, [selected, archive, mode]);
-  useEffect(() => { if (pinned.current) toBottom(); }, [current.length, tr?.steps.length, live]);
+  useLayoutEffect(() => {
+    const el = listRef.current; if (!el || !pinned.current) return;
+    el.scrollTop = el.scrollHeight;
+    prevClientHeight.current = el.clientHeight;
+  }, [current.length, current.at(-1)?.id, current.at(-1)?.text, tr?.steps.length, live, !!questions[selected]]);
+  useEffect(() => {
+    const repin = () => {
+      if (document.hidden || !pinned.current) return;
+      requestAnimationFrame(() => {
+        const el = listRef.current;
+        if (el && pinned.current && el.clientHeight > 0) {
+          el.scrollTop = el.scrollHeight;
+          prevClientHeight.current = el.clientHeight;
+          setAtBottom(true);
+        }
+      });
+    };
+    document.addEventListener("visibilitychange", repin);
+    window.addEventListener("focus", repin);
+    window.addEventListener("resize", repin);
+    return () => {
+      document.removeEventListener("visibilitychange", repin);
+      window.removeEventListener("focus", repin);
+      window.removeEventListener("resize", repin);
+    };
+  }, []);
   // Content that grows after render (images, code blocks, the live trail) must not pull the view away from the bottom.
   useEffect(() => {
     const el = listRef.current; if (!el) return;
-    const ro = new ResizeObserver(() => { if (pinned.current) el.scrollTop = el.scrollHeight; });
+    prevClientHeight.current = el.clientHeight;
+    const ro = new ResizeObserver(() => {
+      if (el.clientHeight === 0 || document.hidden) return;
+      prevClientHeight.current = el.clientHeight;
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
     for (const c of Array.from(el.children)) ro.observe(c);
     ro.observe(el);
     return () => ro.disconnect();
   });
   const onListScroll = () => {
-    const el = listRef.current; if (!el || glide.current) return;
+    const el = listRef.current; if (!el || glide.current || document.hidden || el.clientHeight === 0) return;
+    if (el.clientHeight !== prevClientHeight.current) {
+      prevClientHeight.current = el.clientHeight;
+      if (pinned.current) { el.scrollTop = el.scrollHeight; return; }
+    }
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
     pinned.current = bottom; if (bottom !== atBottom) setAtBottom(bottom);
     if (el.scrollTop < 120 && shown < current.length) { prevHeight.current = el.scrollHeight; setShown(s => s + PAGE); }
@@ -952,6 +988,7 @@ export function App() {
   const [agentSeen, setAgentSeen] = useState(false);
   const onAgentPage = !showHome && view === "agent";
   useEffect(() => { if (onAgentPage) setAgentSeen(true); }, [onAgentPage]);
+  useEffect(() => { if (onAgentPage && pinned.current) requestAnimationFrame(() => toBottom()); }, [onAgentPage]);
   useEffect(() => {
     const needFiles = onAgentPage && ide && !needsFolder;
     const needOffice = onAgentPage && office && !needsFolder;
@@ -1238,19 +1275,14 @@ export function App() {
                   <button type="button" className="icon-button" title="Attach files" aria-label="Attach files" disabled={!!archive || sending} onClick={() => fileInput.current?.click()}><PaperClipIcon /></button>
                   <label className="recipient"><span>To</span><select id="message-recipient" aria-label="Recipient" value={selected} onChange={e => setSelected(e.target.value)}>{agents.map(a => <option key={a} value={a}>{a}</option>)}</select><ChevronDownIcon aria-hidden="true" /></label>
                   <span className="grow" />
-                  {!working[selected] && <span className="composer-hint">Enter to send · Shift Enter for new line</span>}
+                  {working[selected]
+                    ? <Button className="danger stop" onClick={interrupt} aria-label="Stop current task" title="Stop the current task"><StopIcon aria-hidden="true" />Stop</Button>
+                    : <span className="composer-hint">Enter to send · Shift Enter for new line</span>}
                   <button type="button" className={"icon-button mic-button" + (voice === "on" ? " recording" : voice === "starting" ? " starting" : "")} disabled={!!archive || sending} onClick={() => void (voice === "off" ? startVoice() : stopVoice())} aria-pressed={voice !== "off"} aria-label={voice === "off" ? "Voice typing" : "Stop voice typing"} title={voice === "off" ? "Voice typing: speak, it types (shortcut in Settings, Voice)" : "Stop listening (Esc). Enter sends."}>
                     {/* Courier shows the level as the pixel light under the box, so the button keeps its size */}
                     {voice === "on" && themeId !== "courier" ? <Visualizer analyser={voiceAnalyser} width={54} height={18} /> : <MicrophoneIcon />}
                   </button>
                   <Button className="primary send" onClick={() => void send()} disabled={!!archive || sending || (!text.trim() && !attachments.length && voice === "off")} aria-label="Send" title="Send (Enter)"><PaperAirplaneIcon aria-hidden="true" /></Button>
-                </div>
-                {/* Stop sits on a row of its own, away from the mic and Send, so a press meant for the mic never stops the agent. */}
-                <div className={"composer-status" + (working[selected] ? " on" : "")} aria-hidden={!working[selected]}>
-                  <div>
-                    <span className="composer-working"><StatusDot tone="working" label={`${selected} is working`} /><span>{selected} is working</span></span>
-                    <Button className="danger stop" onClick={interrupt} disabled={!working[selected]} tabIndex={working[selected] ? 0 : -1} aria-label="Stop current task" title="Stop the current task"><StopIcon aria-hidden="true" />Stop</Button>
-                  </div>
                 </div>
               </div>
               </div>

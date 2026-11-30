@@ -5,6 +5,7 @@ import { Dialog } from "../components/Dialog";
 import { ask } from "../components/ask";
 import { TreeMenu } from "../ide/TreeMenu";
 import type { Server, ServerCall, Vpn } from "../lib/types";
+import { SITE_URL } from "../lib/site";
 import { VersionBadge } from "./UpdateButton";
 
 const army = () => window.army;
@@ -53,6 +54,7 @@ export function RailServers({ open }: { open: (id: string) => void }) {
     {list.length > 0 && <span className="rail-servers-label">Servers</span>}
     {list.map(s => <button type="button" key={s.id} className={"rail-server" + (dragging === s.id ? " dragging" : "")} title={`${s.name} · ${s.user ? s.user + "@" : ""}${s.host}`} aria-label={`Open ${s.name}`} onClick={() => open(s.id)} {...props(s.id)}><ServerBadge server={s} size={20} /><span>{s.name}</span></button>)}
     <span className="bar-grow" />
+    <a className="site-link" href={SITE_URL} target="_blank" rel="noreferrer" title={SITE_URL}>Visit site</a>
     <VersionBadge />
   </div>;
 }

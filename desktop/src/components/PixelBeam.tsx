@@ -1,74 +1,192 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Colourful pixel-art light along the bottom edge of the message box (Dispatch Studio voice.md, VoiceBeam in its
- * colourful Dither / Mosaic look). Listening: the columns rise with the real mic level. Working: one lobe of light
- * sweeps left and right. Idle: nothing is drawn and the loop sleeps.
+ * 1px RGB snake running continuously around the rounded-rect border of the composer box
+ * while an agent is working or the mic is listening. Idle: nothing is drawn and the loop sleeps.
  */
 export type BeamState = "idle" | "listening" | "working";
 
-const PALETTE = ["#ffc915", "#ffb07a", "#eb64a0", "#b428e6", "#9aa0ff", "#7ec4ff", "#7fd9ee"].map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
-const CELL = 5, GAP = 1;
+const PAD = 0.5; // keeps the 1px stroke crisp inside the clipped box
 
-const mix = (a: number[], b: number[], t: number) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
-function colourAt(x: number, drift: number) {
-  const p = ((x + drift) % 1 + 1) % 1 * PALETTE.length, i = Math.floor(p), t = p - i;
-  return mix(PALETTE[i % PALETTE.length], PALETTE[(i + 1) % PALETTE.length], t);
+function rgbAt(t: number, shift: number): [number, number, number] {
+  const a = (t * 2 + shift) * Math.PI * 2;
+  return [
+    Math.round(135 + 120 * Math.sin(a)),
+    Math.round(135 + 120 * Math.sin(a + (Math.PI * 2) / 3)),
+    Math.round(135 + 120 * Math.sin(a + (Math.PI * 4) / 3)),
+  ];
+}
+
+function pointOnRoundedRect(s: number, w: number, h: number, r: number): [number, number] {
+  const iw = Math.max(0, w - 2 * PAD);
+  const ih = Math.max(0, h - 2 * PAD);
+  const cr = Math.max(0, Math.min(r - PAD, iw / 2, ih / 2));
+  const top = Math.max(0, iw - 2 * cr);
+  const side = Math.max(0, ih - 2 * cr);
+  const arc = (Math.PI / 2) * cr;
+  const perim = 2 * (top + side) + 4 * arc;
+  if (perim <= 0) return [PAD, PAD];
+
+  let d = ((s % perim) + perim) % perim;
+  const x0 = PAD, y0 = PAD, x1 = w - PAD, y1 = h - PAD;
+
+  if (d < top) return [x0 + cr + d, y0];
+  d -= top;
+  if (d < arc) {
+    const ang = -Math.PI / 2 + (d / arc) * (Math.PI / 2);
+    return [x1 - cr + Math.cos(ang) * cr, y0 + cr + Math.sin(ang) * cr];
+  }
+  d -= arc;
+  if (d < side) return [x1, y0 + cr + d];
+  d -= side;
+  if (d < arc) {
+    const ang = (d / arc) * (Math.PI / 2);
+    return [x1 - cr + Math.cos(ang) * cr, y1 - cr + Math.sin(ang) * cr];
+  }
+  d -= arc;
+  if (d < top) return [x1 - cr - d, y1];
+  d -= top;
+  if (d < arc) {
+    const ang = Math.PI / 2 + (d / arc) * (Math.PI / 2);
+    return [x0 + cr + Math.cos(ang) * cr, y1 - cr + Math.sin(ang) * cr];
+  }
+  d -= arc;
+  if (d < side) return [x0, y1 - cr - d];
+  d -= side;
+  const ang = Math.PI + (arc > 0 ? (d / arc) * (Math.PI / 2) : 0);
+  return [x0 + cr + Math.cos(ang) * cr, y0 + cr + Math.sin(ang) * cr];
 }
 
 export function PixelBeam({ state, analyser }: { state: BeamState; analyser?: AnalyserNode | null }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const live = useRef({ state, analyser }); live.current = { state, analyser };
+  const live = useRef({ state, analyser });
+  live.current = { state, analyser };
+
   useEffect(() => {
-    const c = canvas.current; if (!c) return;
-    const g = c.getContext("2d"); if (!g) return;
+    const c = canvas.current;
+    if (!c) return;
+    const g = c.getContext("2d");
+    if (!g) return;
+
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let raf = 0, level = 0, shown = 0, phase = 0, w = 0, h = 0;
+    let raf = 0;
+    let level = 0;
+    let shown = 0;
+    let head = 0;
+    let hueShift = 0;
+    let w = 0;
+    let h = 0;
+    let radius = 22;
     const buf = new Uint8Array(256);
-    const fit = () => { const dpr = Math.min(window.devicePixelRatio || 1, 2); w = c.clientWidth; h = c.clientHeight; c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); g.setTransform(dpr, 0, 0, dpr, 0, 0); };
-    fit(); const ro = new ResizeObserver(fit); ro.observe(c);
+
+    const fit = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = c.clientWidth;
+      h = c.clientHeight;
+      c.width = Math.round(w * dpr);
+      c.height = Math.round(h * dpr);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const host = c.parentElement?.parentElement || c.parentElement || c;
+      const parsed = parseFloat(getComputedStyle(host).borderTopLeftRadius || "22");
+      radius = Number.isFinite(parsed) ? parsed : 22;
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(c);
+
     const read = () => {
-      const a = live.current.analyser; if (!a) return 0;
-      const n = Math.min(buf.length, a.fftSize); a.getByteTimeDomainData(buf.subarray(0, n));
-      let sum = 0; for (let i = 0; i < n; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+      const a = live.current.analyser;
+      if (!a) return 0;
+      const n = Math.min(buf.length, a.fftSize);
+      a.getByteTimeDomainData(buf.subarray(0, n));
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
       return Math.min(1, Math.sqrt(sum / n) * 4.5);
     };
+
+    const drawSnake = (alphaScale: number) => {
+      g.clearRect(0, 0, w, h);
+      if (alphaScale <= 0.01 || w <= 2 || h <= 2) return;
+      const iw = Math.max(0, w - 2 * PAD);
+      const ih = Math.max(0, h - 2 * PAD);
+      const cr = Math.max(0, Math.min(radius - PAD, iw / 2, ih / 2));
+      const perim = 2 * (Math.max(0, iw - 2 * cr) + Math.max(0, ih - 2 * cr)) + 2 * Math.PI * cr;
+      if (perim <= 0) return;
+
+      const snakeLen = Math.min(perim * 0.42, Math.max(140, perim * 0.32));
+      const steps = Math.max(48, Math.ceil(snakeLen / 3));
+      const seg = snakeLen / steps;
+
+      g.lineWidth = 1;
+      g.lineCap = "round";
+
+      let [px, py] = pointOnRoundedRect(head - snakeLen, w, h, radius);
+      for (let i = 1; i <= steps; i++) {
+        const u = i / steps; // 0 at tail, 1 at head
+        const [nx, ny] = pointOnRoundedRect(head - snakeLen + i * seg, w, h, radius);
+        const [r, gr, b] = rgbAt(u, hueShift);
+        const a = Math.min(1, Math.pow(u, 0.75) * 0.95 * alphaScale);
+        g.strokeStyle = `rgba(${r},${gr},${b},${a.toFixed(3)})`;
+        g.beginPath();
+        g.moveTo(px, py);
+        g.lineTo(nx, ny);
+        g.stroke();
+        px = nx;
+        py = ny;
+      }
+    };
+
     const frame = () => {
       raf = 0;
       const st = live.current.state;
-      const target = st === "listening" ? read() : st === "working" ? 0.5 : 0;
-      // Fast attack, soft release (voice.md envelope).
-      level += (target - level) * (target > level ? 0.3 : 0.08);
-      shown += ((st === "idle" ? 0 : 1) - shown) * 0.08;
-      phase += st === "working" ? 0.03 : 0.012;
-      g.clearRect(0, 0, w, h);
-      if (shown > 0.01 && !document.hidden) {
-        const cols = Math.ceil(w / (CELL + GAP)), rows = Math.ceil(h / (CELL + GAP));
-        const centre = st === "working" ? 0.5 + 0.4 * Math.sin(phase) : 0.5;
-        for (let cx = 0; cx < cols; cx++) {
-          const x = cx / cols;
-          // Height of the column: a broad lobe (sweeping when working) plus a few moving ripples.
-          const lobe = st === "working" ? Math.exp(-((x - centre) ** 2) / 0.02) : 0.55 + 0.45 * Math.exp(-((x - 0.5) ** 2) / 0.12);
-          const ripple = 0.55 + 0.25 * Math.sin(x * 19 + phase * 7) + 0.2 * Math.sin(x * 47 - phase * 11);
-          const reach = Math.min(1, (0.22 + level * 1.7) * lobe * ripple) * shown;
-          const col = colourAt(x, phase * 0.25);
-          for (let cy = 0; cy < rows; cy++) {
-            const fromBottom = cy / rows;                         // 0 at the bottom edge
-            const strength = reach - fromBottom * 1.05;            // fades upward
-            if (strength <= 0) break;
-            if (strength < BAYER[(cy % 4) * 4 + (cx % 4)] * 0.9) continue; // ordered dither: the pixel-art falloff
-            g.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${Math.min(0.95, 0.4 + strength)})`;
-            g.fillRect(cx * (CELL + GAP), h - (cy + 1) * (CELL + GAP), CELL, CELL);
-          }
-        }
+      if (reduced.matches) {
+        g.clearRect(0, 0, w, h);
+        if (st !== "idle" && !document.hidden) drawSnake(0.85);
+        return;
       }
-      if (live.current.state !== "idle" || shown > 0.01) raf = requestAnimationFrame(frame);
+
+      const target = st === "listening" ? read() : st === "working" ? 0.5 : 0;
+      level += (target - level) * (target > level ? 0.3 : 0.08);
+      shown += ((st === "idle" ? 0 : 1) - shown) * 0.12;
+
+      const speed = st === "listening" ? 2.4 + level * 4.2 : 2.8;
+      head += speed;
+      hueShift = (hueShift + 0.008) % 1;
+
+      if (shown > 0.01 && !document.hidden) {
+        drawSnake(shown);
+      } else {
+        g.clearRect(0, 0, w, h);
+      }
+
+      if (live.current.state !== "idle" || shown > 0.01) {
+        raf = requestAnimationFrame(frame);
+      }
     };
-    const kick = () => { if (!raf && !reduced.matches) raf = requestAnimationFrame(frame); };
+
+    const kick = () => {
+      if (reduced.matches) {
+        if (!raf) raf = requestAnimationFrame(frame);
+        return;
+      }
+      if (!raf && (live.current.state !== "idle" || shown > 0.01)) {
+        raf = requestAnimationFrame(frame);
+      }
+    };
     kick();
-    const id = window.setInterval(kick, 250); // wakes the loop when the state leaves idle
-    return () => { cancelAnimationFrame(raf); clearInterval(id); ro.disconnect(); };
+    const id = window.setInterval(kick, 250);
+    const onReduced = () => kick();
+    reduced.addEventListener("change", onReduced);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearInterval(id);
+      reduced.removeEventListener("change", onReduced);
+      ro.disconnect();
+    };
   }, []);
+
   return <canvas ref={canvas} className="pixel-beam" aria-hidden="true" />;
 }
