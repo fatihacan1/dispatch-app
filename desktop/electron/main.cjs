@@ -75,6 +75,8 @@ setInterval(() => { if (!tabs.length) return; const s = JSON.stringify(tabsState
 // Frosted Glass: native blur behind the window (Windows acrylic, macOS vibrancy) where the system has it; the page then draws
 // translucent panels. Without a material the renderer falls back to an opaque tint (data-material is absent).
 let materialOn = false;
+// Window colour behind the page before it paints: Courier (the default) is true black.
+function windowBg(id) { return id === 'light' ? '#f4f4f2' : id === 'dark' || id === 'frosted' ? '#0d0e10' : '#000000'; }
 function setWindowTheme(id) {
   if (!win || win.isDestroyed()) return;
   const frosted = id === 'frosted';
@@ -86,7 +88,7 @@ function setWindowTheme(id) {
   } catch {}
   materialOn = ok;
   const light = id === 'light';
-  const bg = ok ? '#00000000' : light ? '#f4f4f2' : '#0d0e10';
+  const bg = ok ? '#00000000' : windowBg(id);
   try { win.setBackgroundColor(bg); } catch {}
   for (const t of tabs) try { t.view.setBackgroundColor(bg); } catch {}
   if (process.platform !== 'darwin') try { win.setTitleBarOverlay({ color: ok ? '#00000000' : light ? '#ffffff' : '#131417', symbolColor: light ? '#55585f' : '#a3a6ad', height: barHeight() }); } catch {}
@@ -145,7 +147,7 @@ function loadTab(tab) { if (tab.loaded) return; tab.loaded = true; void renderer
 function createTab(folder, { defer = false } = {}) {
   const view = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, zoomFactor: zoomNow() } });
   view.webContents.on('before-input-event', (e, input) => { const dir = zoomKey(input); if (dir !== null) { e.preventDefault(); stepZoom(dir); } });
-  view.setBackgroundColor(materialOn ? '#00000000' : readUi().theme === 'light' ? '#f4f4f2' : '#0d0e10');
+  view.setBackgroundColor(materialOn ? '#00000000' : windowBg(readUi().theme));
   const tab = { id: ++tabSeq, view };
   const host = {
     id: 'tab' + tab.id, ipc: ipcFor(tab), window: win, telegram,

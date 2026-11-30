@@ -7,7 +7,7 @@ import "../usage.css";
 const NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 
 /** Compact chips for the sidebar: provider icon + remaining % of the tightest window; hover shows every window. */
-export function UsageChips({ open }: { open: (provider: string) => void }) {
+export function UsageChips({ open, leds }: { open: (provider: string) => void; /** Courier: ten LED cells instead of a plain chip. */ leds?: boolean }) {
   const { usage, now, loading, refresh } = useUsage();
   const [tip, setTip] = useState<{ id: string; x: number; y: number } | null>(null);
   // The card stays open while the pointer travels from the chip into it, so its Refresh button can be pressed.
@@ -20,14 +20,14 @@ export function UsageChips({ open }: { open: (provider: string) => void }) {
   const show = (id: string, el: HTMLElement) => { keep(); const r = el.getBoundingClientRect(); setTip({ id, x: Math.max(8, Math.min(r.left, window.innerWidth - 348)), y: r.bottom + 4 }); };
   const shown = tip && items.find(u => u.provider === tip.id);
   const busy = !!(shown && loading[shown.provider]);
-  return <div className="usage-bar" role="group" aria-label="Usage limits" onMouseLeave={hide}>
+  return <div className={"usage-bar" + (leds ? " usage-bar-leds" : "")} role="group" aria-label="Usage limits" onMouseLeave={hide}>
     {items.map(u => {
       // Same number as the tooltip: % used of the tightest window.
       const w = tightest(u)!; const left = remaining(w), used = Math.round(w.usedPercent);
       return <button type="button" key={u.provider} className={`usage-chip ${levelOf(left)}${u.stale ? " stale" : ""}`} data-provider={u.provider}
         aria-label={`${NAMES[u.provider] || u.provider}: ${used}% used, ${w.label}. Open in Providers`}
         onMouseEnter={e => show(u.provider, e.currentTarget)} onFocus={e => show(u.provider, e.currentTarget)} onBlur={hide} onClick={() => open(u.provider)}>
-        <ProviderIcon className="usage-icon" provider={u.provider} alt="" /><span>{used}%</span>
+        <ProviderIcon className="usage-icon" provider={u.provider} alt="" />{leds && <span className="usage-leds" aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <i key={i} className={i < Math.round(used / 10) ? "on" : ""} style={{ transitionDelay: `${i * 30}ms` }} />)}</span>}<span>{used}%</span>
       </button>;
     })}
     {/* Rendered on <body>: a panel with backdrop-filter (Frosted Glass) becomes the containing block of position:fixed

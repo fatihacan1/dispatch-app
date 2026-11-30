@@ -3,6 +3,7 @@ import { BookmarkIcon, ChevronRightIcon, CommandLineIcon, EllipsisHorizontalIcon
 import { Button, ProviderIcon, StatusDot, type Tone } from "../components/common";
 import type { Message } from "../lib/types";
 import { UsageChips } from "../components/Usage";
+import { useThemeId } from "../theme/theme";
 import { TelegramMark, useTelegramOwner } from "./ToolsExtra";
 
 export type AgentInfo = { name: string; provider: string; model: string; template?: string; enlistedBy?: string; tone: Tone; status: string };
@@ -153,6 +154,7 @@ export function Sidebar(p: Props) {
   const [menuPos, setMenuPos] = useState<React.CSSProperties>({});
   const [tgOwner, setTgOwner] = useTelegramOwner();
   const [panes, setPanes] = usePanes();
+  const themeId = useThemeId();
   const host = useRef<HTMLDivElement>(null);
   const togglePane = (id: PaneId) => setPanes({ ...panes, [id]: { ...panes[id], open: !panes[id].open } });
   const openMenu = (name: string, el: HTMLElement) => {
@@ -161,7 +163,7 @@ export function Sidebar(p: Props) {
     p.setMenu(name);
   };
   return <aside className="sidebar" id="agent-activity" aria-label="Team and activity">
-    <UsageChips open={id => p.openProvider?.(id)} />
+    {themeId !== "courier" && <UsageChips open={id => p.openProvider?.(id)} />}
     <div className="side-panes" ref={host}>
     <Section id="team" title="Team" open={panes.team.open} toggle={() => togglePane("team")} style={paneStyle(panes.team)} meta={p.agents.length} action={<button type="button" className="icon-button" aria-label="+ Enlist agent" title="Enlist agent" onClick={p.enlist}><PlusIcon /></button>}>
       <div className="team">

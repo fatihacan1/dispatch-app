@@ -1133,12 +1133,12 @@ ipcMain.handle('ui:set', (_e, patch) => {
   if (patch && typeof patch.terminalShell === 'string' && /^[\w-]{1,20}$/.test(patch.terminalShell)) next.terminalShell = patch.terminalShell;
   for (const k of ['terminalPath', 'terminalArgs', 'terminalCwd']) if (patch && typeof patch[k] === 'string' && patch[k].length <= 1000) next[k] = patch[k].trim();
   // Settings > Appearance: menu icon set and how the Files panel behaves.
-  if (patch && ['mono', 'color'].includes(patch.navIcons)) next.navIcons = patch.navIcons;
+  if (patch && ['mono', 'color', 'art'].includes(patch.navIcons)) next.navIcons = patch.navIcons;
   // Settings > Appearance > Theme: id plus the user's color overrides (hex only). The window material follows the theme.
-  if (patch && ['dark', 'light', 'frosted'].includes(patch.theme)) { next.theme = patch.theme; setImmediate(() => host.setTheme && host.setTheme(patch.theme)); }
+  if (patch && ['courier', 'dark', 'light', 'frosted'].includes(patch.theme)) { next.theme = patch.theme; next.themeMigrated = true; setImmediate(() => host.setTheme && host.setTheme(patch.theme)); }
   if (patch && patch.themeColors && typeof patch.themeColors === 'object') {
     const clean = {};
-    for (const [t, own] of Object.entries(patch.themeColors)) if (['dark', 'light', 'frosted'].includes(t) && own && typeof own === 'object') {
+    for (const [t, own] of Object.entries(patch.themeColors)) if (['courier', 'dark', 'light', 'frosted'].includes(t) && own && typeof own === 'object') {
       clean[t] = {}; for (const k of ['accent', 'background', 'surface', 'text']) if (typeof own[k] === 'string' && /^#[0-9a-fA-F]{6}$/.test(own[k])) clean[t][k] = own[k];
     }
     next.themeColors = clean;

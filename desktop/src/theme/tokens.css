@@ -216,6 +216,38 @@
   --glass-shine: rgba(255, 255, 255, 0.08);
   --loader-track: rgba(255, 255, 255, 0.14);
 }
+/*
+  Courier (default since 0.1.44): Apple-style true black, neutral system greys, white as the only action colour.
+  The ukiyo-e courier art and the condensed display type are the brand; everything else stays quiet.
+*/
+:root[data-theme="courier"] {
+  color-scheme: dark;
+  --font-display: "Barlow Condensed", "Geist", system-ui, sans-serif;
+  --bg: #000000; --surface: #111113; --raised: #1c1c1e; --overlay: #1c1c1e; --hover: #232325;
+  --selected: #2c2c2e; --selected-line: #48484a; --line: #242426; --line-strong: #2f2f32;
+  --text: #f5f5f7; --text-2: #a1a1a6; --text-3: #6e6e73; --text-on-primary: #0b0b0c;
+  --primary: #f5f5f7; --primary-hover: #ffffff;
+  --danger: #ff453a; --danger-hover: #ff5b52; --focus: #0a84ff;
+  --switch-on: #30d158;
+  --status-working: #30d158; --status-waiting: #ff9f0a; --status-needs: #ff9f0a; --status-error: #ff453a; --status-idle: #6e6e73;
+  --diff-add: #30d158; --diff-del: #ff453a;
+  --update: #f5f5f7; --update-hover: #ffffff; --update-glow: rgba(245, 245, 247, 0.35); --update-glow-off: rgba(245, 245, 247, 0);
+  --term-bg: #0a0a0b; --term-fg: #e5e5ea; --term-cursor: #f5f5f7; --term-selection: #3a3a3c;
+  --voice-bar: #f5f5f7;
+  --music-bg: #000000;
+  /* Team wallet cards: each agent its own solid card, the front (selected) card cream */
+  --card-front: #efe9dc; --card-0: #e9b949; --card-1: #8fa08a; --card-2: #f46049; --card-3: #8b8ff0; --card-4: #d9a066; --card-5: #7fb4c9; --card-ink: #111111;
+  --radius-sm: 8px; --radius: 12px; --radius-lg: 22px;
+  --shadow-pop: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--line-strong);
+  --topbar-h: 56px; --rail-w: 76px; --sidebar-w: 340px; --control-h: 32px; --row-h: 34px;
+  --gutter: 16px; --pad: 20px; --target: 44px;
+  --ease-out: cubic-bezier(0.19, 1, 0.22, 1);
+  --dur-fast: 160ms; --dur: 260ms; --dur-slow: 420ms;
+  --loader-bar: #f5f5f7; --loader-track: #242426; --boot-accent: #f46049;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="courier"] { --dur-fast: 0ms; --dur: 0ms; --dur-slow: 0ms; }
+}
 /* Opaque fallback when the window has no native material and the CSS blur has nothing to blur. */
 :root[data-theme="frosted"]:not([data-material]) body { background: #2b3342; }
 :root[data-theme="frosted"] body { background: transparent; }

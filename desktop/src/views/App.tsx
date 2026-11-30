@@ -5,6 +5,9 @@ import type { OpenRequest } from "../ide/IdePanel";
 import { Terminals, type Shell } from "../ide/Terminals";
 import { afterFirstPaint, hideBoot, setBootStatus, waitForResponsive } from "../theme/boot";
 import { ThemeSettings } from "../theme/ThemeSettings";
+import { useThemeId } from "../theme/theme";
+import { PixelBeam } from "../components/PixelBeam";
+import { UsageChips } from "../components/Usage";
 import { Dictation, joinSpoken } from "../voice/dictation";
 import { Visualizer } from "../voice/Visualizer";
 import { VoiceSettings } from "../voice/VoiceSettings";
@@ -48,6 +51,8 @@ import { ImageStrip, type StripImage } from "../components/ImageStrip";
 
 type Timed = Message & { time?: number };
 const MAX_FILES = 20;
+/** Woodblock rail icons (public/rail), drawn for the Courier theme. */
+const RAIL_ART: Record<string, string> = { agent: "chat", tools: "extensions" };
 /** A tool's rail icon: its page's own favicon (favicon.svg, then .png, then .ico), the globe when it has none or is down. */
 function ToolRailIcon({ page }: { page: string }) {
   const [src, setSrc] = useState<string | null>(null);
@@ -513,7 +518,10 @@ export function App() {
     return () => ro.disconnect();
   }, [view, agents.length]);
   // Settings > Appearance (stored in ~/.dispatch/ui.json): menu icons and Files panel behaviour.
-  const [prefs, setPrefs] = useState<{ navIcons?: "mono" | "color"; ideEditorOnFile?: boolean; ideTreeToggle?: boolean }>({});
+  const themeId = useThemeId();
+  const [prefs, setPrefs] = useState<{ navIcons?: "mono" | "color" | "art"; ideEditorOnFile?: boolean; ideTreeToggle?: boolean }>({});
+  // Courier draws the rail with its woodblock icons unless the user picked other icons.
+  const navIcons = prefs.navIcons || (themeId === "courier" ? "art" : "mono");
   const setPref = (patch: Partial<typeof prefs>) => { setPrefs(p => ({ ...p, ...patch })); void window.army.ui?.set(patch).catch(() => {}); };
   // Zoom of the whole window (Ctrl + / Ctrl - / Ctrl 0, like VS Code). The main process applies it to every tab.
   const [zoom, setZoom] = useState(1);
@@ -987,13 +995,14 @@ export function App() {
           {needs > 0 && <span className="live-needs">· {needs} {needs === 1 ? "needs" : "need"} you</span>}
           {demo && <span className="live-tokens">· 12.4k tokens</span>}
         </div>}
+        {themeId === "courier" && <UsageChips leds open={id => { setProviderFocus(id); setView("providers"); }} />}
         <Schedules key={workspace} />
         <Button className="search-trigger" onClick={() => setSearch(true)}><MagnifyingGlassIcon aria-hidden="true" /><span>Search</span><kbd>Ctrl K</kbd></Button>
       </header>
       <nav className="rail" aria-label="Views">
         {NAV.map(([id, short, label, Icon]) => {
           const active = id === "home" ? showHome : !showHome && view === id;
-          const item = <button type="button" key={id} className={"rail-item" + (active ? " active" : "")} aria-current={active ? "page" : undefined} aria-label={label} title={label} disabled={id === "agent" && agents.length === 0} onClick={() => go(id)}>{prefs.navIcons === "color" ? <img className="rail-color" src={`./nav-color/${id}.svg`} alt="" aria-hidden="true" /> : <Icon aria-hidden="true" />}<span>{short}</span>{id === "overview" && tasksNeedLook > 0 && <span className="rail-count" aria-label={`${tasksNeedLook} waiting or stalled`}>{tasksNeedLook}</span>}</button>;
+          const item = <button type="button" key={id} className={"rail-item" + (active ? " active" : "")} aria-current={active ? "page" : undefined} aria-label={label} title={label} disabled={id === "agent" && agents.length === 0} onClick={() => go(id)}>{navIcons === "art" ? <img className="rail-art" src={`./rail/${RAIL_ART[id] || id}.png`} alt="" aria-hidden="true" draggable={false} /> : navIcons === "color" ? <img className="rail-color" src={`./nav-color/${id}.svg`} alt="" aria-hidden="true" /> : <Icon aria-hidden="true" />}<span>{short}</span>{id === "overview" && tasksNeedLook > 0 && <span className="rail-count" aria-label={`${tasksNeedLook} waiting or stalled`}>{tasksNeedLook}</span>}</button>;
           if (id !== "servers" || !toolPages.length) return item;
           // Custom tools with a page of their own (Extensions > Tools) get a tab right under Servers.
           return <React.Fragment key={id}>{item}{toolPages.map(t => { const on = !showHome && view === "tool:" + t.id; return <button type="button" key={t.id} className={"rail-item" + (on ? " active" : "")} aria-current={on ? "page" : undefined} aria-label={t.name} title={t.name} onClick={() => go("tool:" + t.id)}><ToolRailIcon page={t.page!} /><span>{t.name.length > 9 ? t.name.slice(0, 8) + "…" : t.name}</span></button>; })}</React.Fragment>;
@@ -1120,7 +1129,7 @@ export function App() {
                 {window.army.zoom && <div className="setting-row"><div><b>Zoom</b><p>Size of everything in the window: chat, menus, editor and terminals. Ctrl + and Ctrl - anywhere, Ctrl 0 for 100%.</p></div>
                   <div className="zoom-set"><Button className="secondary" aria-label="Zoom out" onClick={() => void window.army.zoom!.step(-1)}>-</Button><output aria-label="Zoom level">{Math.round(zoom * 100)}%</output><Button className="secondary" aria-label="Zoom in" onClick={() => void window.army.zoom!.step(1)}>+</Button><Button className="ghost" disabled={zoom === 1} onClick={() => void window.army.zoom!.step(0)}>Reset</Button></div></div>}
                 <div className="setting-row"><div><b>Menu icons</b><p>{prefs.navIcons === "color" ? <>Colored icons from Fluent UI System Icons by Microsoft (MIT license, <a href="https://github.com/microsoft/fluentui-system-icons" target="_blank" rel="noreferrer">github.com/microsoft/fluentui-system-icons</a>).</> : "Icons in the left menu. Colored icons are an open-source set by Microsoft, credited here once you pick them."}</p></div>
-                  <select aria-label="Menu icons" value={prefs.navIcons || "mono"} onChange={e => setPref({ navIcons: e.target.value as "mono" | "color" })}><option value="mono">Monochrome</option><option value="color">Colored (Fluent)</option></select></div>
+                  <select aria-label="Menu icons" value={navIcons} onChange={e => setPref({ navIcons: e.target.value as "mono" | "color" })}><option value="mono">Monochrome</option><option value="color">Colored (Fluent)</option><option value="art">Woodblock (Courier)</option></select></div>
                 <label className="setting-row"><div><b>Open the editor with the first file</b><p>With no file open, Files shows only the tree in a narrow panel. Off: the editor area is always there.</p></div>
                   <input type="checkbox" aria-label="Open the editor with the first file" checked={!!prefs.ideEditorOnFile} onChange={e => setPref({ ideEditorOnFile: e.target.checked })} /></label>
                 <label className="setting-row"><div><b>Button to hide the file tree</b><p>Adds a button in Files that folds the tree away, so an open file gets the whole panel.</p></div>
@@ -1144,7 +1153,9 @@ export function App() {
               terminal={<Terminals shells={shells} active={shellActive} setActive={setShellActive} onClose={() => setTermOpen(false)} height={termH} setHeight={setTermH} focusNonce={termFocus} />} /></Suspense>}</div>
             <div className="ide-resizer" role="separator" aria-orientation="vertical" aria-label="Resize files panel" tabIndex={ide ? 0 : -1} onPointerDown={startIdeResize} onKeyDown={e => { const d = e.key === "ArrowLeft" ? -32 : e.key === "ArrowRight" ? 32 : 0; if (!d) return; if (ideCompact) setTreeW(w => Math.min(520, Math.max(240, w + d))); else setIdeW(w => Math.max(420, w + d)); }} />
             <div className="chat">
-              {office && <><div className="stage" style={{ height: stageH }}><Suspense fallback={null}>{heavyOk && <Office agents={team.filter(a => a.name !== "boss").map(a => ({ name: a.name, role: a.model }))} messages={messages} working={working} active={onAgentPage} load={officeByHand.current} onReady={() => setBootReady(b => b.office ? b : { ...b, office: true })} />}</Suspense></div>
+              {office && <><div className="stage" style={{ height: stageH }}><Suspense fallback={null}>{heavyOk && <Office agents={team.filter(a => a.name !== "boss").map(a => ({ name: a.name, role: a.model }))} messages={messages} working={working} active={onAgentPage} load={officeByHand.current} onReady={() => setBootReady(b => b.office ? b : { ...b, office: true })} />}</Suspense>
+                {themeId === "courier" && (() => { const cur = team.find(a => a.name === selected); return <div className="stage-title" key={selected} aria-hidden="true"><h2>{selected}</h2><p>{working[selected] ? <span className="stage-pill live"><i />Working</span> : <span className="stage-pill">{cur?.status || "Idle"}</span>}{cur?.model && <span className="stage-pill"><b>{cur.model}</b></span>}</p></div>; })()}
+              </div>
               <div className="splitter" role="separator" aria-orientation="horizontal" aria-label="Resize office" tabIndex={0} onPointerDown={startResize} onKeyDown={e => { if (e.key === "ArrowUp") setStageH(h => Math.max(160, h - 24)); if (e.key === "ArrowDown") setStageH(h => h + 24); }} /></>}
               <div className="chat-pane">
               <div className="chat-head">
@@ -1197,6 +1208,7 @@ export function App() {
                 onDragOver={e => { const types = Array.from(e.dataTransfer.types); if (types.includes("application/x-dispatch-path")) { e.preventDefault(); e.dataTransfer.dropEffect = "link"; return; } if (types.includes("Files")) { e.preventDefault(); setDraggingFiles(true); } }}
                 onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDraggingFiles(false); }}
                 onDrop={e => { e.preventDefault(); setDraggingFiles(false); if (archive || sending) return; const path = e.dataTransfer.getData("application/x-dispatch-path"); if (path) insertPath(path); else addFiles(e.dataTransfer.files); }}>
+                {themeId === "courier" && <div className="pixel-beam-clip"><PixelBeam state={voice === "on" ? "listening" : working[selected] ? "working" : "idle"} analyser={voiceAnalyser} /></div>}
                 {mode === "chat" && !atBottom && <button type="button" className="jump-bottom" aria-label="Scroll to the latest message" title="Latest message" onClick={() => toBottom(true)}><ArrowDownIcon aria-hidden="true" /></button>}
                 {draggingFiles && <div className="drop-hint">Drop files to attach</div>}
                 {mention && !archive && <MentionMenu items={mentionList} index={Math.min(mention.index, Math.max(0, mentionList.length - 1))} query={mention.query} loading={mentionAll.loading} pick={pickMention} hover={i => setMention(v => v && { ...v, index: i })} />}
