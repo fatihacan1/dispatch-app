@@ -494,6 +494,14 @@ export function App() {
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => { const startY = e.clientY, start = stageH, box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); const move = (ev: PointerEvent) => { stageRef.current = Math.min(box.height - 220, Math.max(160, start + ev.clientY - startY)); setStageH(stageRef.current); }; const up = () => { if (stageRef.current) void window.army.ui?.set({ officeHeight: stageRef.current }).catch(() => {}); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); document.body.classList.remove("resizing"); }; document.body.classList.add("resizing"); window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); };
   // Closed until the saved choice is read, so a scene the user had closed never flashes up at start.
   const [office, setOfficeOn] = useState(false);
+  // The stage folds away instead of vanishing: it stays mounted for its close animation, then unmounts.
+  const [stageLeaving, setStageLeaving] = useState(false);
+  const officeWas = useRef(false);
+  useEffect(() => {
+    if (officeWas.current && !office) { setStageLeaving(true); const t = window.setTimeout(() => setStageLeaving(false), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 340); officeWas.current = office; return () => clearTimeout(t); }
+    if (office) setStageLeaving(false);
+    officeWas.current = office;
+  }, [office]);
   const officeByHand = useRef(false);
   const setOffice = (next: boolean | ((v: boolean) => boolean)) => setOfficeOn(v => { const on = typeof next === "function" ? next(v) : next; officeByHand.current = on; void window.army.ui?.set({ officeOpen: on }).catch(() => {}); return on; });
   const stageRef = useRef(0);
@@ -1191,9 +1199,9 @@ export function App() {
               terminal={<Terminals shells={shells} active={shellActive} setActive={setShellActive} onClose={() => setTermOpen(false)} height={termH} setHeight={setTermH} focusNonce={termFocus} />} /></Suspense>}</div>
             <div className="ide-resizer" role="separator" aria-orientation="vertical" aria-label="Resize files panel" tabIndex={ide ? 0 : -1} onPointerDown={startIdeResize} onKeyDown={e => { const d = e.key === "ArrowLeft" ? -32 : e.key === "ArrowRight" ? 32 : 0; if (!d) return; if (ideCompact) setTreeW(w => Math.min(520, Math.max(240, w + d))); else setIdeW(w => Math.max(420, w + d)); }} />
             <div className="chat">
-              {office && <><div className="stage" style={{ height: stageH }}><Suspense fallback={null}>{heavyOk && <Office agents={team.filter(a => a.name !== "boss").map(a => ({ name: a.name, role: a.model }))} messages={messages} working={working} active={onAgentPage} load={officeByHand.current} onReady={() => setBootReady(b => b.office ? b : { ...b, office: true })} />}</Suspense>
+              {(office || stageLeaving) && <><div className={"stage" + (office ? "" : " closing")} style={{ height: stageH }}><Suspense fallback={null}>{heavyOk && <Office agents={team.filter(a => a.name !== "boss").map(a => ({ name: a.name, role: a.model }))} messages={messages} working={working} active={onAgentPage} load={officeByHand.current} onReady={() => setBootReady(b => b.office ? b : { ...b, office: true })} />}</Suspense>
               </div>
-              <div className="splitter" role="separator" aria-orientation="horizontal" aria-label="Resize office" tabIndex={0} onPointerDown={startResize} onKeyDown={e => { if (e.key === "ArrowUp") setStageH(h => Math.max(160, h - 24)); if (e.key === "ArrowDown") setStageH(h => h + 24); }} /></>}
+              <div className={"splitter" + (office ? "" : " closing")} role="separator" aria-orientation="horizontal" aria-label="Resize office" tabIndex={0} onPointerDown={startResize} onKeyDown={e => { if (e.key === "ArrowUp") setStageH(h => Math.max(160, h - 24)); if (e.key === "ArrowDown") setStageH(h => h + 24); }} /></>}
               <div className="chat-pane">
               <div className="chat-head">
                 {!ide && <button type="button" className={"button ghost ide-toggle" + (ide ? " on" : "")} onClick={() => toggleIde()} aria-pressed={ide} aria-label={ide ? "Hide files" : "Show files"} title="Files, editor and terminal (Ctrl E)"><CodeBracketIcon aria-hidden="true" />Files</button>}
