@@ -1240,7 +1240,8 @@ export function App() {
                   <span className="grow" />
                   {!working[selected] && <span className="composer-hint">Enter to send · Shift Enter for new line</span>}
                   <button type="button" className={"icon-button mic-button" + (voice === "on" ? " recording" : voice === "starting" ? " starting" : "")} disabled={!!archive || sending} onClick={() => void (voice === "off" ? startVoice() : stopVoice())} aria-pressed={voice !== "off"} aria-label={voice === "off" ? "Voice typing" : "Stop voice typing"} title={voice === "off" ? "Voice typing: speak, it types (shortcut in Settings, Voice)" : "Stop listening (Esc). Enter sends."}>
-                    {voice === "on" ? <Visualizer analyser={voiceAnalyser} width={54} height={18} /> : <MicrophoneIcon />}
+                    {/* Courier shows the level as the pixel light under the box, so the button keeps its size */}
+                    {voice === "on" && themeId !== "courier" ? <Visualizer analyser={voiceAnalyser} width={54} height={18} /> : <MicrophoneIcon />}
                   </button>
                   <Button className="primary send" onClick={() => void send()} disabled={!!archive || sending || (!text.trim() && !attachments.length && voice === "off")} aria-label="Send" title="Send (Enter)"><PaperAirplaneIcon aria-hidden="true" /></Button>
                 </div>

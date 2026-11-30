@@ -440,3 +440,8 @@
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme="courier"] .mem-editor:not(.mem-empty), :root[data-theme="courier"] .mem-editor > *, :root[data-theme="courier"] .skill-item, :root[data-theme="courier"] .mem-table tbody tr { animation: none; }
 }
+/* Mic while listening: same size as at rest, white with a soft pulse; the level itself is the pixel light below */
+:root[data-theme="courier"] .mic-button.recording { width: 40px; padding: 0; background: var(--text); color: var(--text-on-primary); animation: courier-mic 1.6s ease-in-out infinite; }
+:root[data-theme="courier"] .mic-button.starting { background: var(--selected); color: var(--text); }
+@keyframes courier-mic { 50% { box-shadow: 0 0 0 6px rgba(245, 245, 247, .16); } }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .mic-button.recording { animation: none; } }
