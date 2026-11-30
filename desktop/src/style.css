@@ -1582,3 +1582,32 @@ html.win-moving *, html.win-moving *::before, html.win-moving *::after { animati
 .md .md-file code { color: inherit; }
 .md .md-file:hover { text-decoration: underline; }
 .md .md-file:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+
+/* ── Recipient picker (components/RecipientPicker.tsx): the list grows out of the "To" button and folds back (R26b) ── */
+.recipient-picker { position: relative; }
+button.recipient { border: 0; background: none; font: inherit; cursor: pointer; padding-right: 24px; transition: background var(--dur) var(--ease-out); }
+button.recipient:disabled { cursor: default; opacity: .6; }
+button.recipient:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.recipient-name { color: var(--text); font-weight: 500; }
+button.recipient svg { transition: transform 180ms cubic-bezier(.3, .75, .1, 1); }
+button.recipient[aria-expanded="true"] svg { transform: rotate(180deg); }
+.recipient-menu {
+  position: absolute; z-index: 30; left: 0; bottom: calc(100% + 8px); min-width: 220px; max-height: 280px; overflow-y: auto; margin: 0; padding: 6px; list-style: none;
+  border-radius: 14px; background: var(--raised); box-shadow: 0 0 0 1px var(--line), 0 18px 44px rgba(0, 0, 0, .45); outline: none;
+  transform-origin: 18px calc(100% + 8px); animation: recipient-open 180ms cubic-bezier(.3, .75, .1, 1) both;
+}
+.recipient-menu[data-state="closing"] { animation: recipient-close 140ms cubic-bezier(.5, 0, .2, 1) both; }
+@keyframes recipient-open { from { opacity: 0; transform: translateY(6px) scale(.92); clip-path: inset(30% 20% 0 0 round 14px); } to { clip-path: inset(0 0 0 0 round 14px); } }
+@keyframes recipient-close { to { opacity: 0; transform: translateY(4px) scale(.94); } }
+.recipient-menu li { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 9px; color: var(--text-2); font-size: var(--text-sm); cursor: pointer; white-space: nowrap; animation: recipient-item 220ms cubic-bezier(.3, .75, .1, 1) both; animation-delay: calc(var(--i) * 18ms + 40ms); transition: background 120ms, color 120ms; }
+@keyframes recipient-item { from { opacity: 0; transform: translateY(4px); } }
+.recipient-menu li[data-active] { background: var(--hover); color: var(--text); }
+.recipient-menu li[aria-selected="true"] { color: var(--text); }
+.recipient-opt-name { font-weight: 500; }
+.recipient-menu small { margin-left: auto; color: var(--text-3); font-size: var(--text-xs); }
+.recipient-check { width: 14px; height: 14px; flex: none; color: var(--text); }
+.recipient-menu small + .recipient-check { margin-left: 2px; }
+.recipient-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.recipient-dot[data-working] { animation: recipient-beat 1.4s ease-in-out infinite; }
+@keyframes recipient-beat { 50% { transform: scale(.55); opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .recipient-menu, .recipient-menu[data-state="closing"], .recipient-menu li, .recipient-dot[data-working], button.recipient svg { animation: none; transition: none; } }

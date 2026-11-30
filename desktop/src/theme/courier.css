@@ -447,3 +447,4 @@
 :root[data-theme="courier"] .side-files:not(.open) .side-tabs { margin-bottom: 0; }
 :root[data-theme="courier"] .side-section, :root[data-theme="courier"] .side-files { transition: flex-grow 280ms var(--ease-out), min-height 280ms var(--ease-out), padding 280ms var(--ease-out); }
 :root[data-theme="courier"] .live { white-space: nowrap; flex: none; }
+:root[data-theme="courier"] button.recipient { padding-right: 30px; }

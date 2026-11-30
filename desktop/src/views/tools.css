@@ -44,6 +44,7 @@
 .tools-page .prov-row { height: 100%; min-height: 272px; align-self: start; interpolate-size: allow-keywords; transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), height 360ms var(--ease-out); }
 /* clip, not hidden: a focused field inside can never scroll the text away, and the status pill (positioned on the card) stays visible */
 .tools-page .prov-row > .prov-main { flex: 1; min-height: 0; overflow: clip; }
-.tools-page .prov-row:is(:hover, :focus-within) { height: auto; min-height: 100%; z-index: 4; transition-delay: 0s, 0s, 0s, 220ms; }
-.tools-page .prov-row:is(:hover, :focus-within) > .prov-main { overflow: visible; }
+.tools-page .prov-row > .prov-main > * { flex-shrink: 0; } /* the card clips its text; the lines themselves never squeeze to nothing */
+.tools-page .prov-row:is(:hover, :focus-within) { height: auto; min-height: 100%; z-index: 4; transition-delay: 0s, 0s, 0s, 160ms; }
+/* The text stays clipped by the card while it grows, so it slides into view with the card instead of jumping ahead */
 @media (prefers-reduced-motion: reduce) { .tools-page .prov-row { transition: none; } }

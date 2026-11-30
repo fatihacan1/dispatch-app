@@ -8,6 +8,7 @@ import { ThemeSettings } from "../theme/ThemeSettings";
 import { useThemeId } from "../theme/theme";
 import { PixelBeam } from "../components/PixelBeam";
 import { PixelWave } from "../components/PixelWave";
+import { RecipientPicker } from "../components/RecipientPicker";
 import { UsageChips } from "../components/Usage";
 import { Dictation, joinSpoken } from "../voice/dictation";
 import { Visualizer } from "../voice/Visualizer";
@@ -1272,7 +1273,7 @@ export function App() {
                 <div className="composer-bar">
                   <input ref={fileInput} type="file" multiple hidden onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
                   <button type="button" className="icon-button" title="Attach files" aria-label="Attach files" disabled={!!archive || sending} onClick={() => fileInput.current?.click()}><PaperClipIcon /></button>
-                  <label className="recipient"><span>To</span><select id="message-recipient" aria-label="Recipient" value={selected} onChange={e => setSelected(e.target.value)}>{agents.map(a => <option key={a} value={a}>{a}</option>)}</select><ChevronDownIcon aria-hidden="true" /></label>
+                  <RecipientPicker value={selected} onChange={setSelected} options={team.map(a => ({ name: a.name, detail: labels[a.provider] || a.provider, working: !!working[a.name], color: agentColor(a.name) }))} />
                   <span className="grow" />
                   {working[selected]
                     ? <Button className="danger stop" onClick={interrupt} aria-label="Stop current task" title="Stop the current task"><StopIcon aria-hidden="true" />Stop</Button>
