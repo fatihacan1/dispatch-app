@@ -121,5 +121,5 @@ export function ToolPage({ tool }: { tool: CustomTool }) {
   </div></div>;
   // The page gets Dispatch's interface language so it can follow it (?lang=en|tr).
   const src = (() => { try { const u = new URL(tool.page!); u.searchParams.set("lang", getLang()); return u.toString(); } catch { return tool.page; } })();
-  return <iframe className="tool-page" title={tool.name} src={src} key={n} />;
+  return <iframe className="tool-page" title={tool.name} src={src} key={n} allow="clipboard-read; clipboard-write; fullscreen; autoplay" />;
 }
