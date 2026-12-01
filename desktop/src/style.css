@@ -704,6 +704,8 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .stage { position: relative; flex: none; min-height: 160px; background: var(--bg); overflow: hidden; animation: stage-open 440ms cubic-bezier(.3, .75, .1, 1) both; }
 /* Office / Music panel: opens down from the top and folds back up (height to and from its set size), never a cut */
 .stage.closing { animation: stage-close 320ms cubic-bezier(.5, 0, .2, 1) both; pointer-events: none; }
+/* While it folds, the scene keeps its size (the box clips it), so the 3D canvas never re-renders at every step */
+.stage.closing > * { height: var(--stage-h); min-height: var(--stage-h); flex: none; }
 .splitter.closing { visibility: hidden; }
 @keyframes stage-open { from { height: 0; min-height: 0; opacity: .2; } }
 @keyframes stage-close { to { height: 0; min-height: 0; opacity: 0; } }

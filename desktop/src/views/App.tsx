@@ -494,14 +494,16 @@ export function App() {
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => { const startY = e.clientY, start = stageH, box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); const move = (ev: PointerEvent) => { stageRef.current = Math.min(box.height - 220, Math.max(160, start + ev.clientY - startY)); setStageH(stageRef.current); }; const up = () => { if (stageRef.current) void window.army.ui?.set({ officeHeight: stageRef.current }).catch(() => {}); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); document.body.classList.remove("resizing"); }; document.body.classList.add("resizing"); window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); };
   // Closed until the saved choice is read, so a scene the user had closed never flashes up at start.
   const [office, setOfficeOn] = useState(false);
-  // The stage folds away instead of vanishing: it stays mounted for its close animation, then unmounts.
-  const [stageLeaving, setStageLeaving] = useState(false);
-  const officeWas = useRef(false);
+  // The stage folds away instead of vanishing: it stays mounted (set in render, so it never unmounts for a frame and
+  // remounts the scene) until its close animation ends.
+  const [stageMounted, setStageMounted] = useState(false);
+  if (office && !stageMounted) setStageMounted(true);
+  const stageLeaving = stageMounted && !office;
   useEffect(() => {
-    if (officeWas.current && !office) { setStageLeaving(true); const t = window.setTimeout(() => setStageLeaving(false), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 340); officeWas.current = office; return () => clearTimeout(t); }
-    if (office) setStageLeaving(false);
-    officeWas.current = office;
-  }, [office]);
+    if (!stageLeaving) return;
+    const t = window.setTimeout(() => setStageMounted(false), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 400);
+    return () => clearTimeout(t);
+  }, [stageLeaving]);
   const officeByHand = useRef(false);
   const setOffice = (next: boolean | ((v: boolean) => boolean)) => setOfficeOn(v => { const on = typeof next === "function" ? next(v) : next; officeByHand.current = on; void window.army.ui?.set({ officeOpen: on }).catch(() => {}); return on; });
   const stageRef = useRef(0);
@@ -529,7 +531,7 @@ export function App() {
   }, [view, agents.length]);
   // Settings > Appearance (stored in ~/.dispatch/ui.json): menu icons and Files panel behaviour.
   const themeId = useThemeId();
-  const [prefs, setPrefs] = useState<{ navIcons?: "mono" | "color" | "art"; ideEditorOnFile?: boolean; ideTreeToggle?: boolean }>({});
+  const [prefs, setPrefs] = useState<{ navIcons?: "mono" | "color" | "art"; ideEditorOnFile?: boolean; ideTreeToggle?: boolean; bossDelegation?: "balanced" | "solo" | "team" }>({});
   // Courier draws the rail with its woodblock icons unless the user picked other icons.
   const navIcons = prefs.navIcons || (themeId === "courier" ? "art" : "mono");
   const setPref = (patch: Partial<typeof prefs>) => { setPrefs(p => ({ ...p, ...patch })); void window.army.ui?.set(patch).catch(() => {}); };
@@ -542,7 +544,7 @@ export function App() {
     const uiApi = window.army.ui;
     if (!uiApi) { setOfficeOn(true); setBootReady(b => ({ ...b, ui: true })); return; }
     void uiApi.get().then((u: any) => {
-      setPrefs({ navIcons: u?.navIcons, ideEditorOnFile: !!u?.ideEditorOnFile, ideTreeToggle: !!u?.ideTreeToggle });
+      setPrefs({ navIcons: u?.navIcons, ideEditorOnFile: !!u?.ideEditorOnFile, ideTreeToggle: !!u?.ideTreeToggle, bossDelegation: u?.bossDelegation });
       setOfficeOn(u?.officeOpen !== false);
       if (u?.officeHeight) setStageH(u.officeHeight);
       if (u?.ideWidth) setIdeW(u.ideWidth);
@@ -1174,6 +1176,8 @@ export function App() {
                 <ThemeSettings />
                 {window.army.zoom && <div className="setting-row"><div><b>Zoom</b><p>Size of everything in the window: chat, menus, editor and terminals. Ctrl + and Ctrl - anywhere, Ctrl 0 for 100%.</p></div>
                   <div className="zoom-set"><Button className="secondary" aria-label="Zoom out" onClick={() => void window.army.zoom!.step(-1)}>-</Button><output aria-label="Zoom level">{Math.round(zoom * 100)}%</output><Button className="secondary" aria-label="Zoom in" onClick={() => void window.army.zoom!.step(1)}>+</Button><Button className="ghost" disabled={zoom === 1} onClick={() => void window.army.zoom!.step(0)}>Reset</Button></div></div>}
+                <div className="setting-row"><div><b>Boss and sub-agents</b><p>How readily the boss hands work to other agents. Applies when the boss starts, so open a new chat after changing it.</p></div>
+                  <select aria-label="Boss and sub-agents" value={prefs.bossDelegation || "balanced"} onChange={e => setPref({ bossDelegation: e.target.value as "balanced" | "solo" | "team" })}><option value="balanced">Balanced: small jobs itself</option><option value="solo">Boss works alone</option><option value="team">Delegate freely</option></select></div>
                 <div className="setting-row"><div><b>Menu icons</b><p>{prefs.navIcons === "color" ? <>Colored icons from Fluent UI System Icons by Microsoft (MIT license, <a href="https://github.com/microsoft/fluentui-system-icons" target="_blank" rel="noreferrer">github.com/microsoft/fluentui-system-icons</a>).</> : "Icons in the left menu. Colored icons are an open-source set by Microsoft, credited here once you pick them."}</p></div>
                   <select aria-label="Menu icons" value={navIcons} onChange={e => setPref({ navIcons: e.target.value as "mono" | "color" })}><option value="mono">Monochrome</option><option value="color">Colored (Fluent)</option><option value="art">Woodblock (Courier)</option></select></div>
                 <label className="setting-row"><div><b>Open the editor with the first file</b><p>With no file open, Files shows only the tree in a narrow panel. Off: the editor area is always there.</p></div>
@@ -1199,7 +1203,7 @@ export function App() {
               terminal={<Terminals shells={shells} active={shellActive} setActive={setShellActive} onClose={() => setTermOpen(false)} height={termH} setHeight={setTermH} focusNonce={termFocus} />} /></Suspense>}</div>
             <div className="ide-resizer" role="separator" aria-orientation="vertical" aria-label="Resize files panel" tabIndex={ide ? 0 : -1} onPointerDown={startIdeResize} onKeyDown={e => { const d = e.key === "ArrowLeft" ? -32 : e.key === "ArrowRight" ? 32 : 0; if (!d) return; if (ideCompact) setTreeW(w => Math.min(520, Math.max(240, w + d))); else setIdeW(w => Math.max(420, w + d)); }} />
             <div className="chat">
-              {(office || stageLeaving) && <><div className={"stage" + (office ? "" : " closing")} style={{ height: stageH }}><Suspense fallback={null}>{heavyOk && <Office agents={team.filter(a => a.name !== "boss").map(a => ({ name: a.name, role: a.model }))} messages={messages} working={working} active={onAgentPage} load={officeByHand.current} onReady={() => setBootReady(b => b.office ? b : { ...b, office: true })} />}</Suspense>
+              {(office || stageLeaving) && <><div className={"stage" + (office ? "" : " closing")} style={{ height: stageH, "--stage-h": stageH + "px" } as React.CSSProperties} onAnimationEnd={e => { if (e.target === e.currentTarget && !office) setStageMounted(false); }}><Suspense fallback={null}>{heavyOk && <Office agents={team.filter(a => a.name !== "boss").map(a => ({ name: a.name, role: a.model }))} messages={messages} working={working} active={onAgentPage} load={officeByHand.current} onReady={() => setBootReady(b => b.office ? b : { ...b, office: true })} />}</Suspense>
               </div>
               <div className={"splitter" + (office ? "" : " closing")} role="separator" aria-orientation="horizontal" aria-label="Resize office" tabIndex={0} onPointerDown={startResize} onKeyDown={e => { if (e.key === "ArrowUp") setStageH(h => Math.max(160, h - 24)); if (e.key === "ArrowDown") setStageH(h => h + 24); }} /></>}
               <div className="chat-pane">
