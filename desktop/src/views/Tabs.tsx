@@ -39,6 +39,14 @@ export function ProjectTabs({ recent, onError }: { recent: string[]; onError: (e
     const from = state.from != null ? items[state.from] : null;
     if (from && from !== el) { g.style.transition = "none"; place(from); void g.offsetWidth; g.style.transition = ""; }
     place(el);
+    // On start the tabs still change size (the display font loads, the strip settles): keep the pill on the active
+    // tab without a glide until then, so it never sits between two tabs.
+    const settle = () => { const cur = s.querySelectorAll<HTMLElement>(".ptab")[state.tabs.findIndex(t => t.active)]; if (!cur) return; g.style.transition = "none"; place(cur); void g.offsetWidth; g.style.transition = ""; };
+    let first = true; // the observer's first call is just its start: let a tab switch glide
+    const ro = new ResizeObserver(() => { if (first) { first = false; return; } settle(); });
+    ro.observe(s); items.forEach(x => ro.observe(x));
+    if (document.fonts && document.fonts.status !== "loaded") void document.fonts.ready.then(settle);
+    return () => ro.disconnect();
   }, [state]);
   if (!state) return null;
   const open = state.tabs;
