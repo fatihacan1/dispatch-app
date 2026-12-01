@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton";
 
 // Small, safe Markdown for chat: paragraphs, headings, lists, code fences, quotes, **bold**, *em*, `code`, links.
@@ -113,62 +113,61 @@ export function diagramAt(line: string): { alt: string; src: string } | null {
   if (!src || /^[a-z][a-z0-9+.-]*:\/\//i.test(src) || !DIAGRAM_EXT.test(src)) return null;
   return { alt: m[1].trim(), src };
 }
-// Diagram pages are made to fill a browser window (centered, full height). In the chat they sit at their natural
-// size, drawn at a desktop width and scaled down to the message width.
-const FIT = "<style>html,body{min-height:0!important;height:auto!important;overflow:hidden!important}body{display:block!important;margin:0!important;padding:20px 24px!important}.diagram-container{overflow:visible!important}</style>";
-const DRAW_W = 1040, CLIP_H = 560;
+// In the chat a diagram is a figure inside the message, not a page: no frame, no title or eyebrow (the message says
+// what it is), the message's own background (the diagram's paper takes that colour, so node fills still mask lines),
+// never wider than it was drawn and never taller than CHAT_H. A big one (shrunk a lot) gets one quiet link to open it.
+const CHAT_H = 320;
+const fitStyle = (paper: string) => `<style>:root{color-scheme:dark;--color-paper:${paper}!important;--paper:${paper}!important}html,body{min-height:0!important;height:auto!important;overflow:hidden!important;background:transparent!important}body{display:block!important;margin:0!important;padding:0!important}.frame{max-width:none!important;width:100%!important}.eyebrow,h1,h2,.subtitle,.lede,.caption,figcaption,footer,.footer,.notes{display:none!important}.diagram-container{overflow:visible!important}svg{min-width:0!important;max-width:100%!important;width:100%!important;height:auto!important;display:block!important}</style>`;
+/** The colour the message is drawn on, so the figure sits on it with no box of its own. */
+function paperUnder(el: HTMLElement | null) {
+  for (let n = el; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) return c; }
+  return "#111113";
+}
 function ChatDiagram({ alt, src }: { alt: string; src: string }) {
-  const [doc, setDoc] = useState<string | null | undefined>(undefined);
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [raw, setRaw] = useState<{ kind: string; text: string } | null | undefined>(undefined);
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null); // the drawing's own size (its viewBox)
   const [box, setBox] = useState(0);
-  const [all, setAll] = useState(false);
+  const [paper, setPaper] = useState("");
   const wrap = useRef<HTMLDivElement>(null), frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     let on = true; const api = (window as any).army?.chatImage;
-    if (!api?.diagram) { setDoc(null); return; }
-    api.diagram(src).then((d: { kind: string; text: string } | null) => {
-      if (!on) return;
-      if (!d) { setDoc(null); return; }
-      const html = d.kind === "svg" ? `<!doctype html><html><head><meta charset="utf-8">${FIT}</head><body>${d.text}</body></html>`
-        : /<head[^>]*>/i.test(d.text) ? d.text.replace(/<head[^>]*>/i, m => m + FIT) : FIT + d.text;
-      setDoc(html);
-    }).catch(() => { if (on) setDoc(null); });
+    if (!api?.diagram) { setRaw(null); return; }
+    api.diagram(src).then((d: { kind: string; text: string } | null) => { if (on) setRaw(d || null); }).catch(() => { if (on) setRaw(null); });
     return () => { on = false; };
   }, [src]);
   useEffect(() => {
     const el = wrap.current; if (!el) return;
+    setPaper(paperUnder(el.parentElement));
     const ro = new ResizeObserver(() => setBox(el.clientWidth)); ro.observe(el); setBox(el.clientWidth);
     return () => ro.disconnect();
-  }, [doc]);
+  }, [raw]);
+  const doc = useMemo(() => {
+    if (!raw || !paper) return "";
+    const fit = fitStyle(paper);
+    // diagram-design's dark paper is also written straight into SVG fills: give those the message colour too
+    const text = raw.text.replace(/#2d3142(?![0-9a-f])/gi, paper);
+    return raw.kind === "svg" ? `<!doctype html><html><head><meta charset="utf-8">${fit}</head><body>${text}</body></html>`
+      : /<\/head>/i.test(text) ? text.replace(/<\/head>/i, fit + "</head>") : fit + text;
+  }, [raw, paper]);
   const measure = () => {
-    const d = frame.current?.contentDocument; if (!d?.documentElement) return;
-    const w = Math.max(d.documentElement.scrollWidth, d.body?.scrollWidth || 0), h = Math.max(d.documentElement.scrollHeight, d.body?.scrollHeight || 0);
-    if (w && h) setSize(s => s && s.w === w && s.h === h ? s : { w, h });
-  };
-  const onLoad = () => {
-    measure();
-    void frame.current?.contentDocument?.fonts?.ready.then(measure);
-    window.setTimeout(measure, 400);
+    const d = frame.current?.contentDocument; const svg = d?.querySelector("svg"); if (!svg) return;
+    const vb = svg.viewBox?.baseVal;
+    const w = vb && vb.width ? vb.width : svg.getBoundingClientRect().width, h = vb && vb.height ? vb.height : svg.getBoundingClientRect().height;
+    if (w && h) setNat(s => s && s.w === w && s.h === h ? s : { w, h });
   };
   const name = src.split(/[\\/]/).pop() || src;
-  if (!doc) return <p className="md-image-missing">{doc === undefined ? "Loading diagram" : "Diagram not available"}: {alt || name}</p>;
-  const w = size?.w || DRAW_W, h = size?.h || 480;
-  const scale = box ? Math.min(1, box / w) : 1;
-  const full = h * scale, clipped = !all && full > CLIP_H;
+  if (raw === null) return <p className="md-image-missing">Diagram not available: {alt || name}</p>;
+  // Its own width, at most CHAT_H tall; CSS narrows it further to the message (the SVG scales with it).
+  const w = nat ? Math.min(nat.w, nat.w * CHAT_H / nat.h) : 640;
+  const big = !!nat && Math.min(w, box || w) < nat.w * 0.7;
   const open = () => void (window as any).army?.chatImage?.openDiagram(src);
   return (
-    <figure className={"md-diagram" + (clipped ? " clipped" : "")}>
-      <div className="md-diagram-view" ref={wrap} style={{ height: clipped ? CLIP_H : full }}>
-        {/* No scripts run in it; same origin only so the chat can read its size. */}
-        <iframe ref={frame} title={alt || name} sandbox="allow-same-origin" srcDoc={doc} onLoad={onLoad}
-          style={{ width: w, height: h, transform: `scale(${scale})` }} />
-      </div>
-      <figcaption>
-        <span>{alt || name}</span>
-        {full > CLIP_H && <button type="button" onClick={() => setAll(v => !v)}>{all ? "Show less" : "Show all"}</button>}
-        <button type="button" onClick={open} title="Open in your browser">Open</button>
-      </figcaption>
-    </figure>
+    <div className="md-diagram" ref={wrap} style={{ width: w }}>
+      {/* No scripts run in it; same origin only so the chat can read the drawing's size. */}
+      {doc && <iframe ref={frame} title={alt || name} sandbox="allow-same-origin" srcDoc={doc} onLoad={measure}
+        style={{ aspectRatio: nat ? `${nat.w} / ${nat.h}` : "4 / 1", opacity: nat ? 1 : 0 }} />}
+      {big && <button type="button" className="md-diagram-open" onClick={open} title="Opens in your browser">Open full size</button>}
+    </div>
   );
 }
 function ChatMedia({ kind, alt, src, remote }: { kind: "video" | "audio"; alt: string; src: string; remote: boolean }) {
