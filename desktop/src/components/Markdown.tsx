@@ -149,11 +149,34 @@ function ChatDiagram({ alt, src }: { alt: string; src: string }) {
     return raw.kind === "svg" ? `<!doctype html><html><head><meta charset="utf-8">${fit}</head><body>${text}</body></html>`
       : /<\/head>/i.test(text) ? text.replace(/<\/head>/i, fit + "</head>") : fit + text;
   }, [raw, paper]);
+  // The drawing's size, cropped to what is actually drawn: page-style diagrams leave empty bands inside their
+  // viewBox (room for a title, centering). Full-size background rects and dot grids do not count as drawing.
   const measure = () => {
-    const d = frame.current?.contentDocument; const svg = d?.querySelector("svg"); if (!svg) return;
+    const d = frame.current?.contentDocument; const svg = d?.querySelector("svg") as SVGSVGElement | null; if (!svg) return;
     const vb = svg.viewBox?.baseVal;
-    const w = vb && vb.width ? vb.width : svg.getBoundingClientRect().width, h = vb && vb.height ? vb.height : svg.getBoundingClientRect().height;
-    if (w && h) setNat(s => s && s.w === w && s.h === h ? s : { w, h });
+    const box0 = svg.getBoundingClientRect();
+    if (!box0.width || !box0.height) return;
+    const vw = vb && vb.width ? vb.width : box0.width, vh = vb && vb.height ? vb.height : box0.height;
+    const k = vw / box0.width; // viewBox units per CSS pixel
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const el of Array.from(svg.querySelectorAll("rect, path, text, circle, ellipse, line, polyline, polygon, image, use, foreignObject"))) {
+      if (el.closest("defs, marker, pattern, clipPath, mask, symbol")) continue;
+      const r = el.getBoundingClientRect(); if (!r.width && !r.height) continue;
+      if (el.tagName.toLowerCase() === "rect" && r.width * r.height >= box0.width * box0.height * 0.6) continue;
+      x1 = Math.min(x1, r.left); y1 = Math.min(y1, r.top); x2 = Math.max(x2, r.right); y2 = Math.max(y2, r.bottom);
+    }
+    if (x1 < x2 && y1 < y2) {
+      const pad = 12 * k;
+      const cx = Math.max(0, (x1 - box0.left) * k - pad) + (vb ? vb.x : 0), cy = Math.max(0, (y1 - box0.top) * k - pad) + (vb ? vb.y : 0);
+      const cw = Math.min(vw, (x2 - x1) * k + pad * 2), ch = Math.min(vh, (y2 - y1) * k + pad * 2);
+      // crop only when it saves something worth it
+      if (cw * ch < vw * vh * 0.97) {
+        svg.setAttribute("viewBox", `${cx} ${cy} ${cw} ${ch}`);
+        setNat(s => s && s.w === cw && s.h === ch ? s : { w: cw, h: ch });
+        return;
+      }
+    }
+    setNat(s => s && s.w === vw && s.h === vh ? s : { w: vw, h: vh });
   };
   const name = src.split(/[\\/]/).pop() || src;
   if (raw === null) return <p className="md-image-missing">Diagram not available: {alt || name}</p>;
