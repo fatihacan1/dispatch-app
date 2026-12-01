@@ -87,4 +87,20 @@ function parseRange(header, size) {
   return { start, end };
 }
 
-module.exports = { allowedImage, allowedMedia, imageData, mediaInfo, mediaKind, mediaMime, workspaceMedia, parseRange, MAX, MAX_MEDIA };
+// A diagram an agent shows in the chat: a self-contained .html or .svg file inside the allowed folders. The text is
+// returned and shown in a sandboxed frame that runs no scripts.
+const DIAGRAM_EXT = new Set(['.html', '.htm', '.svg']);
+const MAX_DIAGRAM = 4 * 1024 * 1024;
+function diagramData(file, roots) {
+  if (typeof file !== 'string' || !file.trim() || file.length > 2000) return null;
+  const full = real(path.resolve(file.trim()));
+  if (!full || !DIAGRAM_EXT.has(path.extname(full).toLowerCase())) return null;
+  if (!Array.isArray(roots) || !roots.some(r => under(r, full))) return null;
+  try {
+    const st = fs.statSync(full);
+    if (!st.isFile() || st.size > MAX_DIAGRAM) return null;
+    return { path: full, kind: path.extname(full).toLowerCase() === '.svg' ? 'svg' : 'html', text: fs.readFileSync(full, 'utf8') };
+  } catch { return null; }
+}
+
+module.exports = { diagramData, allowedImage, allowedMedia, imageData, mediaInfo, mediaKind, mediaMime, workspaceMedia, parseRange, MAX, MAX_MEDIA };

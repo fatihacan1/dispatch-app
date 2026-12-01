@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { imageAt, localTarget, mediaAt, takeList } from "./Markdown";
+import { diagramAt, imageAt, localTarget, mediaAt, takeList } from "./Markdown";
 
 describe("chat Markdown lists and file links", () => {
   it("keeps nested bullets under their number, and the numbers going", () => {
@@ -57,5 +57,15 @@ describe("chat Markdown video and audio", () => {
     expect(mediaAt("see D:\\a.mp4")).toBeNull();
     expect(mediaAt("clip.mp4")).toBeNull();
     expect(mediaAt("https://cdn.example.com/page.html")).toBeNull();
+  });
+});
+
+describe("chat diagrams", () => {
+  it("shows an HTML or SVG file on its own line as a diagram, not as an image", () => {
+    expect(diagramAt("![Flow](D:\out\flow.html)")).toEqual({ alt: "Flow", src: "D:\out\flow.html" });
+    expect(diagramAt("![Map](<C:/a b/map.svg>)")).toEqual({ alt: "Map", src: "C:/a b/map.svg" });
+    expect(imageAt("![Flow](D:\out\flow.html)")).toBeNull();
+    expect(diagramAt("![Web](https://x.com/a.html)")).toBeNull();
+    expect(diagramAt("![Shot](D:\out\shot.png)")).toBeNull();
   });
 });

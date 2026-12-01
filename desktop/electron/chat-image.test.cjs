@@ -67,3 +67,17 @@ test('parseRange handles open, bounded, suffix, and invalid byte ranges', () => 
   assert.equal(parseRange('items=0-10', 1000), null);
   assert.equal(parseRange('bytes=0-10', 0), null);
 });
+
+test('diagramData returns only .html/.svg files inside the allowed roots', () => {
+  const { diagramData } = require('./chat-image.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-diagram-'));
+  try {
+    const root = path.join(dir, 'outputs'); fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'flow.html'), '<html><body><svg></svg></body></html>');
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'x');
+    fs.writeFileSync(path.join(dir, 'outside.html'), 'x');
+    assert.equal(diagramData(path.join(root, 'flow.html'), [root]).kind, 'html');
+    assert.equal(diagramData(path.join(root, 'notes.txt'), [root]), null);
+    assert.equal(diagramData(path.join(dir, 'outside.html'), [root]), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

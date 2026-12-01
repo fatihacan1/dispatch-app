@@ -1370,10 +1370,18 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-of
 @keyframes tab-flash { from { opacity: .55; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ptab-glider, .ptab, .ptab-dot.working, .tab-flash, .ptab-add svg { transition: none; animation: none; } }.tg-how { list-style: disc; }
 /* Images an agent shows in the chat with ![alt](path). */
-.md .md-image { display: block; max-width: 100%; margin: 6px 0; padding: 0; border: var(--border); border-radius: var(--radius-lg); background: none; overflow: hidden; cursor: zoom-in; }
+.md .md-image { display: block; width: fit-content; max-width: 100%; margin: 6px 0; padding: 0; border: var(--border); border-radius: var(--radius-lg); background: none; overflow: hidden; cursor: zoom-in; }
 .md .md-image img { display: block; max-width: 100%; max-height: 480px; object-fit: contain; }
 .md .md-video { display: block; max-width: 100%; max-height: 360px; margin: 6px 0; border-radius: var(--radius-lg); }
 .md .md-audio { display: block; max-width: 100%; margin: 6px 0; border-radius: var(--radius-lg); }
+.md .md-diagram { margin: 8px 0; border: var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); }
+.md .md-diagram-view { position: relative; overflow: hidden; transition: height 320ms var(--ease-out); }
+.md .md-diagram-view iframe { display: block; border: 0; transform-origin: 0 0; pointer-events: none; background: transparent; }
+.md .md-diagram.clipped .md-diagram-view::after { content: ""; position: absolute; inset: auto 0 0 0; height: 72px; background: linear-gradient(to top, var(--surface), transparent); pointer-events: none; }
+.md .md-diagram figcaption { display: flex; align-items: center; gap: 6px; padding: 8px 10px 8px 14px; color: var(--text-2); font-size: var(--text-sm); }
+.md .md-diagram figcaption span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md .md-diagram figcaption button { border: 0; background: var(--raised); color: var(--text); padding: 4px 12px; border-radius: 999px; font-size: var(--text-sm); cursor: pointer; transition: background var(--dur-fast) var(--ease-out); }
+.md .md-diagram figcaption button:hover { background: var(--selected); }
 .md .md-image-missing { color: var(--text-3); font-size: var(--text-sm); }
 /* Music scene: now playing for whatever Windows plays, with a system-sound visualizer. */
 .music-scene { position: absolute; inset: 0; overflow: hidden; background: var(--music-bg); color: var(--music-fg); display: flex; flex-direction: column; }

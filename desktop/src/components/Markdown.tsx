@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton";
 
 // Small, safe Markdown for chat: paragraphs, headings, lists, code fences, quotes, **bold**, *em*, `code`, links.
@@ -101,8 +101,75 @@ export function mediaAt(line: string): { kind: "video" | "audio"; alt: string; s
 export function imageAt(line: string): { alt: string; src: string } | null {
   const m = line.match(IMAGE); if (!m) return null;
   const src = m[2].trim().replace(/^<(.+)>$/, "$1").trim();
-  if (!src || /^[a-z][a-z0-9+.-]*:\/\//i.test(src) || /^data:/i.test(src) || mediaExtKind(src)) return null;
+  if (!src || /^[a-z][a-z0-9+.-]*:\/\//i.test(src) || /^data:/i.test(src) || mediaExtKind(src) || DIAGRAM_EXT.test(src)) return null;
   return { alt: m[1].trim(), src };
+}
+
+// "![title](D:\path\flow.html)" on its own line: a diagram (self-contained HTML or SVG) an agent drew into its outputs.
+const DIAGRAM_EXT = /\.(html?|svg)$/i;
+export function diagramAt(line: string): { alt: string; src: string } | null {
+  const m = line.match(IMAGE); if (!m) return null;
+  const src = m[2].trim().replace(/^<(.+)>$/, "$1").trim();
+  if (!src || /^[a-z][a-z0-9+.-]*:\/\//i.test(src) || !DIAGRAM_EXT.test(src)) return null;
+  return { alt: m[1].trim(), src };
+}
+// Diagram pages are made to fill a browser window (centered, full height). In the chat they sit at their natural
+// size, drawn at a desktop width and scaled down to the message width.
+const FIT = "<style>html,body{min-height:0!important;height:auto!important;overflow:hidden!important}body{display:block!important;margin:0!important;padding:20px 24px!important}.diagram-container{overflow:visible!important}</style>";
+const DRAW_W = 1040, CLIP_H = 560;
+function ChatDiagram({ alt, src }: { alt: string; src: string }) {
+  const [doc, setDoc] = useState<string | null | undefined>(undefined);
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [box, setBox] = useState(0);
+  const [all, setAll] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null), frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    let on = true; const api = (window as any).army?.chatImage;
+    if (!api?.diagram) { setDoc(null); return; }
+    api.diagram(src).then((d: { kind: string; text: string } | null) => {
+      if (!on) return;
+      if (!d) { setDoc(null); return; }
+      const html = d.kind === "svg" ? `<!doctype html><html><head><meta charset="utf-8">${FIT}</head><body>${d.text}</body></html>`
+        : /<head[^>]*>/i.test(d.text) ? d.text.replace(/<head[^>]*>/i, m => m + FIT) : FIT + d.text;
+      setDoc(html);
+    }).catch(() => { if (on) setDoc(null); });
+    return () => { on = false; };
+  }, [src]);
+  useEffect(() => {
+    const el = wrap.current; if (!el) return;
+    const ro = new ResizeObserver(() => setBox(el.clientWidth)); ro.observe(el); setBox(el.clientWidth);
+    return () => ro.disconnect();
+  }, [doc]);
+  const measure = () => {
+    const d = frame.current?.contentDocument; if (!d?.documentElement) return;
+    const w = Math.max(d.documentElement.scrollWidth, d.body?.scrollWidth || 0), h = Math.max(d.documentElement.scrollHeight, d.body?.scrollHeight || 0);
+    if (w && h) setSize(s => s && s.w === w && s.h === h ? s : { w, h });
+  };
+  const onLoad = () => {
+    measure();
+    void frame.current?.contentDocument?.fonts?.ready.then(measure);
+    window.setTimeout(measure, 400);
+  };
+  const name = src.split(/[\\/]/).pop() || src;
+  if (!doc) return <p className="md-image-missing">{doc === undefined ? "Loading diagram" : "Diagram not available"}: {alt || name}</p>;
+  const w = size?.w || DRAW_W, h = size?.h || 480;
+  const scale = box ? Math.min(1, box / w) : 1;
+  const full = h * scale, clipped = !all && full > CLIP_H;
+  const open = () => void (window as any).army?.chatImage?.openDiagram(src);
+  return (
+    <figure className={"md-diagram" + (clipped ? " clipped" : "")}>
+      <div className="md-diagram-view" ref={wrap} style={{ height: clipped ? CLIP_H : full }}>
+        {/* No scripts run in it; same origin only so the chat can read its size. */}
+        <iframe ref={frame} title={alt || name} sandbox="allow-same-origin" srcDoc={doc} onLoad={onLoad}
+          style={{ width: w, height: h, transform: `scale(${scale})` }} />
+      </div>
+      <figcaption>
+        <span>{alt || name}</span>
+        {full > CLIP_H && <button type="button" onClick={() => setAll(v => !v)}>{all ? "Show less" : "Show all"}</button>}
+        <button type="button" onClick={open} title="Open in your browser">Open</button>
+      </figcaption>
+    </figure>
+  );
 }
 function ChatMedia({ kind, alt, src, remote }: { kind: "video" | "audio"; alt: string; src: string; remote: boolean }) {
   const [url, setUrl] = useState<string | null | undefined>(remote ? src : undefined);
@@ -174,7 +241,7 @@ export function takeList(lines: string[], at: number): { ordered: boolean; start
   return { ordered, start: ordered ? parseInt(head[2]) : 1, items, next: i };
 }
 const taskMark = (t: string) => t.replace(/^\[ \]\s+/, "☐ ").replace(/^\[[xX]\]\s+/, "☑ ");
-const plainBody = (body: string[]) => body.every(l => l.trim() && !MARK.test(l) && !/^\s*(?:```|>|#{1,6}\s|\|)/.test(l) && !mediaAt(l) && !imageAt(l));
+const plainBody = (body: string[]) => body.every(l => l.trim() && !MARK.test(l) && !/^\s*(?:```|>|#{1,6}\s|\|)/.test(l) && !mediaAt(l) && !imageAt(l) && !diagramAt(l));
 
 export function Markdown({ text }: { text: string }) { return <div className="md">{renderBlocks(text.replace(/\r\n/g, "\n").split("\n"))}</div>; }
 function renderBlocks(lines: string[]): ReactNode[] {
@@ -195,6 +262,8 @@ function renderBlocks(lines: string[]): ReactNode[] {
     }
     const media = mediaAt(line);
     if (media) { blocks.push(<ChatMedia key={key()} {...media} />); i++; continue; }
+    const dia = diagramAt(line);
+    if (dia) { blocks.push(<ChatDiagram key={key()} alt={dia.alt} src={dia.src} />); i++; continue; }
     const img = imageAt(line);
     if (img) { blocks.push(<ChatImage key={key()} alt={img.alt} src={img.src} />); i++; continue; }
     if (/^\s*([-*_])\s*(\1\s*){2,}$/.test(line)) { blocks.push(<hr key={key()} />); i++; continue; }
@@ -222,7 +291,7 @@ function renderBlocks(lines: string[]): ReactNode[] {
       blocks.push(list.ordered ? <ol key={key()} start={list.start}>{items}</ol> : <ul key={key()}>{items}</ul>); continue;
     }
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !mediaAt(lines[i]) && !imageAt(lines[i]) && !/^\s*```/.test(lines[i]) && !/^\s{0,3}#{1,6}\s/.test(lines[i]) && !MARK.test(lines[i]) && !/^\s*>/.test(lines[i]) && !(para.length && tableAt(lines, i))) para.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !mediaAt(lines[i]) && !imageAt(lines[i]) && !diagramAt(lines[i]) && !/^\s*```/.test(lines[i]) && !/^\s{0,3}#{1,6}\s/.test(lines[i]) && !MARK.test(lines[i]) && !/^\s*>/.test(lines[i]) && !(para.length && tableAt(lines, i))) para.push(lines[i++]);
     const p = para.join("\n");
     const list = inlineList(p.replace(/\n/g, " "));
     if (list) {
