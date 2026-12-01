@@ -313,12 +313,13 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .md .md-h1, .md .md-h2 { font-size: var(--text-md, 15px); }
 .md ul, .md ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 3px; }
 .md li::marker { color: var(--text-3); }
-.md code { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 5px; border-radius: var(--radius-sm); background: var(--surface); border: var(--border); }
+.md code { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 5px; border-radius: var(--radius-sm); background: var(--bg); border: var(--border); }
 .md pre { margin: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--surface); border: var(--border); overflow-x: auto; }
-/* Code to copy: one outlined box, a quiet header row with the language and Copy, no extra fill. */
-.md-code { border: var(--border); border-radius: var(--radius); overflow: hidden; animation: enter var(--dur) var(--ease-out); }
-.md-code-head { display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 0 4px 0 12px; border-bottom: var(--border); color: var(--text-3); font-family: var(--font-mono); font-size: var(--text-xs); text-transform: lowercase; }
-.md-code pre { border: 0; border-radius: 0; background: transparent; }
+/* Code to copy: a well set into the message (the page ground, darker than the bubble), so it reads as "this is the thing to copy". */
+.md-code { border: var(--border-strong); border-radius: var(--radius); overflow: hidden; background: var(--bg); animation: enter var(--dur) var(--ease-out); }
+.md-code-head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 4px 0 12px; border-bottom: var(--border); color: var(--text-2); font-family: var(--font-mono); font-size: var(--text-xs); text-transform: lowercase; }
+.md-code pre { border: 0; border-radius: 0; background: transparent; color: var(--text); }
+.md-code .copy-button { color: var(--text-2); }
 /* Copy button: the clipboard turns into a green check, the label slides from Copy to Copied. */
 .copy-button { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-3); font: inherit; font-family: var(--font-ui); font-size: var(--text-xs); text-transform: none; cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
