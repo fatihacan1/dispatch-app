@@ -47,6 +47,10 @@ function seed(ws, { nativeImage }) {
     JSON.stringify({ type: 'relation', from: 'Thumbnail style', to: 'Video format', relationType: 'part of' }),
     JSON.stringify({ type: 'relation', from: 'Music licence', to: 'Channel', relationType: 'applies to' }),
   ].join('\n') + '\n');
+  w(path.join(d, 'memory-candidates.json'), JSON.stringify({ items: [
+    { id: 'demo1', t: new Date(ago(2)).toISOString(), by: 'boss', tool: 'add_observations', scope: 'project', status: 'pending', note: 'Küçük resimlerde yüz her zaman sağda olsun; geçen iki videoda en çok tıklanan düzen buydu.', args: { observations: [{ entityName: 'Thumbnail style', contents: ['Face on the right third, text on the left', 'Chosen after the last two videos had the best click rate'] }] } },
+    { id: 'demo2', t: new Date(ago(1)).toISOString(), by: 'boss', tool: 'delete_observations', scope: 'project', status: 'pending', note: 'Hafta sonu 11:00 kuralı artık geçerli değil, onu unutayım.', args: { deletions: [{ entityName: 'Upload time', observations: ['Weekends: 11:00 is fine'] }] } },
+  ] }, null, 2));
   w(path.join(d, 'memory-log.jsonl'), [
     { t: ago(90), by: 'boss', tool: 'memory_search', scope: 'project', detail: 'video format upload', ok: true, tokens: 180, results: 2 },
     { t: ago(80), by: 'boss', tool: 'memory_open', scope: 'project', detail: 'Video format', ok: true, tokens: 95, results: 1 },

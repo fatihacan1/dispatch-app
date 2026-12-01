@@ -40,6 +40,7 @@ import { Templates } from "./Templates";
 import { Providers } from "./Providers";
 import { Tools } from "./Tools";
 import { Memory, MemorySettings } from "./Memory";
+import { MemoryBubble } from "../components/MemoryBubble";
 import { Tasks, needsLook } from "./Tasks";
 import type { TaskCard } from "../lib/types";
 import { RemoteRailButton, RemoteSettings } from "./Remote";
@@ -1451,6 +1452,7 @@ export function App() {
         <p className="trust-who">{(trustManual.length ? trustManual : trustWaiting).join(", ")} {(trustManual.length ? trustManual : trustWaiting).length === 1 ? "is" : "are"} waiting.</p>
       </Dialog>}
       <AskHost />
+      <MemoryBubble />
       {toast && <div className="toast" role={toast.tone === "error" ? "alert" : "status"}><StatusDot tone={toast.tone} /><span>{error}</span><button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setError("")}><XMarkIcon /></button></div>}
     </div>
   );

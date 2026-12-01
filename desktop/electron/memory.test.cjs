@@ -68,6 +68,8 @@ test('MCP server speaks JSON-RPC and logs activity', async () => {
   const root = tmp();
   try {
     const env = { ...process.env, DISPATCH_MEMORY_GLOBAL_DIR: path.join(root, 'home'), DISPATCH_MEMORY_PROJECT_DIR: path.join(root, 'ws', '.dispatch'), DISPATCH_MEMORY_LOG: path.join(root, 'log.jsonl'), DISPATCH_AGENT: 'boss' };
+    fs.mkdirSync(path.join(root, 'home'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'home', 'memory-global.json'), JSON.stringify({ askBeforeSave: false }));
     const child = spawn(process.execPath, [path.join(__dirname, 'mcp-memory.cjs')], { env, stdio: ['pipe', 'pipe', 'inherit'] });
     let buf = ''; const waiting = new Map();
     child.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const msg = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); waiting.get(msg.id)?.(msg); } });
@@ -85,5 +87,40 @@ test('MCP server speaks JSON-RPC and logs activity', async () => {
     const log = fs.readFileSync(env.DISPATCH_MEMORY_LOG, 'utf8').trim().split('\n').map(JSON.parse);
     assert.deepEqual(log.map(l => [l.tool, l.ok]), [['create_entities', true], ['memory_search', true], ['memory_search', false]]);
     assert.ok(log[1].tokens > 0 && log[1].by === 'boss');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('boss writes wait as suggestions; repeated reads skip facts already given', async () => {
+  const root = tmp();
+  try {
+    const env = { ...process.env, DISPATCH_MEMORY_GLOBAL_DIR: path.join(root, 'home'), DISPATCH_MEMORY_PROJECT_DIR: path.join(root, 'ws', '.dispatch'), DISPATCH_MEMORY_LOG: path.join(root, 'log.jsonl'), DISPATCH_AGENT: 'boss' };
+    const child = spawn(process.execPath, [path.join(__dirname, 'mcp-memory.cjs')], { env, stdio: ['pipe', 'pipe', 'inherit'] });
+    let buf = ''; const waiting = new Map();
+    child.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const msg = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); waiting.get(msg.id)?.(msg); } });
+    let id = 0; const call = (method, params) => new Promise(r => { const n = ++id; waiting.set(n, r); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n'); });
+    const tool = async (name, args) => (await call('tools/call', { name, arguments: args })).result.content[0].text;
+    const m = create({ globalDir: env.DISPATCH_MEMORY_GLOBAL_DIR, projectDir: env.DISPATCH_MEMORY_PROJECT_DIR, log: env.DISPATCH_MEMORY_LOG });
+    const args = { entities: [{ name: 'tests', entityType: 'convention', summary: 'Run node --test', observations: ['Unit tests use node:test', 'E2E uses playwright'] }], note: 'Testler node:test ile koşuyor' };
+    assert.match(await tool('create_entities', args), /Not saved yet/);
+    assert.match(await tool('create_entities', args), /already waiting/);
+    assert.equal((await m.graph('project')).entities.length, 0, 'nothing written before approval');
+    const [c] = m.candidates();
+    assert.equal(c.note, 'Testler node:test ile koşuyor'); assert.equal(c.args.note, undefined);
+    await m.resolve(c.id, true);
+    assert.equal((await m.graph('project')).entities[0].name, 'tests');
+    assert.equal(m.candidates().length, 0);
+    await assert.rejects(m.resolve(c.id, true), /already handled/);
+    await tool('delete_entities', { entityNames: ['tests'], note: 'unut' });
+    await m.resolve(m.candidates()[0].id, false);
+    assert.equal((await m.graph('project')).entities.length, 1, 'rejected change is not applied');
+    const first = JSON.parse(await tool('memory_search', { query: 'node test' }));
+    assert.equal(first[0].observations.length, 1); assert.equal(first[0].alreadyGiven, undefined);
+    const again = JSON.parse(await tool('memory_search', { query: 'node test' }));
+    assert.deepEqual(again[0].observations, []); assert.equal(again[0].alreadyGiven, 1);
+    const opened = JSON.parse(await tool('memory_open', { names: ['tests'] }));
+    assert.deepEqual(opened.entities[0].observations, ['E2E uses playwright']);
+    const fresh = JSON.parse(await tool('memory_open', { names: ['tests'], fresh: true }));
+    assert.equal(fresh.entities[0].observations.length, 2);
+    child.kill();
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

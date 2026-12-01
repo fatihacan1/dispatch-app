@@ -6,10 +6,10 @@
 //   L2 = memory_open: full entities with every observation and their relations
 const fs = require('node:fs');
 const path = require('node:path');
-const { KnowledgeGraphManager } = require('./memory-graph.cjs');
+const { KnowledgeGraphManager, withFileLock } = require('./memory-graph.cjs');
 
 const SCOPES = ['project', 'global'];
-const GLOBAL_DEFAULTS = { globalEnabled: true, autoInject: true, bossCanWrite: true, budgetTokens: 1200, disableProviderMemory: true };
+const GLOBAL_DEFAULTS = { globalEnabled: true, autoInject: true, bossCanWrite: true, askBeforeSave: true, budgetTokens: 1200, disableProviderMemory: true };
 const PROJECT_DEFAULTS = { projectEnabled: true, includeGlobal: true };
 const tokens = text => Math.ceil(String(text || '').length / 4);
 const words = s => String(s || '').toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
@@ -53,6 +53,52 @@ function create({ globalDir, projectDir, log }) {
   }
   function activity(limit = 200) {
     try { return fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).slice(-limit).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).reverse(); } catch { return []; }
+  }
+
+  // Candidates: with askBeforeSave on, a boss write is queued here and only applied when the user approves it.
+  const candidatesFile = path.join(projectDir, 'memory-candidates.json');
+  const readCandidates = () => { const v = readJson(candidatesFile).items; return Array.isArray(v) ? v : []; };
+  const writeCandidates = items => { fs.mkdirSync(path.dirname(candidatesFile), { recursive: true }); const tmp = `${candidatesFile}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ items }, null, 2)); fs.renameSync(tmp, candidatesFile); };
+  const withCandidates = fn => withFileLock(`${candidatesFile}.lock`, async () => { const items = readCandidates(); const out = await fn(items); writeCandidates(items); return out; });
+  const candidates = () => readCandidates().filter(c => c.status === 'pending');
+  const WRITES = {
+    create_entities: (g, a) => g.createEntities(a.entities || []),
+    add_observations: (g, a) => g.addObservations(a.observations || []),
+    update_entity: (g, a) => g.updateEntity(a.name, a),
+    create_relations: (g, a) => g.createRelations(a.relations || []),
+    delete_observations: (g, a) => g.deleteObservations(a.deletions || []),
+    delete_entities: (g, a) => g.deleteEntities(a.entityNames || []),
+    delete_relations: (g, a) => g.deleteRelations(a.relations || []),
+  };
+  const apply = (tool, args) => { if (!WRITES[tool]) throw new Error(`Unknown memory write ${tool}`); return WRITES[tool](writable(args.scope), args); };
+  function propose({ tool, args, note, by = 'boss' }) {
+    if (!WRITES[tool]) throw new Error(`Unknown memory write ${tool}`);
+    writable(args.scope); // same checks as a direct write: scope on, boss may write
+    const { note: _n, ...clean } = args;
+    const key = JSON.stringify([tool, clean]);
+    return withCandidates(items => {
+      const same = items.find(c => c.status === 'pending' && JSON.stringify([c.tool, c.args]) === key);
+      if (same) return { ...same, duplicate: true };
+      const c = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, t: new Date().toISOString(), by, tool, scope: clean.scope || 'project', note: String(note || '').trim().slice(0, 300), args: clean, status: 'pending' };
+      items.push(c);
+      // Keep the file small: every pending one, and the last 50 decided.
+      const decided = items.filter(x => x.status !== 'pending');
+      if (decided.length > 50) for (const old of decided.slice(0, decided.length - 50)) items.splice(items.indexOf(old), 1);
+      return c;
+    });
+  }
+  // approve: apply the write, then mark it; a failed write stays pending and the error goes to the caller.
+  function resolve(id, approve) {
+    return withCandidates(async items => {
+      const c = items.find(x => x.id === id && x.status === 'pending');
+      if (!c) throw new Error('This suggestion was already handled.');
+      if (approve) {
+        await apply(c.tool, c.args);
+        record({ by: `${c.by} (you approved)`, tool: c.tool, scope: c.scope, detail: c.note.slice(0, 400), ok: true });
+      } else record({ by: 'you', tool: 'rejected', scope: c.scope, detail: c.note.slice(0, 400), ok: true });
+      c.status = approve ? 'saved' : 'rejected'; c.decidedAt = new Date().toISOString();
+      return c;
+    });
   }
 
   async function graph(scope) { return graphs[scope].readGraph(); }
@@ -112,7 +158,7 @@ function create({ globalDir, projectDir, log }) {
     return out;
   }
 
-  return { dirs, files, settingsFiles, graphs, settings, saveSettings, enabled, active, scopesFor, writable, record, activity, graph, all, entitiesSync, overview, search, open, tokens };
+  return { dirs, files, settingsFiles, candidatesFile, candidates, propose, resolve, apply, graphs, settings, saveSettings, enabled, active, scopesFor, writable, record, activity, graph, all, entitiesSync, overview, search, open, tokens };
 }
 
 module.exports = { create, SCOPES, tokens };

@@ -591,7 +591,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   const mem = name === 'boss' ? memoryStore() : null;
   const mcpConfig = mcp.configure(localProvider ? 'local' : provider, template, demo ? cmd => ({ file: cmd, args: [] }) : resolveCommand, localConfig ? localAI.envConfig(localConfig) : null, { memory: !!mem && mem.active().length > 0, servers: serverStore().list().some(s => s.access !== 'off'), connectors: connectorHub.forAgents(), agent: name, builtinEnv });
   const memoryOn = mcpConfig.ids.includes('memory');
-  const memoryText = memoryOn ? (mem.settings().autoInject ? mem.overview().text : '') + `\nDispatch memory is on (${mem.active().join(' + ')}${mem.settings().bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files.` : '';
+  const memoryText = memoryOn ? (mem.settings().autoInject ? mem.overview().text : '') + `\nDispatch memory is on (${mem.active().join(' + ')}${mem.settings().bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files.${mem.settings().askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}` : '';
   const providerSettings = bossProviders();
   const providerInfo = [...providersLib.PROVIDERS.map(p => ({ id: p.id, name: p.name })), { id: 'local', name: 'Local AI' }].filter(p => providerEnabled(p.id)).map(p => { const settings = providerSettings[p.id] || {}; return `${p.name} (${p.id})${settings.plan && settings.plan !== 'unknown' ? ' · ' + settings.plan : ''}${settings.note ? ' · ' + settings.note : ''}`; }).join('\n');
   // Claude and Codex keep a transcript Dispatch can read, so their own replies go to the chat as written.
@@ -1389,8 +1389,8 @@ let memoryWatcher = null;
 function watchMemory() {
   memoryWatcher?.close();
   const m = memoryStore();
-  memoryWatcher = chokidar.watch([...Object.values(m.files), ...Object.values(m.settingsFiles), path.join(workspace, '.dispatch', 'memory-log.jsonl')], { ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 120 } });
-  memoryWatcher.on('all', () => notify('memory-changed', null));
+  memoryWatcher = chokidar.watch([...Object.values(m.files), ...Object.values(m.settingsFiles), path.join(workspace, '.dispatch', 'memory-log.jsonl'), m.candidatesFile], { ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 120 } });
+  memoryWatcher.on('all', file => notify(path.resolve(file) === path.resolve(m.candidatesFile) ? 'memory-candidates' : 'memory-changed', null));
 }
 async function memorySnapshot() {
   const m = memoryStore(), scopes = {};
@@ -1400,6 +1400,8 @@ async function memorySnapshot() {
 }
 const memScope = s => { if (!memoryLib.SCOPES.includes(s)) throw new Error('Unknown memory scope'); return s; };
 ipcMain.handle('memory:get', () => memorySnapshot());
+ipcMain.handle('memory:candidates', () => memoryStore().candidates());
+ipcMain.handle('memory:resolve', (_e, id, approve) => memoryStore().resolve(String(id), !!approve));
 ipcMain.handle('memory:settings', (_e, patch) => memoryStore().saveSettings(patch || {}));
 ipcMain.handle('memory:save', async (_e, scope, entity, isNew) => {
   const m = memoryStore(), g = m.graphs[memScope(scope)];

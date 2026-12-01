@@ -1623,3 +1623,78 @@ button.recipient[aria-expanded="true"] svg { transform: rotate(180deg); }
 .recipient-dot[data-working] { animation: recipient-beat 1.4s ease-in-out infinite; }
 @keyframes recipient-beat { 50% { transform: scale(.55); opacity: .6; } }
 @media (prefers-reduced-motion: reduce) { .recipient-menu, .recipient-menu[data-state="closing"], .recipient-menu li, .recipient-dot[data-working], button.recipient svg { animation: none; transition: none; } }
+
+/* ---------- Memory suggestion (MemoryBubble.tsx) ---------- */
+/* Memory lives in the Brain, drawn as rolled scrolls. A suggestion is one of those scrolls: it unrolls leftwards from the
+   right edge, Save stamps a seal on the sheet, and the sheet rolls back into the scroll and leaves. */
+.mb-wrap { position: fixed; right: 18px; bottom: 70px; z-index: 70; width: min(400px, calc(100vw - 40px)); --unroll: 620ms; }
+.mb-sheet { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px 16px 22px;
+  border-radius: 20px; background: var(--raised); box-shadow: 0 24px 60px rgba(0, 0, 0, .55), 0 0 0 1px var(--line-strong);
+  clip-path: inset(0 0 0 0 round 20px); animation: mb-unroll var(--unroll) var(--ease-out) both; }
+/* The scroll sits on the sheet's right edge and travels with the paper as it opens and closes. */
+.mb-roll { position: absolute; right: -16px; top: -30px; width: 76px; height: 76px; pointer-events: none;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, .6)); animation: mb-roll-in var(--unroll) var(--ease-out) both; }
+.mb-head { display: flex; flex-direction: column; gap: 4px; padding-right: 52px; }
+.mb-ask { font: 700 20px/1.12 var(--font-display); letter-spacing: .03em; text-transform: uppercase; color: var(--text); padding-top: .18em; }
+.mb-where { font-size: var(--text-xs); color: var(--text-3); }
+.mb-note { margin: 0; padding-right: 18px; color: var(--text); line-height: 1.55; font-size: 14.5px; overflow-wrap: anywhere; }
+/* What exactly changes: opens on hover or keyboard focus. */
+.mb-more { display: grid; grid-template-rows: 0fr; opacity: 0; margin-top: -12px; transition: grid-template-rows 420ms var(--ease-out), opacity 280ms var(--ease-out), margin 420ms var(--ease-out); }
+.mb-more > div { min-height: 0; overflow: hidden; }
+.mb-wrap:hover .mb-more, .mb-wrap:focus-within .mb-more { grid-template-rows: 1fr; opacity: 1; margin-top: 0; }
+.mb-lines { list-style: none; margin: 0; padding: 12px 0 2px; display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto;
+  border-top: 1px solid var(--line-strong); font-size: var(--text-sm); color: var(--text-2); }
+.mb-lines li { display: flex; flex-direction: column; gap: 1px; line-height: 1.45; }
+.mb-lines b { font: 600 12px/1.4 var(--font-display); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); padding-top: .18em; }
+.mb-lines li.gone span { text-decoration: line-through; text-decoration-color: var(--danger); color: var(--text-3); }
+.mb-error { margin: 0; font-size: var(--text-sm); color: var(--danger); }
+.mb-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.mb-btn { height: 34px; padding: 0 18px; border: 0; border-radius: 999px; font: 500 13px var(--font-ui); cursor: pointer;
+  transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.mb-btn:active:not(:disabled) { transform: scale(.96); }
+.mb-btn.ghost { background: transparent; color: var(--text-2); }
+.mb-btn.ghost:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+.mb-btn.primary { background: var(--text); color: var(--bg); }
+.mb-btn.primary:hover:not(:disabled) { background: #fff; }
+.mb-btn:focus-visible { outline: 2px solid var(--focus, var(--text)); outline-offset: 2px; }
+.mb-saved .mb-btn, .mb-out .mb-btn { opacity: .35; }
+/* The seal: pressed onto the sheet when you approve (red record mark; forgetting uses the same press). */
+.mb-seal { position: absolute; left: 22px; bottom: 13px; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 9px;
+  background: var(--danger); color: #fff; font: 700 22px/1 "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif;
+  opacity: 0; transform: scale(1.9) rotate(-14deg); pointer-events: none; mix-blend-mode: normal; }
+.mb-saved .mb-seal { animation: mb-stamp 380ms cubic-bezier(.3, 1.6, .5, 1) both; }
+.mb-approved.mb-out .mb-seal { animation: none; opacity: .92; transform: rotate(-8deg); }
+.mb-out .mb-sheet { animation: mb-rollup 420ms cubic-bezier(.7, 0, .84, 0) both; }
+.mb-out .mb-roll { animation: mb-roll-out 420ms cubic-bezier(.7, 0, .84, 0) both; }
+/* Left alone it rolls up into a scroll tucked on the edge; hover pulls it out again. */
+.mb-pill { position: fixed; right: 12px; bottom: 84px; z-index: 70; display: grid; place-items: center; width: 60px; height: 60px; padding: 0; border: 0;
+  background: transparent; cursor: pointer; animation: mb-tuck 520ms var(--ease-out) both; }
+/* While it waits, the scroll fidgets now and then, like someone shifting on their feet: uneven swings, then a pause. */
+.mb-pill img { width: 56px; height: 56px; filter: drop-shadow(0 8px 14px rgba(0, 0, 0, .6)); transform-origin: 60% 85%;
+  animation: mb-nudge 2.7s 900ms infinite; }
+.mb-pill:hover img, .mb-pill:focus-visible img { animation: none; transform: translateX(-6px) rotate(-6deg); transition: transform var(--dur-slow) var(--ease-out); }
+.mb-pill em { position: absolute; right: 0; bottom: 2px; min-width: 20px; height: 20px; padding: 0 5px; display: grid; place-items: center; border-radius: 999px;
+  background: var(--danger); color: #fff; font: 700 11px/1 var(--font-ui); font-style: normal; box-shadow: 0 0 0 2px var(--bg); }
+@keyframes mb-unroll { from { clip-path: inset(0 0 0 calc(100% - 30px) round 20px); } to { clip-path: inset(0 0 0 0 round 20px); } }
+@keyframes mb-roll-in { from { transform: translateX(80px) rotate(40deg); opacity: 0; } 30% { opacity: 1; } to { transform: none; } }
+@keyframes mb-rollup { from { clip-path: inset(0 0 0 0 round 20px); } to { clip-path: inset(0 0 0 calc(100% - 30px) round 20px); } }
+@keyframes mb-roll-out { 70% { opacity: 1; } to { transform: translateX(90px) rotate(60deg); opacity: 0; } }
+@keyframes mb-stamp { 0% { opacity: 0; transform: scale(1.9) rotate(-14deg); } 60% { opacity: 1; transform: scale(.94) rotate(-8deg); } 100% { opacity: .92; transform: rotate(-8deg); } }
+@keyframes mb-nudge {
+  0%, 34%, 100% { transform: none; animation-timing-function: cubic-bezier(.3, .7, .4, 1); }
+  5% { transform: translateX(-3px) rotate(-11deg); }
+  11% { transform: translateX(1px) rotate(6deg); }
+  16% { transform: translateX(-1px) rotate(-4deg) translateY(-1px); }
+  23% { transform: rotate(2deg); }
+  29% { transform: rotate(-.5deg); }
+}
+@keyframes mb-tuck { from { transform: translateX(70px) rotate(30deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .mb-sheet, .mb-roll, .mb-pill, .mb-seal { animation-duration: 1ms !important; } .mb-pill img { animation: none; } }
+/* Pending suggestions on the Memory page */
+.mem-pending { display: flex; flex-direction: column; gap: 10px; }
+.mem-cand { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: var(--border); border-radius: var(--radius-lg); }
+.mem-cand-head { display: flex; align-items: baseline; gap: 10px; }
+.mem-cand-head p { margin: 0; flex: 1; color: var(--text); line-height: 1.5; }
+.mem-cand-head small { color: var(--text-3); font-size: var(--text-xs); white-space: nowrap; }
+.mem-cand .mb-lines { max-height: none; }
+.mem-cand-actions { display: flex; justify-content: flex-end; gap: 6px; }

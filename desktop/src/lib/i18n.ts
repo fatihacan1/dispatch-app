@@ -9,6 +9,13 @@ const TR: Record<string, string> = {
   "Templates": "Şablonlar", "Agent templates": "Ajan şablonları", "Providers": "Sağlayıcılar", "Extensions": "Uzantılar", "Tools": "Araçlar", "Plugins": "Eklentiler",
   "Brain": "Beyin", "Skills": "Yetenekler", "Memory": "Hafıza", "Boss memory": "Boss hafızası", "Share": "Paylaş", "Export and import": "Dışa ve içe aktar",
   "Servers": "Sunucular", "Settings": "Ayarlar", "Terminal": "Terminal", "Files": "Dosyalar", "Team": "Ekip", "Teams": "Ekipler",
+  // Memory suggestions
+  "Remember this?": "Hafızaya kaydedeyim mi?", "Forget this?": "Bunu unutayım mı?", "Not now": "Şimdi değil", "Saved": "Kaydedildi", "Forget": "Unut", "Forgotten": "Unutuldu",
+  "This workspace": "Bu çalışma alanı", "All workspaces": "Tüm çalışma alanları", "Suggestions": "Öneriler", "Suggested": "Önerdi", "Skipped": "Atlandı",
+  "Show memory suggestion": "Hafıza önerisini göster", "Memory suggestion": "Hafıza önerisi", "The boss wants to change memory.": "Boss hafızada bir değişiklik yapmak istiyor.",
+  "Ask before saving": "Kaydetmeden önce sor", "The boss suggests each change in a popup; nothing is saved until you press Save": "Boss her değişikliği bir baloncukta önerir; sen Kaydet'e basmadan hiçbir şey kaydedilmez",
+  "What the boss wants to remember or forget. Nothing here is saved until you press Save.": "Boss'un hatırlamak ya da unutmak istedikleri. Sen Kaydet'e basmadan hiçbiri kaydedilmez.",
+  "Ask before saving is off, so the boss writes to memory directly.": "Kaydetmeden önce sor kapalı, boss hafızaya doğrudan yazıyor.", "No suggestions waiting.": "Bekleyen öneri yok.",
   // Settings
   "General": "Genel", "Workspace": "Çalışma alanı", "Change": "Değiştir", "Language": "Dil", "Keyboard shortcuts": "Klavye kısayolları",
   "Interface language. Chats and agent replies are not translated.": "Arayüz dili. Sohbetler ve ajan yanıtları çevrilmez.",
