@@ -788,7 +788,9 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
     }
     if (!(agent.attention === 'Plugin question' && !progressKey(data))) agent.promptBuffer = ((agent.promptBuffer || '') + data).slice(-5000);
     // A choice the CLI wants that has one safe answer (Codex: keep the model when the limit is near).
-    const nudge = nudgeAnswer(provider, agent.promptBuffer);
+    // Antigravity's redraws split words in the stream, so the bottom of its screen is read too (only the bottom: a
+    // survey already answered may still stand higher up, and must not be answered again into the message box).
+    const nudge = nudgeAnswer(provider, agy ? agent.promptBuffer + '\n' + lines.slice(-10).join('\n') : agent.promptBuffer);
     if (nudge && Date.now() - (agent.nudgedAt || 0) > 5000) { agent.nudgedAt = Date.now(); setTimeout(() => { if (processes.get(name) !== agent) return; agent.promptBuffer = ''; try { terminal.write(nudge); } catch {} }, 700); }
     if (!agent.hadTurn && (agent.turnKnown || isWorking(name))) agent.hadTurn = true;
     let detected = attentionFrom(agent.promptBuffer, { provider, hadTurn: agent.hadTurn });

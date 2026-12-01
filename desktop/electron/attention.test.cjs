@@ -158,3 +158,10 @@ test('claude MCP elicitation (Plugin question): detects real form, ignores ordin
  assert.equal(pSmall.fields[1].kind, 'boolean');
  assert.equal(pluginQuestionKeys(pSmall, { action: 'accept', values: { 0: 'Alice', 1: true, 2: '10' } }), 'Alice\x1b[B \x1b[B\x7f10\x1b[B\r');
 });
+
+test('the CLI feedback survey is skipped with 0, only when its Skip choice is shown', () => {
+  assert.equal(nudgeAnswer('antigravity', "How's the CLI experience so far? Help us improve: [1] Good  [2] Fine  [3] Bad  [0] Skip"), '0');
+  assert.equal(nudgeAnswer('gemini', 'How’s the CLI experience so far? [1] Good [2] Fine [3] Bad [0] Skip'), '0');
+  assert.equal(nudgeAnswer('antigravity', "How's the CLI experience so far?"), null);
+  assert.equal(nudgeAnswer('claude', "How's the CLI experience so far? [0] Skip"), null);
+});

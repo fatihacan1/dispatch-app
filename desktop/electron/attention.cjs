@@ -79,6 +79,9 @@ function shouldClearAttention(attention, { turn, hasSteps, codexState } = {}) {
 function nudgeAnswer(provider, text) {
   const t = normalize(text);
   if (provider === 'codex' && t.includes('approaching rate limits') && /1\.\s*switch to/.test(t) && /2\.\s*keep current model/.test(t)) return '\x1b[B\r';
+  // Antigravity / Gemini CLI stop on a feedback survey ("How's the CLI experience so far? [1] Good ... [0] Skip") and
+  // wait there while Dispatch still sees a working agent. It has one safe answer: Skip.
+  if (['antigravity', 'gemini'].includes(provider) && /how.s the cli experience/.test(t) && /\[0\]\s*skip/.test(t)) return '0';
   return null;
 }
 function trustAnswer(provider, text) {
