@@ -9,6 +9,8 @@ const TR: Record<string, string> = {
   "Templates": "Şablonlar", "Agent templates": "Ajan şablonları", "Providers": "Sağlayıcılar", "Extensions": "Uzantılar", "Tools": "Araçlar", "Plugins": "Eklentiler",
   "Brain": "Beyin", "Skills": "Yetenekler", "Memory": "Hafıza", "Boss memory": "Boss hafızası", "Share": "Paylaş", "Export and import": "Dışa ve içe aktar",
   "Servers": "Sunucular", "Settings": "Ayarlar", "Terminal": "Terminal", "Files": "Dosyalar", "Team": "Ekip", "Teams": "Ekipler",
+  // Plugins: several accounts
+  "Add another account": "Başka hesap ekle", "Account name": "Hesap adı", "Work, Personal…": "İş, Kişisel…", "Check the connection": "Bağlantıyı kontrol et",
   // Memory suggestions
   "Remember this?": "Hafızaya kaydedeyim mi?", "Forget this?": "Bunu unutayım mı?", "Not now": "Şimdi değil", "Saved": "Kaydedildi", "Forget": "Unut", "Forgotten": "Unutuldu",
   "This workspace": "Bu çalışma alanı", "All workspaces": "Tüm çalışma alanları", "Suggestions": "Öneriler", "Suggested": "Önerdi", "Skipped": "Atlandı",

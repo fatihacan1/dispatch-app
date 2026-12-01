@@ -1700,6 +1700,7 @@ ipcMain.handle('connectors:list', () => ({ connections: connectorHub.list(), pen
 ipcMain.handle('connectors:connect', (_e, input) => connectorHub.connect(input).catch(connectorError));
 ipcMain.handle('connectors:cancel', (_e, id) => { connectorHub.cancel(String(id)); return true; });
 ipcMain.handle('connectors:remove', (_e, id) => connectorHub.remove(String(id)));
+ipcMain.handle('connectors:rename', (_e, id, label) => connectorHub.rename(String(id), String(label || '')));
 ipcMain.handle('connectors:check', (_e, id) => connectorHub.check(String(id)));
 const prepareVpn = async s => s?.vpnId ? vpnStore().prepareForServer(s, serverStore().list()) : { vpn: null, tunnel: null, env: null, proxyScript: '' };
 ipcMain.handle('servers:list', () => serverStore().list());

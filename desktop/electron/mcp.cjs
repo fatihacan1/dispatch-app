@@ -33,7 +33,7 @@ function configure(provider, template, resolve, localConfig, options = {}) {
   const connected = [];
   if (SUPPORTED.includes(provider)) for (const c of options.connectors || []) {
     if (c.url) servers[`mcp_${c.id}`] = { url: c.url };
-    else { try { const spec = resolve(c.command); servers[`mcp_${c.id}`] = { command: spec.file, args: [...spec.args, ...c.args] }; } catch { continue; } }
+    else { try { const spec = resolve(c.command); servers[`mcp_${c.id}`] = { command: spec.file, args: [...spec.args, ...c.args], ...(c.env ? { env: c.env } : {}) }; } catch { continue; } }
     connected.push(c.name);
   }
   const args = [];

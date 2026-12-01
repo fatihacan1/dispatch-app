@@ -123,6 +123,13 @@ const CATALOG = Object.freeze([
   { id: 'uneed', name: 'Uneed', domain: 'uneed.best', group: 'launch', desc: 'Curated tool directory: products, launches, reviews, deals and alternatives.', url: 'https://mcp.uneed.best/mcp', auth: 'none' },
   { id: 'microlaunch', name: 'MicroLaunch', domain: 'microlaunch.net', group: 'launch', desc: 'Indie maker launches: top launches, categories, products and deals.', url: 'https://mcp.microlaunch.net/mcp', auth: 'none' },
   { id: 'taaft', name: "There's An AI For That", domain: 'theresanaiforthat.com', group: 'launch', desc: 'AI tools, models, tasks, papers and news from the AI directory.', url: 'https://theresanaiforthat.com/mcp/', auth: 'none' },
+  { id: 'brevo', name: 'Brevo', domain: 'brevo.com', group: 'business', desc: 'Contacts, email and SMS campaigns, transactional email and automations. Free plan: 300 emails a day.', url: 'https://mcp.brevo.com/v1/anthropic/mcp', auth: 'oauth' },
+  { id: 'mailersend', name: 'MailerSend', domain: 'mailersend.com', group: 'business', desc: 'Send email and SMS, domains, templates, webhooks and suppressions. Free plan: 500 emails a month.', url: 'https://mcp.mailersend.com/mcp', auth: 'oauth' },
+  // Mailgun and Mailjet (both Sinch) only ship local servers: they run with npx and get the API key in their environment.
+  { id: 'mailgun', name: 'Mailgun', domain: 'mailgun.com', group: 'business', desc: 'Send email, domains and DNS checks, stats, templates and mailing lists. Free plan: 100 emails a day.', auth: 'local', command: 'npx', args: ['-y', '@mailgun/mcp-server'], keyEnv: 'MAILGUN_API_KEY', keyLabel: 'API key', tokenHelp: 'Your Mailgun API key (Mailgun > Settings > API Security)', tokenUrl: 'https://app.mailgun.com/settings/api_security',
+    keyCheck: [{ url: 'https://api.mailgun.net/v3/domains?limit=1', user: 'api' }, { url: 'https://api.eu.mailgun.net/v3/domains?limit=1', user: 'api', env: { MAILGUN_API_REGION: 'eu' } }] },
+  { id: 'mailjet', name: 'Mailjet', domain: 'mailjet.com', group: 'business', desc: 'Send email, contacts, lists, templates, stats and webhooks. Free plan: 200 emails a day.', auth: 'local', command: 'npx', args: ['-y', '@mailjet/mailjet-mcp-server'], keyEnv: 'MAILJET_API_KEY', keyLabel: 'API key and secret key', tokenHelp: 'Your Mailjet API key and secret key joined by a colon, like apikey:secretkey', tokenUrl: 'https://app.mailjet.com/account/apikeys',
+    keyCheck: [{ url: 'https://api.mailjet.com/v3/REST/apikey?Limit=1' }] },
   { id: 'mailchimp', name: 'Mailchimp', group: 'business', desc: 'Audiences, campaigns and templates in Mailchimp.', url: 'https://mcp.mailchimp.com/mcp', auth: 'oauth' },
   { id: 'alpaca', name: 'Alpaca', domain: 'alpaca.markets', group: 'business', desc: 'Stock and crypto market data and assets.', url: 'https://mcp.alpaca.markets/mcp', auth: 'none' },
   { id: 'coingecko', name: 'CoinGecko', domain: 'coingecko.com', group: 'business', desc: 'Crypto prices, market caps, coins and trends.', url: 'https://mcp.api.coingecko.com/mcp', auth: 'none' },
@@ -197,8 +204,9 @@ function create({ file, vault, open, notify = () => {} }) {
   const refreshing = new Map();
   const proxy = { url: '', token: crypto.randomBytes(16).toString('hex') };
 
-  const entry = id => CATALOG.find(c => c.id === id);
-  const publicView = c => ({ id: c.id, name: c.name, url: c.url || '', auth: c.auth, icon: c.icon || '', custom: !!c.custom, status: c.status, tools: c.tools ?? null, account: c.account || '', addedAt: c.addedAt, error: c.error || '' });
+  // A second account of the same app is stored as <app>__2, <app>__3 …, with the app id in `catalog`.
+  const entry = id => CATALOG.find(c => c.id === id) || CATALOG.find(c => c.id === String(id).replace(/__\d+$/, ''));
+  const publicView = c => ({ id: c.id, catalog: c.catalog || (c.custom ? '' : c.id), label: c.label || '', name: c.name, url: c.url || '', auth: c.auth, icon: c.icon || '', custom: !!c.custom, status: c.status, tools: c.tools ?? null, account: c.account || '', addedAt: c.addedAt, error: c.error || '' });
   const list = () => Object.values(read().connections).map(publicView);
 
   // The server said the sign-in itself is over. Anything else (no network, the laptop just woke up, a server error, a
@@ -273,7 +281,13 @@ function create({ file, vault, open, notify = () => {} }) {
 
   /** Calls initialize + tools/list through the upstream to confirm the connection and count tools. */
   async function check(id) {
-    const c = read().connections[id]; if (!c || c.auth === 'local') return c;
+    const c = read().connections[id]; if (!c) return c;
+    if (c.auth === 'local') {
+      const e = entry(c.catalog || id);
+      if (!e?.keyCheck) return c;
+      try { const found = await checkKey(e, secrets(c).access_token); return update(id, found ? { status: 'connected', error: '', keyEnvExtra: found.env || {} } : { status: 'error', error: 'The key was refused. Check it and connect again.' }); }
+      catch (err) { return update(id, { status: 'error', error: `Could not check the key: ${err.cause?.code || err.message}` }); }
+    }
     const call = async (msg, session, retry = true, rejected = null) => {
       const t = await token(id, rejected);
       const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(t ? { authorization: `Bearer ${t}` } : {}), ...(session ? { 'mcp-session-id': session } : {}) };
@@ -291,6 +305,17 @@ function create({ file, vault, open, notify = () => {} }) {
       const tl = await readRpc(await call({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, session), 2);
       return update(id, { status: 'connected', error: '', tools: tl?.result?.tools?.length ?? null, serverName: init?.result?.serverInfo?.name || '' });
     } catch (e) { return update(id, { status: 'error', error: e.cause?.code === 'ECONNREFUSED' ? (entry(id)?.hint ? `Not running. ${entry(id).hint}` : 'Not running') : String(e.message || e) }); }
+  }
+
+  /** Tries the app's own API with the key (basic auth); returns the first variant that answers 200, e.g. Mailgun EU. */
+  async function checkKey(e, key) {
+    for (const v of e.keyCheck) {
+      const r = await fetch(v.url, { headers: { accept: 'application/json', authorization: 'Basic ' + Buffer.from(v.user ? `${v.user}:${key}` : key).toString('base64') }, signal: timeout() });
+      try { await r.body?.cancel(); } catch {}
+      if (r.ok) return v;
+      if (r.status !== 401 && r.status !== 403) throw new Error(`answered ${r.status}`);
+    }
+    return null;
   }
 
   /** Browser sign-in: register Dispatch with the server, open the consent page, catch the code on loopback. */
@@ -335,6 +360,11 @@ function create({ file, vault, open, notify = () => {} }) {
     const base = typeof input === 'string' ? entry(input) : input?.catalog ? entry(input.catalog) : null;
     const custom = !base;
     const c = base ? { ...base } : { id: 'custom_' + slug(input?.name || input?.url), name: String(input?.name || '').trim(), url: String(input?.url || '').trim(), auth: input?.token ? 'token' : 'auto', custom: true };
+    // Another account of an app already connected: next free <app>__N. Reconnecting one passes its own id.
+    const existing = read().connections;
+    let label = String(input?.label || '').trim().slice(0, 40);
+    if (base && input?.id && (input.id === base.id || String(input.id).startsWith(base.id + '__'))) { c.id = String(input.id); label = label || existing[c.id]?.label || ''; }
+    else if (base && input?.another && existing[base.id]) { let n = 2; while (existing[`${base.id}__${n}`]) n++; c.id = `${base.id}__${n}`; label = label || `Account ${n}`; }
     if (!c.name) throw new Error('Give the server a name.');
     if (c.auth !== 'local' && !/^https?:\/\//i.test(c.url || '')) throw new Error('The address must start with https://');
     if (pending.has(c.id)) throw new Error(`${c.name} is already waiting for the browser.`);
@@ -342,7 +372,11 @@ function create({ file, vault, open, notify = () => {} }) {
     pending.set(c.id, info); notify();
     try {
       let secret = {};
-      if (c.auth === 'token') { const tk = String(input?.token || '').trim(); if (!tk) throw new Error('Paste a token.'); secret = { access_token: tk }; }
+      if (c.auth === 'token' || c.keyEnv) {
+        const tk = String(input?.token || '').trim(); if (!tk) throw new Error(c.keyEnv ? `Paste your ${c.name} ${c.keyLabel || 'API key'}.` : 'Paste a token.');
+        if (c.keyCheck) { const ok = await checkKey(c, tk).catch(e => { throw new Error(`Could not check the key: ${e.cause?.code || e.message}`); }); if (!ok) throw new Error(`${c.name} refused this key. Check it and try again.`); c.keyEnvExtra = ok.env || {}; }
+        secret = { access_token: tk };
+      }
       else if (c.auth === 'oauth' || c.auth === 'auto') {
         const found = await discover(c.url, c.auth === 'oauth');
         c.auth = found.auth;
@@ -353,7 +387,7 @@ function create({ file, vault, open, notify = () => {} }) {
         catch (e) { throw new Error(`${c.name} is not running on this computer. ${c.hint || `Start it and try again (${c.url}).`}`); }
       }
       const d = read();
-      d.connections[c.id] = { id: c.id, name: c.name, url: c.url || '', auth: c.auth, icon: c.icon || '', custom, resource: c.resource || '', command: c.command, args: c.args, secret: Object.keys(secret).length ? seal(secret) : '', status: 'connected', addedAt: Date.now() };
+      d.connections[c.id] = { id: c.id, catalog: base ? base.id : '', label, name: c.name, url: c.url || '', auth: c.auth, icon: c.icon || '', custom, resource: c.resource || '', command: c.command, args: c.args, keyEnv: c.keyEnv || '', keyEnvExtra: c.keyEnvExtra || {}, secret: Object.keys(secret).length ? seal(secret) : '', status: 'connected', addedAt: Date.now() };
       write(d);
     } finally { pending.delete(c.id); notify(); }
     await check(c.id);
@@ -363,12 +397,18 @@ function create({ file, vault, open, notify = () => {} }) {
   const cancel = id => { for (const [k, v] of pending) if (k === id || (id === 'custom' && k.startsWith('custom_'))) v.cancel(); };
   /** Log out: forgets the tokens and the connection. Agents lose it on their next start. */
   function remove(id) { const d = read(); delete d.connections[id]; write(d); return true; }
+  /** The name an account goes by (Work, Personal …); agents see it next to the app name. */
+  function rename(id, label) { return publicView(update(id, { label: String(label || '').trim().slice(0, 40) }) || {}); }
 
   /** What agents get: loopback proxy URLs for remote servers, a command for local ones. */
   function forAgents() {
-    return Object.values(read().connections).filter(c => c.status !== 'expired').map(c => c.auth === 'local'
-      ? { id: slug(c.id), name: c.name, command: c.command, args: c.args || [] }
-      : { id: slug(c.id), name: c.name, url: proxy.url ? `${proxy.url}/${encodeURIComponent(c.id)}` : '' }).filter(x => x.command || x.url);
+    const all = Object.values(read().connections);
+    // With two accounts of one app, each tool set says which account it is.
+    const many = c => all.filter(x => (x.catalog || x.id) === (c.catalog || c.id)).length > 1;
+    const named = c => many(c) || c.label ? `${c.name} (${c.label || 'Account 1'})` : c.name;
+    return all.filter(c => c.status !== 'expired').map(c => c.auth === 'local'
+      ? { id: slug(c.id), name: named(c), command: c.command, args: c.args || [], ...(c.keyEnv ? { env: { [c.keyEnv]: secrets(c).access_token || '', ...(c.keyEnvExtra || {}) } } : {}) }
+      : { id: slug(c.id), name: named(c), url: proxy.url ? `${proxy.url}/${encodeURIComponent(c.id)}` : '' }).filter(x => x.command || x.url);
   }
 
   // Loopback proxy: http://127.0.0.1:<port>/<secret>/<id>. Streams responses (SSE included) back to the agent.
@@ -410,7 +450,7 @@ function create({ file, vault, open, notify = () => {} }) {
   server.unref?.();
   const timers = [setTimeout(() => void keepAlive(), 15000), setInterval(() => void keepAlive(), 5 * 60000)]; timers.forEach(t => t.unref?.());
 
-  return { catalog: () => ({ groups: GROUPS, items: CATALOG.map(({ command: _c, args: _a, ...x }) => x) }), list, pending: () => [...pending.keys()], connect, cancel, remove, check, forAgents, ready, token, keepAlive, close: () => { clearTimeout(timers[0]); clearInterval(timers[1]); server.close(); } };
+  return { catalog: () => ({ groups: GROUPS, items: CATALOG.map(({ command: _c, args: _a, keyCheck: _k, ...x }) => x) }), list, pending: () => [...pending.keys()], connect, cancel, remove, rename, check, forAgents, ready, token, keepAlive, close: () => { clearTimeout(timers[0]); clearInterval(timers[1]); server.close(); } };
 }
 
 // One hub for the whole app. Every project tab had its own: two of them renewed the same one-time refresh token at once,
