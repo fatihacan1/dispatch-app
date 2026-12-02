@@ -126,3 +126,16 @@ test('vpns store seals secrets, redacts WireGuard config, and clears server vpnI
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('answerer: key passphrase and password each typed once, to the right prompt', () => {
+  const { answerer } = require('./servers.cjs');
+  const out = []; let failed = 0;
+  const a = answerer({ password: 'pw', passphrase: 'pp' }, s => out.push(s), () => failed++);
+  a("Enter passphrase for key '/home/u/.ssh/id_ed25519': ");
+  a('u@host\'s password: ');
+  assert.deepEqual(out, ['pp\r', 'pw\r']);
+  a("Enter passphrase for key '/home/u/.ssh/id_ed25519': ");
+  assert.equal(failed, 1, 'asked again means it was wrong');
+  const old = []; answerer('only', s => old.push(s), () => {})('Password: ');
+  assert.deepEqual(old, ['only\r'], 'a plain string still works');
+});

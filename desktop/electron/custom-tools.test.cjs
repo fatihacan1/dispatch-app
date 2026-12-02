@@ -90,5 +90,6 @@ test('custom tools: the boss is told how to restart and read logs; log tail retu
   assert.equal(tools.tail('grab', 2).trim().split('\n').pop(), 'three');
   assert.ok(tools.tail('grab', 1000).split('\n').length <= 200);
   tools.stopAll();
-  fs.rmSync(dir, { recursive: true, force: true });
+  // The log is flushed on a timer; a write landing during cleanup must not fail the test (Windows: ENOTEMPTY/EBUSY).
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {}
 });

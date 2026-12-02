@@ -172,7 +172,17 @@ function trustKeys(agent) {
 }
 // An answer is on its way: the menu still stands on the screen for a moment and must not be asked again.
 const menuSig = m => m ? [m.title, m.body, m.question, ...m.options].join('|') : '';
-function menuAnswered(agent) { agent.promptBuffer = ''; agent.awaitingAnswer = true; agent.answeredSig = menuSig(agent.menu); agent.answeredAt = Date.now(); }
+function menuAnswered(agent) { agent.promptBuffer = ''; agent.awaitingAnswer = true; agent.answeredSig = menuSig(agent.menu); agent.answeredAt = Date.now(); nudgeAfterAnswer(agent); }
+// After a menu answer (Claude's trust question in a new folder) the CLI sometimes draws nothing until its terminal
+// is resized, so the screen stayed blank and "needs you" stayed up until the user clicked the terminal. If no output
+// came by then, resize it by one column and back, like that click did.
+function nudgeAfterAnswer(agent) {
+  const at = agent.answeredAt;
+  for (const wait of [2500, 6000]) setTimeout(() => {
+    if (agent.answeredAt !== at || !agent.awaitingAnswer || (agent.lastOutput || 0) > at + 1200 || ![...processes.values()].includes(agent)) return;
+    try { const { cols, rows } = agent.view.size(); agent.terminal.resize(cols + 1, rows); setTimeout(() => { try { agent.terminal.resize(cols, rows); } catch {} }, 150); } catch {}
+  }, wait);
+}
 // A menu the CLI waits on, shown in the chat with its own choices (approvals, file access, tool calls).
 function showMenu(name, agent) {
   const sig = menuSig(agent.menu);
@@ -1767,7 +1777,9 @@ const serverVault = { seal: text => { if (!safeStorage.isEncryptionAvailable()) 
 localAI.setVault(serverVault);
 const serverStore = () => serversLib.create(path.join(globalDir(), 'servers.json'), serverVault);
 const vpnStore = () => vpnsLib.create(path.join(globalDir(), 'vpns.json'), serverVault, { dataDir: globalDir() });
-const serverPassword = id => { const st = serverStore(), s = st.get(id); return s ? st.password(s) : ''; };
+const serverPassword = id => { const st = serverStore(), s = st.get(id); return s ? st.secrets(s) : ''; };
+// servers.json edited outside the Servers page (by hand or by an agent): refresh the page without a restart.
+fs.watchFile(path.join(globalDir(), 'servers.json'), { interval: 2000 }, (cur, prev) => { if (cur.mtimeMs !== prev.mtimeMs) notify('servers-changed', null); });
 // ── MCP connectors (electron/connectors.cjs): browser sign-in, tokens sealed, served to agents on a loopback proxy ──
 const connectorHub = require('./connectors.cjs').shared({ file: path.join(globalDir(), 'connectors.json'), vault: serverVault, open: url => shell.openExternal(url), notify: () => notify('connectors-changed', null) });
 const connectorError = e => { throw new Error(String(e?.message || e)); };
@@ -1783,7 +1795,7 @@ ipcMain.handle('servers:list', () => serverStore().list());
 ipcMain.handle('servers:save', (_e, s) => { if (s?.vpnId && !vpnStore().get(s.vpnId)) throw new Error('Selected VPN was not found'); const saved = serverStore().save(s); notify('servers-changed', null); return saved; });
 ipcMain.handle('servers:remove', (_e, id) => { serverStore().remove(id); notify('servers-changed', null); return true; });
 ipcMain.handle('servers:order', (_e, ids) => { serverStore().order(Array.isArray(ids) ? ids.map(String) : []); notify('servers-changed', null); return true; });
-ipcMain.handle('servers:test', async (_e, s) => { const vpnOpts = await prepareVpn(s); return serversLib.test(s, typeof s.password === 'string' && s.password ? s.password : s.id ? serverPassword(s.id) : '', vpnOpts); });
+ipcMain.handle('servers:test', async (_e, s) => { const vpnOpts = await prepareVpn(s); const saved = s.id ? serverPassword(s.id) : { password: '', passphrase: '' }; return serversLib.test(s, { password: typeof s.password === 'string' ? s.password : saved.password, passphrase: typeof s.passphrase === 'string' ? s.passphrase : saved.passphrase }, vpnOpts); });
 ipcMain.handle('vpns:list', () => vpnStore().list());
 ipcMain.handle('vpns:save', (_e, v) => { const saved = vpnStore().save(v); notify('vpns-changed', null); return saved; });
 ipcMain.handle('vpns:remove', (_e, id) => { vpnStore().remove(id); serverStore().clearVpn(id); notify('vpns-changed', null); notify('servers-changed', null); return true; });
@@ -1830,6 +1842,15 @@ ipcMain.handle('servers:log', () => serversBridge.log.slice(-100));
     const chunks = []; req.on('data', c => chunks.push(c)); req.on('end', async () => {
       try {
         const { tool, args = {}, agent = 'agent' } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        // An agent may add a server the user asked for; it starts as "ask", so every command still needs the user.
+        if (tool === 'server_add') {
+          const exists = serverStore().get(String(args.name || ''));
+          if (exists) return reply({ error: `A server named "${exists.name}" already exists.` });
+          const saved = serverStore().save({ name: args.name, host: args.host, port: args.port, user: args.user, key: args.key_file, note: args.note, access: 'ask', ...(typeof args.password === 'string' ? { password: args.password } : {}), ...(typeof args.passphrase === 'string' ? { passphrase: args.passphrase } : {}) });
+          notify('servers-changed', null);
+          logCall({ id: crypto.randomUUID(), time: Date.now(), agent: String(agent), server: saved.name, serverId: saved.id, tool, action: `add ${saved.user ? saved.user + '@' : ''}${saved.host}:${saved.port}`, status: 'done' });
+          return reply({ text: `Added ${saved.name}. It is set to "ask": the user approves each command (they can change that under Servers). Test it with server_run "echo ok".` });
+        }
         const usable = serverStore().list().filter(s => s.access !== 'off');
         if (tool === 'servers_list') return reply({ text: usable.length ? usable.map(s => `- ${s.name} (${s.user ? s.user + '@' : ''}${s.host}${s.port !== 22 ? ':' + s.port : ''})${s.access === 'ask' ? ' [each command needs the user\'s approval]' : ''}${s.note ? ': ' + s.note : ''}`).join('\n') : 'No servers are shared with agents. The user can allow them under Servers in Dispatch.' });
         const s = usable.find(x => x.name.toLowerCase() === String(args.server || '').toLowerCase());

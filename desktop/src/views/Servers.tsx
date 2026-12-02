@@ -175,6 +175,7 @@ function ServerForm({ initial, vpns, onClose }: { initial: Partial<Server> | nul
       <div className="field">Password<div className="server-key"><input type="password" aria-label="Password" autoComplete="new-password" value={s.password ?? ""} placeholder={s.hasPassword && s.password === undefined ? "Saved (type to change)" : "Optional: stored encrypted by your system"} onChange={e => set({ password: e.target.value })} />{(s.hasPassword || s.password) && <Button className="ghost" onClick={() => set({ password: "", hasPassword: false })}>Clear</Button>}</div>
         <small className="field-hint">Typed for you in the terminal and used by agents. Leave empty to use an SSH key.</small></div>
       <div className="field">Key file<div className="server-key"><input aria-label="Key file" value={s.key || ""} placeholder="Optional: uses ssh-agent and ~/.ssh by default" onChange={e => set({ key: e.target.value })} /><Button className="secondary" onClick={async () => { const k = await army().servers.chooseKey(); if (k) set({ key: k }); }}><KeyIcon aria-hidden="true" />Choose</Button></div></div>
+      <div className="field">Key passphrase<div className="server-key"><input type="password" aria-label="Key passphrase" autoComplete="new-password" value={s.passphrase ?? ""} placeholder={s.hasPassphrase && s.passphrase === undefined ? "Saved (type to change)" : "Optional: only if your key has one"} onChange={e => set({ passphrase: e.target.value })} />{(s.hasPassphrase || s.passphrase) && <Button className="ghost" onClick={() => set({ passphrase: "", hasPassphrase: false })}>Clear</Button>}</div></div>
       <label className="field">What is on it<textarea rows={2} value={s.note || ""} placeholder="Agents read this. e.g. Ubuntu 24, runs the shop API in /srv/shop with docker compose" onChange={e => set({ note: e.target.value })} /></label>
       <label className="field">VPN
         <select value={s.vpnId || ""} onChange={e => set({ vpnId: e.target.value })}>
@@ -305,7 +306,7 @@ export function Servers({ focus }: { focus: { id: string; n: number } | null }) 
     {menu && <TreeMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
       { label: shells.some(sh => sh.server === menu.server.id && !sh.exited) ? "New terminal" : "Connect", action: () => void connect(menu.server.id) },
       { label: "Edit", action: () => setEditing(menu.server) },
-      { label: "Duplicate", action: () => { const { id: _id, hasPassword: _hp, password: _pw, ...rest } = menu.server; setEditing({ ...rest, name: `${menu.server.name} copy` }); } },
+      { label: "Duplicate", action: () => { const { id: _id, hasPassword: _hp, password: _pw, hasPassphrase: _hpp, passphrase: _pp, ...rest } = menu.server; setEditing({ ...rest, name: `${menu.server.name} copy` }); } },
       "sep",
       { label: "Delete", action: () => void removeServer(menu.server) },
     ]} />}
