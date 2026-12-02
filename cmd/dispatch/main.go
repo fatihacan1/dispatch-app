@@ -26,7 +26,7 @@ import (
 func usage() {
 	fmt.Println(`dispatch - agent orchestration terminal
 
-Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | kill | template | schedule | telegram | outputs
+Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | kill | template | schedule | telegram | tool | outputs
 Run dispatch COMMAND --help for command flags.`)
 }
 func fatal(e error) {
@@ -374,6 +374,51 @@ func main() {
 			time.Sleep(200 * time.Millisecond)
 		}
 		fatal(fmt.Errorf("Dispatch did not answer; schedules need the Dispatch app to be running"))
+	case "tool":
+		// Boss only: run the user's custom tools (Tools page). Dispatch checks who asks.
+		usage := fmt.Errorf("usage: dispatch tool list | start <id> | stop <id> | restart <id> | log <id> [--lines N]")
+		if len(args) < 2 {
+			fatal(usage)
+		}
+		req := map[string]any{"action": args[1]}
+		switch args[1] {
+		case "list":
+		case "start", "stop", "restart", "log":
+			if len(args) < 3 {
+				fatal(usage)
+			}
+			req["id"] = args[2]
+			if args[1] == "log" {
+				f := flag.NewFlagSet("tool log", flag.ExitOnError)
+				lines := f.Int("lines", 40, "how many lines from the end (max 200)")
+				_ = f.Parse(args[3:])
+				req["lines"] = *lines
+			}
+		default:
+			fatal(usage)
+		}
+		from := envName("DISPATCH_AGENT", "MYARMY_AGENT")
+		if from == "" {
+			from = "user"
+		}
+		data, e := json.Marshal(req)
+		fatal(e)
+		id := bus.NewID()
+		fatal(b.Send(bus.Message{ID: id, From: from, To: "orchestrator", Kind: "tool", Text: string(data)}))
+		reply := filepath.Join(b.Root, "replies", id+".txt")
+		for i := 0; i < 150; i++ {
+			if out, e := os.ReadFile(reply); e == nil {
+				_ = os.Remove(reply)
+				if s := string(out); strings.HasPrefix(s, "ERROR: ") {
+					fatal(fmt.Errorf("%s", strings.TrimPrefix(s, "ERROR: ")))
+				} else {
+					fmt.Println(s)
+				}
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		fatal(fmt.Errorf("Dispatch did not answer; tools need the Dispatch app to be running"))
 	case "telegram":
 		// Boss only: send a message or a file to the user's Telegram chat (Dispatch checks access).
 		usage := fmt.Errorf("usage: dispatch telegram send --text <message> [--file <path>] | owner <agent> | profile [--photo <path>] [--name <name>] [--description <text>] [--about <text>]")

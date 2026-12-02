@@ -96,13 +96,19 @@ function create({ dir, spawn, platform = process.platform }) {
   function autostart() { for (const t of list()) if (t.autostart && !t.stopped) try { start(t.id, { auto: true }); } catch (e) { console.error(`Custom tool ${t.name}:`, e.message); } }
   const byTerm = name => [...running.entries()].find(([id]) => termName(id) === name)?.[1];
   // What the agents are told, in their start prompt.
-  function prompt() {
+  // The boss may start, stop and restart them (dispatch tool ...); other agents report a broken tool to their lead.
+  function prompt(boss = false) {
     const items = status().filter(t => t.agents);
     if (!items.length) return '';
-    return `\nCustom tools the user added (use them when they fit the task):\n${items.map(t => `- ${t.name}${t.command ? ` (Dispatch runs it for the user; its terminal output is in ${t.log}, read the end of it to see whether it is up or waiting for something)` : ''}${t.note ? `: ${t.note.replace(/\s*\n\s*/g, ' ')}` : ''}`).join('\n')}\nIf a custom tool is not running or its terminal waits for the user (a sign-in, a question), tell the user; do not try to start it yourself.`;
+    const manage = boss
+      ? 'If one is down or erroring, run dispatch tool log <id> and dispatch tool restart <id> (also list, start, stop); if its terminal waits for the user (a sign-in, a question), tell the user.'
+      : 'If a custom tool is not running or its terminal waits for the user (a sign-in, a question), tell your lead; do not try to start it yourself.';
+    return `\nCustom tools the user added (use them when they fit the task):\n${items.map(t => `- ${t.name}${t.command ? ` [id ${t.id}] (Dispatch runs it for the user; its terminal output is in ${t.log}, read the end of it to see whether it is up or waiting for something)` : ''}${t.note ? `: ${t.note.replace(/\s*\n\s*/g, ' ')}` : ''}`).join('\n')}\n${manage}`;
   }
+  // Last lines of a tool's log, for dispatch tool log.
+  function tail(id, lines = 40) { const r = running.get(id); let text = r?.log; if (text == null) try { text = fs.readFileSync(logFile(id), 'utf8'); } catch { text = ''; } return text.split('\n').slice(-Math.max(1, Math.min(200, lines))).join('\n'); }
   return {
-    list: status, save, remove, start, stop, stopAll, autostart, prompt,
+    list: status, save, remove, start, stop, stopAll, autostart, prompt, tail,
     output: name => byTerm(name)?.output ?? null,
     input: (name, data) => { const r = byTerm(name); if (!r || r.exitCode != null) return false; try { r.terminal.write(data); } catch {} return true; },
     resize: (name, cols, rows) => { const r = byTerm(name); if (!r || r.exitCode != null) return false; try { r.terminal.resize(cols, rows); } catch {} return true; },

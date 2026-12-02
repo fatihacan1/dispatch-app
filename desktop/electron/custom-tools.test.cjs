@@ -41,7 +41,7 @@ test('custom tools: the command runs in a terminal, its text goes to the log age
   await new Promise(r => setTimeout(r, 600));
   assert.match(fs.readFileSync(path.join(dir, 'tools', 'bridge.log'), 'utf8'), /Sign in to ChatGPT in the window/);
   const p = tools.prompt();
-  assert.match(p, /Bridge \(Dispatch runs it for the user; its terminal output is in .*bridge\.log/); assert.match(p, /API at http:\/\/127\.0\.0\.1:3210/);
+  assert.match(p, /Bridge \[id bridge\] \(Dispatch runs it for the user; its terminal output is in .*bridge\.log/); assert.match(p, /API at http:\/\/127\.0\.0\.1:3210/);
   assert.doesNotMatch(p, /secret/);
   assert.equal(tools.list().find(x => x.id === 'bridge').running, true);
   tools.stop(t.id);
@@ -76,4 +76,19 @@ test('custom tools: windows runs the command line through cmd as typed; ANSI is 
   assert.equal(calls[0].opts.cwd, dir, 'a command given by its path runs in that folder');
   assert.equal(strip('\x1b[1mbold\x1b[0m\x1b]0;title\x07 ok\x1b[2Cx'), 'bold ok x');
   tools.stopAll(); fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('custom tools: the boss is told how to restart and read logs; log tail returns the last lines', () => {
+  const { tools, dir, calls } = setup();
+  tools.save({ name: 'Grab', command: 'node server.js', note: 'Downloads media' });
+  assert.match(tools.prompt(true), /\[id grab\]/);
+  assert.match(tools.prompt(true), /dispatch tool restart <id>/);
+  assert.doesNotMatch(tools.prompt(false), /dispatch tool/);
+  assert.match(tools.prompt(false), /tell your lead/);
+  tools.start('grab');
+  for (const fn of calls[0].data) fn('one\ntwo\nthree\n');
+  assert.equal(tools.tail('grab', 2).trim().split('\n').pop(), 'three');
+  assert.ok(tools.tail('grab', 1000).split('\n').length <= 200);
+  tools.stopAll();
+  fs.rmSync(dir, { recursive: true, force: true });
 });
