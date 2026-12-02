@@ -477,6 +477,31 @@ func main() {
 			time.Sleep(200 * time.Millisecond)
 		}
 		fatal(fmt.Errorf("Dispatch did not answer; Telegram needs the Dispatch app to be running"))
+	case "browser":
+		// Starts Dispatch's own Chrome (persistent sign-ins) that agent-browser connects to; waits until it is up.
+		if len(args) < 2 || args[1] != "start" {
+			fatal(fmt.Errorf("usage: dispatch browser start"))
+		}
+		from := envName("DISPATCH_AGENT", "MYARMY_AGENT")
+		if from == "" {
+			from = "user"
+		}
+		id := bus.NewID()
+		fatal(b.Send(bus.Message{ID: id, From: from, To: "orchestrator", Kind: "browser", Text: "start"}))
+		reply := filepath.Join(b.Root, "replies", id+".txt")
+		for i := 0; i < 150; i++ {
+			if out, e := os.ReadFile(reply); e == nil {
+				_ = os.Remove(reply)
+				if s := string(out); strings.HasPrefix(s, "ERROR: ") {
+					fatal(fmt.Errorf("%s", strings.TrimPrefix(s, "ERROR: ")))
+				} else {
+					fmt.Println(s)
+				}
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		fatal(fmt.Errorf("Dispatch did not answer; the browser needs the Dispatch app to be running"))
 	case "outputs":
 		// Shared gallery: every agent's finished files under .dispatch/outputs/<agent>/.
 		root := filepath.Join(b.Root, "outputs")

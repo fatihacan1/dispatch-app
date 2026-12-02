@@ -374,6 +374,9 @@ function watch() {
       if (msg.to === 'orchestrator' && msg.kind === 'schedule') {
         fs.unlinkSync(file); handleSchedule(msg); return;
       }
+      if (msg.to === 'orchestrator' && msg.kind === 'browser') {
+        fs.unlinkSync(file); ensureDispatchChrome().then(t => replySchedule(msg.id, t), e => replySchedule(msg.id, `ERROR: ${e.message}`)); return;
+      }
       if (msg.to === 'orchestrator' && msg.kind === 'tool') {
         fs.unlinkSync(file); void handleTool(msg); return;
       }
@@ -1161,6 +1164,26 @@ function ensureBrowserDaemon(name) {
     fs.writeFileSync(file('config'), BROWSER_DAEMON_CONFIG);
   } catch {}
 }
+// Dispatch's own Chrome: the user's installed Chrome started normally (no automation flags, so Google and other
+// sites let the user sign in) with a profile of its own that keeps those sign-ins. Every agent's agent-browser
+// connects to it over CDP, each pinned to its own tab. Started on demand by dispatch browser start.
+const DISPATCH_CHROME_PORT = 9555;
+function chromeExe() {
+  const env = process.env, mac = process.platform === 'darwin';
+  const found = (mac ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', path.join(os.homedir(), 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome')]
+    : process.platform === 'win32' ? [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean).map(d => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+    : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium']).find(f => fs.existsSync(f));
+  return found || '';
+}
+const chromeUp = () => new Promise(resolve => { const r = require('http').get({ host: '127.0.0.1', port: DISPATCH_CHROME_PORT, path: '/json/version', timeout: 800 }, res => { res.resume(); resolve(res.statusCode === 200); }); r.on('error', () => resolve(false)); r.on('timeout', () => { r.destroy(); resolve(false); }); });
+async function ensureDispatchChrome() {
+  if (await chromeUp()) return 'Dispatch Chrome is running.';
+  const exe = chromeExe(); if (!exe) throw new Error('Google Chrome is not installed; agent-browser will use its own browser.');
+  const profile = path.join(globalDir(), 'browser', 'chrome-profile'); fs.mkdirSync(profile, { recursive: true });
+  spawn(exe, [`--user-data-dir=${profile}`, `--remote-debugging-port=${DISPATCH_CHROME_PORT}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { detached: true, stdio: 'ignore' }).unref();
+  for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 250)); if (await chromeUp()) return 'Dispatch Chrome started. Sites the user signed in to there stay signed in.'; }
+  throw new Error('Dispatch Chrome did not start.');
+}
 function stopBrowserDaemons() { for (const child of browserDaemons.values()) try { child.kill(); } catch {} browserDaemons.clear(); }
 function browserEnv(name, provider) {
   if (!fs.existsSync(agentBrowser())) return {};
@@ -1177,11 +1200,11 @@ function browserEnv(name, provider) {
     const js = path.join(dir, `${session}.js`), cfg = path.join(dir, `${session}.json`);
     fs.writeFileSync(js, script);
     fs.writeFileSync(cfg, JSON.stringify({ initScripts: [js] }));
-    return { AGENT_BROWSER_SESSION: session, AGENT_BROWSER_CONFIG: cfg };
+    return { AGENT_BROWSER_SESSION: session, AGENT_BROWSER_CONFIG: cfg, ...(chromeExe() ? { AGENT_BROWSER_CDP: String(DISPATCH_CHROME_PORT), AGENT_BROWSER_PIN_TAB: '1' } : {}) };
   } catch { return { AGENT_BROWSER_SESSION: browserSession(name) }; }
 }
 // One line only: the browser is a tool agents know about, used when the user (or a lead) asks for it.
-const browserHelp = () => fs.existsSync(agentBrowser()) ? '\nBrowser tool: agent-browser (CLI) drives a real browser (click, fill forms, sign-ins). Use it only when the user or your lead asks for a browser; for search and reading use your web tools. Run agent-browser skills get core once before the first use.' : '';
+const browserHelp = () => fs.existsSync(agentBrowser()) ? '\nBrowser tool: agent-browser (CLI) drives Dispatch\'s own Chrome, where the user\'s sign-ins stay (click, fill forms, signed-in sites). Use it only when the user or your lead asks for a browser; for search and reading use your web tools. Run dispatch browser start first, and agent-browser skills get core once before the first use. If a site needs a sign-in, ask the user to sign in there once.' : '';
 // How freely the boss hands work to sub-agents (Settings > Boss and sub-agents); read when the boss starts.
 const BOSS_DELEGATION = {
   balanced: 'How much to delegate: do small and quick work yourself (a question, a lookup, a one-file edit, a short fix, a check, a status report). Spawning an agent costs a cold start, so enlist agents only when it pays: the work has several independent parts that can run in parallel, it is long, it needs a tool you do not have (media, Blender, Unreal), or the user asks for it. If a big job could go either way, you may ask the user once whether they want a team.',
