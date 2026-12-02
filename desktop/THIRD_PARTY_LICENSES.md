@@ -73,3 +73,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## agent-browser (resources/bin/agent-browser, downloaded at build time)
+https://github.com/vercel-labs/agent-browser
+
+Copyright 2025 Vercel Inc. Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Shipped unmodified as the release binary; Dispatch only adds its own page script (electron/browser-overlay.js) through agent-browser's init-script option.
