@@ -14,15 +14,15 @@
     :host { all: initial; }
     /* Soft black-and-white smoke drifting along the page edges; the middle stays clear. */
     .glow { position: fixed; inset: 0; pointer-events: none; z-index: 2147483646; opacity: 0; transition: opacity .8s ease;
-      box-shadow: inset 0 0 0 1px rgba(235,231,220,.22);
-      -webkit-mask: radial-gradient(ellipse 72% 68% at 50% 50%, transparent 58%, #000 100%);
-              mask: radial-gradient(ellipse 72% 68% at 50% 50%, transparent 58%, #000 100%); }
+      box-shadow: inset 0 0 0 1px rgba(235,231,220,.3);
+      -webkit-mask: radial-gradient(ellipse 72% 68% at 50% 50%, transparent 40%, #000 100%);
+              mask: radial-gradient(ellipse 72% 68% at 50% 50%, transparent 40%, #000 100%); }
     .glow.on { opacity: 1; }
     .smoke { position: absolute; inset: -20%; background-repeat: no-repeat; }
-    .smoke.light { opacity: .16; animation: drift 22s ease-in-out infinite alternate;
+    .smoke.light { opacity: .34; animation: drift 22s ease-in-out infinite alternate;
       background-image: radial-gradient(38% 30% at 12% 18%, #f2efe8, transparent 70%), radial-gradient(30% 36% at 88% 30%, #ffffff, transparent 70%),
         radial-gradient(42% 28% at 70% 92%, #e6e2d8, transparent 70%), radial-gradient(26% 34% at 8% 78%, #ffffff, transparent 70%); }
-    .smoke.dark { opacity: .22; animation: drift 28s ease-in-out infinite alternate-reverse;
+    .smoke.dark { opacity: .42; animation: drift 28s ease-in-out infinite alternate-reverse;
       background-image: radial-gradient(34% 30% at 40% 6%, #0d0e10, transparent 70%), radial-gradient(30% 40% at 96% 70%, #131417, transparent 70%),
         radial-gradient(36% 26% at 24% 96%, #0d0e10, transparent 70%), radial-gradient(24% 30% at 2% 44%, #131417, transparent 70%); }
     @keyframes drift { 0% { transform: translate3d(-3%, -2%, 0) rotate(0deg) scale(1); } 50% { transform: translate3d(2%, 3%, 0) rotate(4deg) scale(1.06); }
@@ -73,8 +73,18 @@
       cursor.style.setProperty('--x', `${Math.round(x)}px`); cursor.style.setProperty('--y', `${Math.round(y)}px`);
       if (!shown) { shown = true; requestAnimationFrame(() => cursor.classList.add('on')); }
     };
-    addEventListener('mousemove', e => moveTo(e.clientX, e.clientY), { capture: true, passive: true });
+    // Follow the agent, not the user's own mouse. agent-browser moves the pointer in one jump that reports no
+    // movement (movementX/Y 0); a real mouse reports movement, and its rare 0/0 events land where it already was.
+    let user = null, agent = null;
+    const near = (p, e, d) => p && Math.abs(p.x - e.clientX) <= d && Math.abs(p.y - e.clientY) <= d;
+    addEventListener('mousemove', e => {
+      if (e.movementX || e.movementY) { user = { x: e.clientX, y: e.clientY }; return; }
+      if (near(user, e, 6)) return;
+      agent = { x: e.clientX, y: e.clientY }; moveTo(e.clientX, e.clientY);
+    }, { capture: true, passive: true });
     addEventListener('mousedown', e => {
+      // The agent always moves to a spot before pressing there; a press anywhere else is the user's.
+      if (!near(agent, e, 3) || near(user, e, 1)) return;
       moveTo(e.clientX, e.clientY); cursor.classList.add('press');
       const ring = document.createElement('div'); ring.className = 'ring'; ring.style.left = `${e.clientX}px`; ring.style.top = `${e.clientY}px`;
       root.appendChild(ring); setTimeout(() => ring.remove(), 600);
