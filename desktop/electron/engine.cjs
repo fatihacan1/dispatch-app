@@ -58,7 +58,7 @@ const cleanMocks = keep => { try { for (const n of fs.readdirSync(os.tmpdir())) 
 let mockPrevious = null;
 function recentWorkspaces() { try { return JSON.parse(fs.readFileSync(path.join(globalDir(), 'workspaces.json'), 'utf8')).filter(w => !isMock(w) || isMock(workspace)); } catch { return []; } }
 function rememberWorkspace() { fs.mkdirSync(globalDir(), { recursive: true }); fs.writeFileSync(path.join(globalDir(), 'workspaces.json'), JSON.stringify([workspace, ...recentWorkspaces().filter(w => w !== workspace)].slice(0, 20), null, 2)); }
-function stopAgents() { for (const [name, a] of processes) { clearTimeout(a.timer); setAttention(name, a, null); a.terminal.kill(); } processes.clear(); }
+function stopAgents() { for (const [name, a] of processes) { clearTimeout(a.timer); setAttention(name, a, null); a.terminal.kill(); } processes.clear(); stopBrowserDaemons(); }
 function history(op) { let log; try { log = fs.readFileSync(logPath()); } catch { return []; } return (op.segments || []).flatMap(s => log.subarray(s.start, s.end ?? log.length).toString('utf8').split('\n').map(parseMessage).filter(Boolean)); }
 
 function chatPath(name, id) { return path.join(operationsDir(), operation.id, 'chats', name, id + '.json'); }
@@ -687,6 +687,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   if (provider === 'claude') args.push('--append-system-prompt', prompt, resumeSession ? '--resume' : '--session-id', session);
   const resolved = demo ? null : resolveCommand(command);
   const accountEnv = account ? accountsLib.envFor(provider, account) : {};
+  if (!demo && provider === 'antigravity') ensureBrowserDaemon(name);
   const terminal = demo ? createDemoTerminal(name, workspace, bin()) : pty.spawn(resolved.file, [...resolved.args, ...args], { name: 'xterm-256color', cols: 100, rows: 30, cwd: workspace, env: { ...process.env, ...accountEnv, ...mcpConfig.env, ...geminiEnv, ...(memoryOn && provider === 'claude' && mem.settings().disableProviderMemory ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}), DISPATCH_INDEX_INFO: codeIndexInfo || '', DISPATCH_AGENT: name, MYARMY_AGENT: name, ...browserEnv(name, provider), AGENT_BROWSER_MAX_OUTPUT: process.env.AGENT_BROWSER_MAX_OUTPUT || '16000', DISPATCH_HOME: path.join(workspace, '.dispatch'), MYARMY_HOME: path.join(workspace, '.dispatch'), PATH: `${path.dirname(bin())}${path.delimiter}${process.env.PATH}` } });
   const agent = { terminal, queue: [], output: '', lastOutput: Date.now(), atPrompt: false, template, session, enlistedBy, command, args, prompt, tracksTurns: direct, accountId: account?.id || null, accountDir: account?.dir || null, startedAt: Date.now(), view: screenLib.create(100, 30, demo), ...(localProvider ? { localModel: localConfig.model } : {}) }; processes.set(name, agent);
   // Antigravity loads and signs in first: the chat says "Starting", not "Working".
@@ -1128,6 +1129,26 @@ function providerSvg(provider) {
   if (!file) return '';
   return fs.readFileSync(file, 'utf8').replace(/<title>[\s\S]*?<\/title>/, '').replace(/\s(width|height|style)="[^"]*"/g, '');
 }
+// Antigravity ends every shell command by killing what it started, so the browser daemon agent-browser spawns
+// on demand died after each step (new session, closed window). For those agents Dispatch starts the daemon
+// itself, outside the agent's process tree; the agent's commands find it by session name and reuse it.
+// Only `debug` must match for reuse (agent-browser cli/src/connection.rs, daemon_config_compatible).
+const BROWSER_DAEMON_CONFIG = '{"action_policy":null,"confirm_actions":null,"debug":false,"default_timeout":null,"idle_timeout":null,"no_auto_dialog":false}';
+const browserDaemons = new Map();
+function ensureBrowserDaemon(name) {
+  if (!fs.existsSync(agentBrowser())) return;
+  const session = browserSession(name), dir = path.join(os.homedir(), '.agent-browser'), file = ext => path.join(dir, `${session}.${ext}`);
+  try { const pid = Number(fs.readFileSync(file('pid'), 'utf8')); if (pid) { process.kill(pid, 0); return; } } catch {}
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    for (const ext of ['pid', 'port', 'stream', 'target', 'engine', 'version', 'config']) fs.rmSync(file(ext), { force: true });
+    const child = spawn(agentBrowser(), [], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, AGENT_BROWSER_DAEMON: '1', AGENT_BROWSER_SESSION: session, AGENT_BROWSER_IDLE_TIMEOUT_MS: '0' } });
+    child.on('error', () => browserDaemons.delete(session)); child.unref();
+    browserDaemons.set(session, child);
+    fs.writeFileSync(file('config'), BROWSER_DAEMON_CONFIG);
+  } catch {}
+}
+function stopBrowserDaemons() { for (const child of browserDaemons.values()) try { child.kill(); } catch {} browserDaemons.clear(); }
 function browserEnv(name, provider) {
   if (!fs.existsSync(agentBrowser())) return {};
   try {
