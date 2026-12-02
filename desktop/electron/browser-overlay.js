@@ -1,7 +1,7 @@
 // Dispatch overlay for pages an agent drives with agent-browser (registered as an init script per agent).
 // Shows the user who is at work: a faint black-and-white smoke along the page edges, Dispatch's own cursor gliding to where the
 // agent points with the agent's provider icon and name under it, a ring where it clicks, and a "Dispatch · <agent>" pill. Only in a visible window: headless
-// pages (screenshots, references for Studio) stay clean. __AGENT__, __LOGO__ and __ICON__ are filled in by engine.cjs.
+// pages (screenshots, references for Studio) stay clean. The agent's name, logo and provider icon are filled in by engine.cjs (browserEnv).
 (() => {
   if (window.top !== window || window.__dispatchOverlay) return;
   window.__dispatchOverlay = true;

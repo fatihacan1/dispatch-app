@@ -1139,7 +1139,7 @@ function browserEnv(name, provider) {
       browserLogo = img && !img.isEmpty() ? img.resize({ width: 32, quality: 'best' }).toDataURL() : '';
     }
     const script = fs.readFileSync(path.join(__dirname, 'browser-overlay.js'), 'utf8')
-      .replace('__AGENT__', () => JSON.stringify(session)).replace('__LOGO__', () => JSON.stringify(browserLogo)).replace('__ICON__', () => JSON.stringify(providerSvg(provider)));
+      .replaceAll('__AGENT__', () => JSON.stringify(session)).replaceAll('__LOGO__', () => JSON.stringify(browserLogo)).replaceAll('__ICON__', () => JSON.stringify(providerSvg(provider)));
     const js = path.join(dir, `${session}.js`), cfg = path.join(dir, `${session}.json`);
     fs.writeFileSync(js, script);
     fs.writeFileSync(cfg, JSON.stringify({ initScripts: [js] }));
