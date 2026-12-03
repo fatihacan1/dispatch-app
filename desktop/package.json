@@ -62,6 +62,7 @@
     "appId": "com.dispatch.desktop",
     "productName": "Dispatch",
     "npmRebuild": false,
+    "afterPack": "scripts/after-pack.cjs",
     "files": [
       "dist/**",
       "electron/**",

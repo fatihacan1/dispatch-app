@@ -27,6 +27,11 @@ if (process.platform === 'darwin') {
     const extra = [shellPath, process.env.PATH, '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', path.join(os.homedir(), '.local', 'bin')].filter(Boolean).join(':').split(':');
     process.env.PATH = [...new Set(extra.filter(Boolean))].join(':');
   } catch {}
+  for (const base of [path.join(process.resourcesPath || '', 'app.asar.unpacked'), path.join(__dirname, '..')]) {
+    for (const rel of ['node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper', 'node_modules/node-pty/prebuilds/darwin-x64/spawn-helper', 'node_modules/node-pty/build/Release/spawn-helper']) {
+      try { fs.chmodSync(path.join(base, rel), 0o755); } catch {}
+    }
+  }
 }
 
 const MAX_TABS = 5;

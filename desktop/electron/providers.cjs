@@ -217,7 +217,7 @@ async function updateInfo(id, installed) {
 // Returns a spawn spec {file,args} for an interactive action run in an in-app terminal.
 function actionSpec(resolveCommand, id, kind) {
   const p = PROVIDERS.find(x => x.id === id);
-  const shell = cmd => WIN ? { file: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd] } : { file: '/bin/sh', args: ['-lc', cmd] };
+  const shell = cmd => WIN ? { file: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd] } : { file: process.platform === 'darwin' ? (process.env.SHELL || '/bin/zsh') : '/bin/sh', args: ['-lc', cmd] };
   if (kind === 'repair' && id === 'opencode') {
     // Move the entire data directory aside, including credentials and the database.
     return shell(WIN
@@ -225,7 +225,7 @@ function actionSpec(resolveCommand, id, kind) {
       : 'base="${XDG_DATA_HOME:-$HOME/.local/share}"; target="$base/opencode"; if [ -e "$target" ]; then backup="$target.backup-$(date +%Y%m%d-%H%M%S)-$$"; mv -- "$target" "$backup" && echo "Backed up OpenCode data to $backup"; else echo "OpenCode data directory not found"; fi');
   }
   // agy has no logout subcommand (only /logout inside a session); its token lives in Windows Credential Manager.
-  if (kind === 'logout' && id === 'antigravity') return shell('cmdkey /delete:gemini:antigravity; if ($LASTEXITCODE -eq 0) { Write-Host "Signed out of Antigravity." } else { Write-Host "No saved Antigravity sign-in found." }');
+  if (WIN && kind === 'logout' && id === 'antigravity') return shell('cmdkey /delete:gemini:antigravity; if ($LASTEXITCODE -eq 0) { Write-Host "Signed out of Antigravity." } else { Write-Host "No saved Antigravity sign-in found." }');
   if (kind === 'install') return shell(p.install);
   if (kind === 'uninstall') return shell(p.uninstall);
   if (kind === 'update') return shell(p.update || p.install);

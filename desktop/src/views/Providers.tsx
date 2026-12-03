@@ -65,6 +65,7 @@ export function Providers({ focus = "" }: { focus?: string }) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [accountError, setAccountError] = useState("");
+  const [actionError, setActionError] = useState("");
 
   const loadAccounts = async (provider?: string) => {
     const accApi = window.army.accounts;
@@ -106,11 +107,16 @@ export function Providers({ focus = "" }: { focus?: string }) {
   }, []);
 
   const act = async (id: string, kind: string) => {
+    setActionError("");
     if (kind === "repair" && !(await ask.confirm("Reset OpenCode data?", { description: "Back up and reset OpenCode's data directory? This includes local sessions and credentials; you may need to sign in again. Close OpenCode first.", action: "Reset", danger: true }))) return;
     if (kind === "uninstall" && !(await ask.confirm("Uninstall this CLI?", { action: "Uninstall", danger: true }))) return;
-    if (task && !task.done) await api().close(task.name);
-    const name = await api().action(id, kind);
-    setTask({ id, kind, name });
+    try {
+      if (task && !task.done) await api().close(task.name);
+      const name = await api().action(id, kind);
+      setTask({ id, kind, name });
+    } catch (e) {
+      setActionError(String((e as Error)?.message || e).replace(/^.*?Error invoking remote method '[^']+': (?:Error: )?/, ""));
+    }
   };
   const refreshModels = async (id: string) => {
     setBusy(b => ({ ...b, [id]: true }));
@@ -325,6 +331,7 @@ export function Providers({ focus = "" }: { focus?: string }) {
               {p.installed && p.auth === "signed-in" && p.canLogout && <Button className="ghost" onClick={() => act(p.id, "logout")}>Sign out</Button>}
               {p.installed && <Button className="danger-ghost" title="Uninstall" onClick={() => act(p.id, "uninstall")}>Uninstall</Button>}
             </div>
+            {actionError && <p className="setting-note error" role="alert">{actionError}</p>}
             {p.installed && SUPPORTS_USAGE.includes(p.id) && <div className="prov-block"><h3>Usage</h3><UsageDetails u={usage[p.id]} now={now} loading={usageLoading[p.id]} refresh={() => void refreshUsage(p.id)} manual={p.id === "antigravity"} /></div>}
             {p.installed && p.models && p.models.length > 0 && <div className="prov-block"><h3>Models <small>{p.models.length}</small></h3><div className="prov-models">{p.models.map((m, k) => <span key={m} style={{ animationDelay: `${180 + k * 25}ms` }}>{m}</span>)}</div></div>}
             {!p.installed && <p className="prov-empty">{p.name} is not on this computer yet. Install it here; Dispatch finds it on the PATH afterwards.</p>}
