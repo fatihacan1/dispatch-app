@@ -89,7 +89,9 @@ xattr -cr "$2" 2>/dev/null
 rm -rf "$1.old" && mv "$1" "$1.old" && mv "$2" "$1" && rm -rf "$1.old" || { [ -d "$1" ] || mv "$1.old" "$1"; }
 open "$1"
 `, { mode: 0o755 });
-    spawn('/bin/bash', [script, bundle, staged], { detached: true, stdio: 'ignore' }).unref();
+    // A clean environment: the reopened app must not inherit anything this process was started with (DISPATCH_HOME...).
+    const env = { HOME: process.env.HOME || require('os').homedir(), USER: process.env.USER || '', PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+    spawn('/bin/bash', [script, bundle, staged], { detached: true, stdio: 'ignore', env }).unref();
     setImmediate(() => app.quit());
     return true;
   };
