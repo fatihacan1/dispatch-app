@@ -24,6 +24,7 @@ const accountsLib = require('./accounts.cjs');
 const templates = require('./templates.cjs');
 const workflowsLib = require('./workflows.cjs');
 const tools = require('./tools.cjs');
+const browserRelay = require('./browser-relay.cjs');
 const teams = require('./teams.cjs');
 const { createTaskBoard } = require('./tasks.cjs');
 module.exports = function createEngine(host) {
@@ -375,7 +376,7 @@ function watch() {
         fs.unlinkSync(file); handleSchedule(msg); return;
       }
       if (msg.to === 'orchestrator' && msg.kind === 'browser') {
-        fs.unlinkSync(file); ensureDispatchChrome().then(t => replySchedule(msg.id, t), e => replySchedule(msg.id, `ERROR: ${e.message}`)); return;
+        fs.unlinkSync(file); browserStart().then(t => replySchedule(msg.id, t), e => replySchedule(msg.id, `ERROR: ${e.message}`)); return;
       }
       if (msg.to === 'orchestrator' && msg.kind === 'tool') {
         fs.unlinkSync(file); void handleTool(msg); return;
@@ -1145,6 +1146,12 @@ function providerSvg(provider) {
   if (!file) return '';
   return fs.readFileSync(file, 'utf8').replace(/<title>[\s\S]*?<\/title>/, '').replace(/\s(width|height|style)="[^"]*"/g, '');
 }
+// The provider's colour logo (lobehub icons) for the browser extension's popup, where it stands for the agent.
+const PROVIDER_COLOR_ICON = { claude: 'claudecode', codex: 'codex', antigravity: 'antigravity', gemini: 'geminicli', qoder: 'qoder' };
+function providerColorSvg(provider) {
+  const name = PROVIDER_COLOR_ICON[provider]; if (!name) return '';
+  try { return fs.readFileSync(require.resolve(`@lobehub/icons-static-svg/icons/${name}-color.svg`), 'utf8').replace(/<title>[\s\S]*?<\/title>/, '').replace(/\s(width|height|style)="[^"]*"/g, ''); } catch { return ''; }
+}
 // Antigravity ends every shell command by killing what it started, so the browser daemon agent-browser spawns
 // on demand died after each step (new session, closed window). For those agents Dispatch starts the daemon
 // itself, outside the agent's process tree; the agent's commands find it by session name and reuse it.
@@ -1184,6 +1191,23 @@ async function ensureDispatchChrome() {
   for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 250)); if (await chromeUp()) return 'Dispatch Chrome started. Sites the user signed in to there stay signed in.'; }
   throw new Error('Dispatch Chrome did not start.');
 }
+// The relay (browser-relay.cjs) is every agent's CDP endpoint: the user's own browser when the Dispatch extension
+// is connected there, else Dispatch's own Chrome above.
+browserRelay.start({ ensureChrome: ensureDispatchChrome, chromePort: DISPATCH_CHROME_PORT });
+// agent-browser keeps each agent's pinned tab in ~/.agent-browser/<session>.target. When the relay switches between
+// Dispatch Chrome and the user's browser, those tabs live in the other browser: forget them so agents open new ones
+// instead of failing with tab_gone.
+let relayMode = browserRelay.status().mode;
+browserRelay.onChange(s => {
+  if (s.mode === relayMode) return; relayMode = s.mode;
+  const dir = path.join(os.homedir(), '.agent-browser');
+  try { for (const f of fs.readdirSync(dir)) if (f.endsWith('.target')) fs.rmSync(path.join(dir, f), { force: true }); } catch {}
+});
+async function browserStart() {
+  const s = browserRelay.status();
+  if (s.mode === 'extension') return `The user's ${s.browser} is connected through the Dispatch extension (with their sign-ins). Your tabs open in a separate Dispatch window there.${s.paused ? ' The user has paused agents in the browser: commands wait until they resume.' : ''}`;
+  return ensureDispatchChrome();
+}
 function stopBrowserDaemons() { for (const child of browserDaemons.values()) try { child.kill(); } catch {} browserDaemons.clear(); }
 function browserEnv(name, provider) {
   if (!fs.existsSync(agentBrowser())) return {};
@@ -1200,11 +1224,13 @@ function browserEnv(name, provider) {
     const js = path.join(dir, `${session}.js`), cfg = path.join(dir, `${session}.json`);
     fs.writeFileSync(js, script);
     fs.writeFileSync(cfg, JSON.stringify({ initScripts: [js] }));
-    return { AGENT_BROWSER_SESSION: session, AGENT_BROWSER_CONFIG: cfg, ...(chromeExe() ? { AGENT_BROWSER_CDP: String(DISPATCH_CHROME_PORT), AGENT_BROWSER_PIN_TAB: '1' } : {}) };
+    browserRelay.setAgent(session, { provider: provider || '', icon: providerColorSvg(provider) || providerSvg(provider) });
+    const relayed = chromeExe() || browserRelay.status().mode === 'extension';
+    return { AGENT_BROWSER_SESSION: session, AGENT_BROWSER_CONFIG: cfg, ...(relayed ? { AGENT_BROWSER_CDP: browserRelay.endpoint(session), AGENT_BROWSER_PIN_TAB: '1' } : {}) };
   } catch { return { AGENT_BROWSER_SESSION: browserSession(name) }; }
 }
 // One line only: the browser is a tool agents know about, used when the user (or a lead) asks for it.
-const browserHelp = () => fs.existsSync(agentBrowser()) ? '\nBrowser tool: agent-browser (CLI) drives Dispatch\'s own Chrome, where the user\'s sign-ins stay (click, fill forms, signed-in sites). Use it only when the user or your lead asks for a browser; for search and reading use your web tools. Run dispatch browser start first, and agent-browser skills get core once before the first use. If a site needs a sign-in, ask the user to sign in there once.' : '';
+const browserHelp = () => fs.existsSync(agentBrowser()) ? '\nBrowser tool: agent-browser (CLI) drives the user\'s own browser through the Dispatch extension (or else Dispatch\'s own Chrome), where the user\'s sign-ins stay (click, fill forms, signed-in sites). Use it only when the user or your lead asks for a browser; for search and reading use your web tools. Run dispatch browser start first, and agent-browser skills get core once before the first use. If a site needs a sign-in, ask the user to sign in there once. Save tokens: read pages with agent-browser snapshot -i (text with refs to click) and get text; take a screenshot only when the text is not enough (a canvas, a chart, a layout to check, or you are stuck).' : '';
 // How freely the boss hands work to sub-agents (Settings > Boss and sub-agents); read when the boss starts.
 const BOSS_DELEGATION = {
   balanced: 'How much to delegate: do small and quick work yourself (a question, a lookup, a one-file edit, a short fix, a check, a status report). Spawning an agent costs a cold start, so enlist agents only when it pays: the work has several independent parts that can run in parallel, it is long, it needs a tool you do not have (media, Blender, Unreal), or the user asks for it. If a big job could go either way, you may ask the user once whether they want a team.',

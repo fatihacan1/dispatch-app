@@ -1,6 +1,6 @@
 {
   "name": "dispatch-desktop",
-  "version": "0.1.62",
+  "version": "0.1.63",
   "private": true,
   "main": "electron/main.cjs",
   "scripts": {
@@ -42,6 +42,7 @@
     "three": "^0.183.2",
     "tree-sitter-wasms": "^0.1.13",
     "web-tree-sitter": "^0.25.10",
+    "ws": "^8.23.1",
     "zustand": "^5.0.0"
   },
   "devDependencies": {
@@ -67,6 +68,10 @@
       "node_modules/**"
     ],
     "extraResources": [
+      {
+        "from": "../extension",
+        "to": "extension"
+      },
       {
         "from": "resources/bin",
         "to": "bin"
