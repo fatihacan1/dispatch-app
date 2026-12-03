@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { MOD } from "../lib/platform";
 import { CommandLineIcon, PlusIcon, XMarkIcon } from "@heroicons/react/16/solid";
 import { Console } from "../components/common";
 
@@ -29,7 +30,7 @@ export function Terminals({ shells, active, setActive, onClose, height, setHeigh
       </div>)}
       <button type="button" className="icon-button" aria-label="New terminal" title="New terminal" onClick={() => void open()}><PlusIcon /></button>
       <span className="grow" />
-      <button type="button" className="icon-button" aria-label="Hide terminal" title="Hide terminal (Ctrl `)" onClick={onClose}><XMarkIcon /></button>
+      <button type="button" className="icon-button" aria-label="Hide terminal" title={`Hide terminal (${MOD} \`)`} onClick={onClose}><XMarkIcon /></button>
     </div>
     <div className="term-body">{current ? <Console key={current.name} name={current.name} focusNonce={focusNonce + localFocus} /> : <div className="ide-blank"><p>No terminal open</p></div>}</div>
   </div>;

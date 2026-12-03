@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { MOD, modKey } from "../lib/platform";
 import { ChevronRightIcon, PencilSquareIcon, PlusIcon, TrashIcon, XMarkIcon } from "@heroicons/react/16/solid";
 import { Button, ProviderIcon } from "../components/common";
 import { ask } from "../components/ask";
@@ -56,7 +57,7 @@ export function Teams({ tabs, templates, models, editTemplate }: { tabs: React.R
     set({ members: [...draft.members, { name, template: tpl.name }] });
   };
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); void save(); } };
+    const key = (e: KeyboardEvent) => { if (modKey(e) && e.key.toLowerCase() === "s") { e.preventDefault(); void save(); } };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
   });
   const groups = (["global", "project"] as const).map(s => [s, items.filter(t => t.scope === s)] as const).filter(([, l]) => l.length);
@@ -124,7 +125,7 @@ export function Teams({ tabs, templates, models, editTemplate }: { tabs: React.R
       </div>
       <div className="tpl-actions">
         <Button className="primary" onClick={() => void save()} disabled={!draft.name.trim() || !draft.boss.template}>Save team</Button>
-        <kbd>Ctrl S</kbd><span className="grow" />
+        <kbd>{MOD} S</kbd><span className="grow" />
         {error ? <span className="tpl-error">{error}</span> : status && <span className="tpl-status">{status}</span>}
       </div>
     </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { MAC } from "../lib/platform";
 import localIcons from "../../electron/local-icons.json";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -107,8 +108,11 @@ export function Console({ name, mini = false, focusNonce }: { name: string; mini
     const copy = () => { const s = term.getSelection(); if (!s) return false; void navigator.clipboard.writeText(s); term.clearSelection(); return true; };
     const paste = () => { if (!mini) void navigator.clipboard.readText().then(t => { if (t) term.paste(t); }); };
     term.attachCustomKeyEventHandler(e => {
-      if (e.type !== "keydown" || !e.ctrlKey || e.altKey) return true;
+      if (e.type !== "keydown" || e.altKey) return true;
       const k = e.key.toLowerCase();
+      // macOS: Cmd+C / Cmd+V; Ctrl stays the terminal's own key there (Ctrl+C interrupts).
+      if (MAC) { if (!e.metaKey) return true; if (k === "c") { e.preventDefault(); copy(); return false; } if (k === "v") { e.preventDefault(); paste(); return false; } return true; }
+      if (!e.ctrlKey) return true;
       if (k === "c" && (e.shiftKey || term.hasSelection())) { e.preventDefault(); copy(); return false; }
       if (k === "v") { e.preventDefault(); paste(); return false; }
       return true;

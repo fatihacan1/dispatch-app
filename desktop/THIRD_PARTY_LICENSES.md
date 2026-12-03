@@ -78,3 +78,8 @@ SOFTWARE.
 https://github.com/vercel-labs/agent-browser
 
 Copyright 2025 Vercel Inc. Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Shipped unmodified as the release binary; Dispatch only adds its own page script (electron/browser-overlay.js) through agent-browser's init-script option.
+
+## mediaremote-adapter (resources/mediaremote, macOS only, built from source at build time)
+https://github.com/ungive/mediaremote-adapter
+
+Copyright (c) 2025, Jonas van den Berg and contributors. Licensed under the BSD 3-Clause License; the full text ships next to it as resources/mediaremote/LICENSE. Used unmodified (tag v0.9.1) for the Music scene's now playing on macOS.

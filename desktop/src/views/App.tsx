@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { MOD, modKey } from "../lib/platform";
 const Office = lazy(() => import("../office/Office").then(m => ({ default: m.Office })));
 const IdePanel = lazy(() => import("../ide/IdePanel"));
 import type { OpenRequest } from "../ide/IdePanel";
@@ -678,7 +679,7 @@ export function App() {
   useEffect(() => { if (agents.includes(selected)) window.army.chats.list(selected).then(list => { setChatList(list); setArchive(null); setActiveChat(list.find(c => c.active)?.id || null); }); }, [selected, agents]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!e.ctrlKey) return;
+      if (!modKey(e)) return;
       if (e.key >= "1" && e.key <= "9") { const a = agents[Number(e.key) - 1]; if (a) { e.preventDefault(); setSelected(a); setView("agent"); } }
       const k = e.key.toLowerCase();
       if (k === "t") { e.preventDefault(); setView("agent"); setMode(v => (v === "chat" ? "terminal" : "chat")); }
@@ -1052,7 +1053,7 @@ export function App() {
         </div>}
         {themeId === "courier" && <UsageChips leds open={id => { setProviderFocus(id); setView("providers"); }} />}
         <Schedules key={workspace} />
-        <Button className="search-trigger" onClick={() => setSearch(true)}><MagnifyingGlassIcon aria-hidden="true" /><span>Search</span><kbd>Ctrl K</kbd></Button>
+        <Button className="search-trigger" onClick={() => setSearch(true)}><MagnifyingGlassIcon aria-hidden="true" /><span>Search</span><kbd>{MOD} K</kbd></Button>
       </header>
       <nav className="rail" aria-label="Views">
         {NAV.map(([id, short, label, Icon]) => {
@@ -1181,7 +1182,7 @@ export function App() {
               <section className="settings-group">
                 <h2 className="label">Appearance</h2>
                 <ThemeSettings />
-                {window.army.zoom && <div className="setting-row"><div><b>Zoom</b><p>Size of everything in the window: chat, menus, editor and terminals. Ctrl + and Ctrl - anywhere, Ctrl 0 for 100%.</p></div>
+                {window.army.zoom && <div className="setting-row"><div><b>Zoom</b><p>Size of everything in the window: chat, menus, editor and terminals. {MOD} + and {MOD} - anywhere, {MOD} 0 for 100%.</p></div>
                   <div className="zoom-set"><Button className="secondary" aria-label="Zoom out" onClick={() => void window.army.zoom!.step(-1)}>-</Button><output aria-label="Zoom level">{Math.round(zoom * 100)}%</output><Button className="secondary" aria-label="Zoom in" onClick={() => void window.army.zoom!.step(1)}>+</Button><Button className="ghost" disabled={zoom === 1} onClick={() => void window.army.zoom!.step(0)}>Reset</Button></div></div>}
                 <div className="setting-row"><div><b>Boss and sub-agents</b><p>How readily the boss hands work to other agents. Applies when the boss starts, so open a new chat after changing it.</p></div>
                   <select aria-label="Boss and sub-agents" value={prefs.bossDelegation || "balanced"} onChange={e => setPref({ bossDelegation: e.target.value as "balanced" | "solo" | "team" })}><option value="balanced">Balanced: small jobs itself</option><option value="solo">Boss works alone</option><option value="team">Delegate freely</option></select></div>
@@ -1199,7 +1200,7 @@ export function App() {
               <TerminalSettings workspace={workspace} />
               <section className="settings-group">
                 <h2 className="label">Keyboard shortcuts</h2>
-                {[["Search agents and views", "Ctrl K"], ["Switch chat and terminal", "Ctrl T"], ["Overview", "Ctrl O"], ["Toggle side panel", "Ctrl B"], ["Files and editor", "Ctrl E"], ["Quick open file (editor open)", "Ctrl P"], ["Search in files (editor open)", "Ctrl Shift F"], ["Terminal in this folder", "Ctrl `"], ["Zoom in, out, back to 100%", "Ctrl + / Ctrl - / Ctrl 0"], ["Voice typing (works from any app)", "Ctrl Alt Space"], ["Jump to agent 1-9", "Ctrl 1-9"], ["Save template", "Ctrl S"]].map(([label, keys]) => <div className="setting-row compact" key={label}><span>{label}</span><kbd>{keys}</kbd></div>)}
+                {[["Search agents and views", `${MOD} K`], ["Switch chat and terminal", `${MOD} T`], ["Overview", `${MOD} O`], ["Toggle side panel", `${MOD} B`], ["Files and editor", `${MOD} E`], ["Quick open file (editor open)", `${MOD} P`], ["Search in files (editor open)", `${MOD} Shift F`], ["Terminal in this folder", `${MOD} \``], ["Zoom in, out, back to 100%", `${MOD} + / Ctrl - / Ctrl 0`], ["Voice typing (works from any app)", `${MOD} Alt Space`], ["Jump to agent 1-9", `${MOD} 1-9`], ["Save template", `${MOD} S`]].map(([label, keys]) => <div className="setting-row compact" key={label}><span>{label}</span><kbd>{keys}</kbd></div>)}
               </section>
             </div>
           )}
@@ -1216,7 +1217,7 @@ export function App() {
               <div className={"splitter" + (office ? "" : " closing")} role="separator" aria-orientation="horizontal" aria-label="Resize office" tabIndex={0} onPointerDown={startResize} onKeyDown={e => { if (e.key === "ArrowUp") setStageH(h => Math.max(160, h - 24)); if (e.key === "ArrowDown") setStageH(h => h + 24); }} /></>}
               <div className="chat-pane">
               <div className="chat-head">
-                {!ide && <button type="button" className={"button ghost ide-toggle" + (ide ? " on" : "")} onClick={() => toggleIde()} aria-pressed={ide} aria-label={ide ? "Hide files" : "Show files"} title="Files, editor and terminal (Ctrl E)"><CodeBracketIcon aria-hidden="true" />Files</button>}
+                {!ide && <button type="button" className={"button ghost ide-toggle" + (ide ? " on" : "")} onClick={() => toggleIde()} aria-pressed={ide} aria-label={ide ? "Hide files" : "Show files"} title={`Files, editor and terminal (${MOD} E)`}><CodeBracketIcon aria-hidden="true" />Files</button>}
                 <div className="chat-title">
                   <AgentId agent={team.find(a => a.name === selected) || { name: selected, provider: agentProvider(selected), model: tplOf(selected).model || "default", tone: "idle", status: "Idle" }} template={agentTemplates[selected]} />
                   {!String(tplOf(selected).provider).startsWith("local") ? <select className="model-switch" aria-label="Agent model" title="Switch this agent's model" value={tplOf(selected).model || "default"} onChange={e => void switchModel(selected, e.target.value)}>{Array.from(new Set([...(modelLists[tplOf(selected).provider] || []), tplOf(selected).model || "default"])).map(m => <option key={m} value={m}>{m}</option>)}<option value="__custom">Custom…</option></select> : <small>{tplOf(selected).model}</small>}
@@ -1230,9 +1231,9 @@ export function App() {
                 </div>
                 <span className="grow" />
                 {!demo && <ContextRing name={selected} context={contexts[selected]} model={tplOf(selected).model || "default"} canCompact={["claude", "codex"].includes(tplOf(selected).provider)} busy={!!working[selected]} onError={setError} />}
-                <Button className="ghost new-chat" aria-label="New chat" onClick={() => void newChat()} title="Clear the whole team's conversation and start over with the same agents (Ctrl N)"><PlusIcon aria-hidden="true" />New chat</Button>
-                <button type="button" className={"icon-button" + (office ? " on" : "")} onClick={() => setOffice(!office)} aria-pressed={office} aria-label={office ? "Hide office" : "Show office"} title="Office view (Ctrl J)"><CubeIcon /></button>
-                <button type="button" className="icon-button" onClick={() => setSidebar(!sidebar)} aria-expanded={sidebar} aria-controls="agent-activity" aria-label={sidebar ? "Hide side panel" : "Show side panel"} title="Side panel (Ctrl B)"><PanelIcon open={sidebar} /></button>
+                <Button className="ghost new-chat" aria-label="New chat" onClick={() => void newChat()} title={`Clear the whole team's conversation and start over with the same agents (${MOD} N)`}><PlusIcon aria-hidden="true" />New chat</Button>
+                <button type="button" className={"icon-button" + (office ? " on" : "")} onClick={() => setOffice(!office)} aria-pressed={office} aria-label={office ? "Hide office" : "Show office"} title={`Office view (${MOD} J)`}><CubeIcon /></button>
+                <button type="button" className="icon-button" onClick={() => setSidebar(!sidebar)} aria-expanded={sidebar} aria-controls="agent-activity" aria-label={sidebar ? "Hide side panel" : "Show side panel"} title={`Side panel (${MOD} B)`}><PanelIcon open={sidebar} /></button>
               </div>
 
               {mode === "terminal" ? <div className="terminal-wrap"><Console key={`${selected}:${epoch}`} name={selected} /></div> : (

@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MAC, MOD, modKey } from "../lib/platform";
 import { ChevronDoubleLeftIcon, ChevronDoubleRightIcon, ChevronRightIcon, MagnifyingGlassIcon, XMarkIcon, ArrowsRightLeftIcon, ArrowPathIcon, CommandLineIcon, CodeBracketIcon } from "@heroicons/react/16/solid";
 import { FileIcon } from "../components/FileIcon";
 import { monaco, applyTheme } from "./monaco";
 import { TreeMenu, DeleteDialog, type MenuItem } from "./TreeMenu";
 import { ask as dialogs } from "../components/ask";
 
-const MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 type Entry = { name: string; path: string; dir: boolean; ignored?: boolean };
 type Tab = { path: string; model: monaco.editor.ITextModel | null; dirty: boolean; diff: boolean; note?: string; saved: string; media?: Media };
@@ -333,7 +333,7 @@ export function IdePanel({ workspace, open, request, gitFiles, terminal, termina
   useEffect(() => {
     if (!open) return;
     const key = async (e: KeyboardEvent) => {
-      if (!e.ctrlKey) return;
+      if (!modKey(e)) return;
       const k = e.key.toLowerCase();
       if (k === "p" && !e.shiftKey) { e.preventDefault(); setQuick({ query: "", files: [], index: 0 }); const files = await window.army.files.all().catch(() => []); setQuick(q => q ? { ...q, files } : q); }
       if (k === "f" && e.shiftKey) { e.preventDefault(); setSide("search"); setTimeout(() => panel.current?.querySelector<HTMLInputElement>(".ide-search input")?.focus(), 30); }
@@ -464,7 +464,7 @@ export function IdePanel({ workspace, open, request, gitFiles, terminal, termina
   const [treeHidden, setTreeHidden] = useState(false);
   const hideTree = !!treeToggle && treeHidden && !compact;
   useEffect(() => { onCompact?.(compact); }, [compact]);
-  const closeButton = close && <button type="button" className="button ghost ide-toggle on" aria-pressed="true" aria-label="Hide files" title="Hide files (Ctrl E)" onClick={close}><CodeBracketIcon aria-hidden="true" />Files</button>;
+  const closeButton = close && <button type="button" className="button ghost ide-toggle on" aria-pressed="true" aria-label="Hide files" title={`Hide files (${MOD} E)`} onClick={close}><CodeBracketIcon aria-hidden="true" />Files</button>;
 
   return <div className={"ide" + (compact ? " compact" : "") + (hideTree ? " tree-hidden" : "")} ref={panel} onDragOver={e => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); } }} onDrop={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}>
     <div className="ide-side">
@@ -474,10 +474,10 @@ export function IdePanel({ workspace, open, request, gitFiles, terminal, termina
           <button type="button" role="tab" aria-selected={side === "search"} onClick={() => setSide("search")}>Search</button>
         </div>
         <span className="grow" />
-        <button type="button" className="icon-button" title="Quick open (Ctrl P)" aria-label="Quick open" onClick={async () => { setQuick({ query: "", files: [], index: 0 }); const files = await window.army.files.all().catch(() => []); setQuick(q => q ? { ...q, files } : q); }}><MagnifyingGlassIcon /></button>
+        <button type="button" className="icon-button" title={`Quick open (${MOD} P)`} aria-label="Quick open" onClick={async () => { setQuick({ query: "", files: [], index: 0 }); const files = await window.army.files.all().catch(() => []); setQuick(q => q ? { ...q, files } : q); }}><MagnifyingGlassIcon /></button>
         <button type="button" className="icon-button" title="Refresh" aria-label="Refresh files" onClick={() => { for (const d of Object.keys(children)) void loadDir(d); }}><ArrowPathIcon /></button>
         {treeToggle && !compact && <button type="button" className="icon-button" title="Hide the file tree" aria-label="Hide the file tree" onClick={() => setTreeHidden(true)}><ChevronDoubleLeftIcon /></button>}
-        {compact && close && <button type="button" className="icon-button ide-toggle on" aria-pressed="true" aria-label="Hide files" title="Hide files (Ctrl E)" onClick={close}><CodeBracketIcon aria-hidden="true" /></button>}
+        {compact && close && <button type="button" className="icon-button ide-toggle on" aria-pressed="true" aria-label="Hide files" title={`Hide files (${MOD} E)`} onClick={close}><CodeBracketIcon aria-hidden="true" /></button>}
       </div>
       {side === "files" ? <div className={"ide-tree" + (dropDir === "" ? " drop" : "")} role="tree" tabIndex={0} aria-label={rootName} data-dir="" onKeyDown={ev => { if (!picked.size) return; if (MAC ? (ev.metaKey && ev.key === "Backspace") : (ev.key === "Delete")) { ev.preventDefault(); setConfirmDel([...picked]); } else if (ev.key === "Escape") setPicked(new Set()); }} onDragOver={onTreeDragOver} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropDir(null); }} onDrop={e => void onTreeDrop(e)}>
         <div className="ide-root" title={workspace}>{rootName}</div>
@@ -511,13 +511,13 @@ export function IdePanel({ workspace, open, request, gitFiles, terminal, termina
         {tabs.length > 0 && tabMenu && <TreeMenu x={tabMenu.x} y={tabMenu.y} items={tabMenuItems(tabMenu.path)} onClose={() => setTabMenu(null)} />}
         <span className="grow" />
         {closeButton}
-        {toggleTerminal && <button type="button" className={"icon-button" + (terminalOpen ? " on" : "")} aria-pressed={!!terminalOpen} title="Terminal (Ctrl `)" aria-label="Toggle terminal" onClick={toggleTerminal}><CommandLineIcon /></button>}
+        {toggleTerminal && <button type="button" className={"icon-button" + (terminalOpen ? " on" : "")} aria-pressed={!!terminalOpen} title={`Terminal (${MOD} \`)`} aria-label="Toggle terminal" onClick={toggleTerminal}><CommandLineIcon /></button>}
         {activeTab?.model && <button type="button" className={"icon-button" + (activeTab.diff ? " on" : "")} aria-pressed={activeTab.diff} title={activeTab.diff ? "Back to editor" : "Compare with last commit"} aria-label="Toggle diff" onClick={() => void openFile(activeTab.path, { diff: !activeTab.diff })}><ArrowsRightLeftIcon /></button>}
       </div>
       {activeTab && <div className="ide-path"><span>{activeTab.path.split("/").join(" / ")}</span>{activeTab.media && <span>{[mediaDims[activeTab.media.url], sizeText(activeTab.media.size)].filter(Boolean).join(" · ")}</span>}{activeTab.diff && <span className="tag">HEAD ↔ working tree</span>}{(busyNote || activeTab.note) && <span className="ide-note" title={busyNote || activeTab.note}>{busyNote || activeTab.note}</span>}{cSource && <><span className="grow" /><select className="ide-source" aria-label="Project settings for C and C++" title="Where include folders and compiler flags come from" value={cSource.value} onChange={e => void chooseC(e.target.value)}>{cSource.options.map(o => <option key={o.id} value={o.id}>{o.id === "auto" && cSource.using !== "auto" ? `Automatic: ${(cSource.options.find(x => x.id === cSource.using)?.label || cSource.using)}` : o.label}</option>)}</select></>}</div>}
       <div className="ide-editor" ref={host}>
         {activeTab?.media && <MediaView key={activeTab.media.url} media={activeTab.media} name={base(activeTab.path)} onDims={d => setMediaDims(m => ({ ...m, [activeTab.media!.url]: d }))} />}
-        {!activeTab && <div className="ide-blank"><p>Open a file from the tree</p><p className="ide-keys">{[["Ctrl P", "quick open"], ["Ctrl Shift F", "search"], ["Ctrl S", "save"], ["Ctrl `", "terminal"]].map(([k, l]) => <span key={k}><kbd>{k}</kbd> {l}</span>)}</p></div>}
+        {!activeTab && <div className="ide-blank"><p>Open a file from the tree</p><p className="ide-keys">{[[`${MOD} P`, "quick open"], [`${MOD} Shift F`, "search"], [`${MOD} S`, "save"], [`${MOD} \``, "terminal"]].map(([k, l]) => <span key={k}><kbd>{k}</kbd> {l}</span>)}</p></div>}
       </div>
       {terminalOpen && terminal}
     </div>

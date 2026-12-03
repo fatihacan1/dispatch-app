@@ -1,7 +1,8 @@
 // Now playing. Windows: reads the system media session (Spotify app, YouTube or YouTube Music in a browser, any player
 // that shows in the Windows media flyout) through a PowerShell WinRT loop. Runs only while the Music scene is open.
-// macOS: asks Spotify and Apple Music over AppleScript (the system-wide now-playing API is closed to apps since macOS 15.4,
-// so a browser tab with YouTube is not visible there).
+// macOS: the system now-playing session (browsers with YouTube / YouTube Music, Spotify, Apple Music...) through
+// mediaremote-adapter, which reaches the MediaRemote framework via /usr/bin/perl (Apple closed it to apps in 15.4).
+// If the adapter is missing or stops working, Spotify and Apple Music are read over AppleScript instead.
 const { spawn } = require('node:child_process');
 
 const PRELUDE = String.raw`
@@ -112,6 +113,47 @@ close access fp`);
     return b.length && b.length < 4e6 ? `data:${b[0] === 0x89 ? 'image/png' : 'image/jpeg'};base64,${b.toString('base64')}` : '';
   } catch { return ''; }
 }
+// ── macOS: mediaremote-adapter ──
+const MR_DIR = () => [process.resourcesPath && pathMod.join(process.resourcesPath, 'mediaremote'), pathMod.join(__dirname, '..', 'resources', 'mediaremote')].filter(Boolean).find(d => require('node:fs').existsSync(pathMod.join(d, 'MediaRemoteAdapter.framework')));
+const mrArgs = (...rest) => { const d = MR_DIR(); return d ? [pathMod.join(d, 'mediaremote-adapter.pl'), pathMod.join(d, 'MediaRemoteAdapter.framework'), ...rest] : null; };
+const BUNDLES = { 'com.apple.Music': 'Apple Music', 'com.spotify.client': 'Spotify', 'com.google.Chrome': 'Chrome', 'com.microsoft.edgemac': 'Edge', 'com.apple.Safari': 'Safari', 'company.thebrowser.Browser': 'Arc', 'com.brave.Browser': 'Brave', 'org.mozilla.firefox': 'Firefox', 'com.operasoftware.Opera': 'Opera', 'com.vivaldi.Vivaldi': 'Vivaldi' };
+const bundleName = id => BUNDLES[id] || String(id || '').split('.').pop() || '';
+let mrChild = null, mrBroken = false, mrRestart = null, mrKey = '';
+function mrUpdate(p) {
+  if (!p || !p.title) { mrKey = ''; return { none: true }; }
+  const cmd = name => (p.supportedCommands || []).find(c => c.name === name);
+  const u = { app: bundleName(p.parentApplicationBundleIdentifier || p.bundleIdentifier), title: p.title, artist: p.artist || '', album: p.album || '', status: p.playing ? 'Playing' : 'Paused',
+    position: Number(p.elapsedTime) || 0, duration: Number(p.duration) || 0, updated: p.timestamp ? Date.parse(p.timestamp) : Date.now(),
+    canNext: cmd('NextTrack') ? cmd('NextTrack').enabled !== false : false, canPrev: cmd('PreviousTrack') ? cmd('PreviousTrack').enabled !== false : false };
+  const key = `${u.app}|${u.title}|${u.artist}`;
+  if (key !== mrKey) { mrKey = key; u.track = true; if (p.artworkData) u.cover = `data:${p.artworkMimeType || 'image/jpeg'};base64,${p.artworkData}`; }
+  else if (p.artworkData && last && !last.cover) u.cover = `data:${p.artworkMimeType || 'image/jpeg'};base64,${p.artworkData}`;
+  return u;
+}
+function mrLoop() {
+  const args = mrArgs('stream', '--no-diff', '--debounce=150');
+  if (!args || mrBroken) return false;
+  if (mrChild || !subscribers.size) return true;
+  let buf = '', got = false;
+  const me = mrChild = spawn('/usr/bin/perl', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  me.stdout.setEncoding('utf8');
+  me.stdout.on('data', d => {
+    if (mrChild !== me) return;
+    buf += d; let i;
+    while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue; try { const m = JSON.parse(line); if (m.type === 'data') { got = true; publish(mrUpdate(m.payload)); } } catch {} }
+  });
+  me.on('exit', () => {
+    if (mrChild !== me) return; mrChild = null;
+    // Died before sending anything: the adapter does not work on this macOS; use AppleScript from now on.
+    if (!got) { mrBroken = true; if (subscribers.size) macLoop(); return; }
+    if (subscribers.size) mrRestart = setTimeout(() => { mrRestart = null; mrLoop(); }, 3000);
+  });
+  me.on('error', () => {});
+  return true;
+}
+function mrStop() { clearTimeout(mrRestart); mrRestart = null; mrKey = ''; const c = mrChild; mrChild = null; try { c?.kill(); } catch {} }
+// MRCommand ids: 2 TogglePlayPause, 4 NextTrack, 5 PreviousTrack.
+const MR_COMMANDS = { toggle: '2', next: '4', prev: '5' };
 let macTimer = null, macKey = '';
 function macLoop() {
   if (macTimer || !subscribers.size) return;
@@ -135,6 +177,8 @@ function macLoop() {
 function macStop() { if (macTimer) { clearTimeout(macTimer); macTimer.stop?.(); } macTimer = null; macKey = ''; }
 const MAC_COMMANDS = { toggle: 'playpause', next: 'next track', prev: 'previous track' };
 async function macSend(cmd) {
+  const args = !mrBroken && mrArgs('send', MR_COMMANDS[cmd]);
+  if (args) return new Promise(resolve => execFile('/usr/bin/perl', args, { timeout: 5000 }, err => resolve(!err)));
   for (const a of MAC_APPS) if (await run('/usr/bin/pgrep', ['-x', a.proc]) !== null) {
     const state = await osa(`tell application "${a.proc}" to return player state as text`);
     if (!state || state.trim() === 'stopped') continue;
@@ -149,10 +193,10 @@ function watch(onUpdate) {
   if (process.platform !== 'win32' && !mac) { onUpdate({ unsupported: true }); return () => {}; }
   subscribers.add(onUpdate);
   if (last) try { onUpdate(last); } catch {}
-  if (mac) macLoop(); else startLoop();
+  if (mac) { if (!mrLoop()) macLoop(); } else startLoop();
   return () => {
     if (!subscribers.delete(onUpdate) || subscribers.size) return;
-    if (mac) { macStop(); last = null; return; }
+    if (mac) { mrStop(); macStop(); last = null; return; }
     clearTimeout(restart); restart = null; last = null;
     const c = child; child = null; try { c?.kill(); } catch {}
   };

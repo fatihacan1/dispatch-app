@@ -6,3 +6,4 @@ resources/bin/
 e2e/screens/qa-*.png
 
 resources/whisper-vulkan/whisper-server.exe
+resources/mediaremote/

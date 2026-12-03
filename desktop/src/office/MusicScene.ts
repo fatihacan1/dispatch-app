@@ -62,7 +62,7 @@ export function createOfficeScene(container: HTMLElement, _options?: SceneOption
     const empty = !track.title;
     root.classList.toggle("idle", empty);
     source.textContent = track.unsupported ? "Now playing works on Windows and macOS" : empty ? "Nothing playing" : `Playing on ${appName(track.app)}`;
-    title.textContent = empty ? (MAC ? "Play something in Spotify or Apple Music" : "Play something in Spotify, YouTube or YouTube Music") : track.title!;
+    title.textContent = empty ? (MAC ? "Play something in Spotify, YouTube, YouTube Music or Apple Music" : "Play something in Spotify, YouTube or YouTube Music") : track.title!;
     artist.textContent = empty ? "It shows up here by itself, with the cover and controls." : [track.artist, track.album].filter(Boolean).join(" · ");
     const playing = track.status === "Playing";
     play.innerHTML = playing ? ICON.pause : ICON.play; play.setAttribute("aria-label", playing ? "Pause" : "Play"); play.title = playing ? "Pause" : "Play";

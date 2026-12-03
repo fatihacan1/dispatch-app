@@ -88,7 +88,7 @@ function create({ dir, spawn, platform = process.platform }) {
   function stop(id, { remember: keep = true } = {}) {
     if (keep) remember(id, true);
     const r = running.get(id); if (!r) return false;
-    if (r.exitCode == null) { const pid = r.terminal.pid; try { if (platform === 'win32' && pid) execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {}); else r.terminal.kill(); } catch {} try { r.terminal.kill(); } catch {} }
+    if (r.exitCode == null) { const pid = r.terminal.pid; try { if (platform === 'win32' && pid) execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {}); else if (pid) { try { process.kill(-pid, 'SIGTERM'); } catch {} r.terminal.kill(); } } catch {} try { r.terminal.kill(); } catch {} }
     running.delete(id); emit('custom-tools-changed', null); return true;
   }
   // Quitting stops everything without counting as the user turning a tool off.

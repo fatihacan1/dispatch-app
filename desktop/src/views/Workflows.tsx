@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { MOD, modKey } from "../lib/platform";
 import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, PlayIcon, PlusIcon, TrashIcon, XMarkIcon } from "@heroicons/react/16/solid";
 import { Button } from "../components/common";
 import { ask } from "../components/ask";
@@ -45,7 +46,7 @@ export function Workflows({ tabs, templates, hasBoss }: { tabs: React.ReactNode;
     try { await army.send("boss", `Run workflow ${draft.name}`); setStatus("Sent to the boss."); } catch (e) { setError(clean(e)); }
   };
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); void save(); } };
+    const key = (e: KeyboardEvent) => { if (modKey(e) && e.key.toLowerCase() === "s") { e.preventDefault(); void save(); } };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
   });
   const groups = (["project", "global"] as const).map(s => [s, items.filter(w => w.scope === s)] as const).filter(([, l]) => l.length);
@@ -107,7 +108,7 @@ export function Workflows({ tabs, templates, hasBoss }: { tabs: React.ReactNode;
       <div className="tpl-actions">
         <Button className="primary" onClick={() => void save()} disabled={!draft.name.trim()}>Save workflow</Button>
         <Button className="secondary" onClick={() => void run()} disabled={!hasBoss || !draft.file}><PlayIcon aria-hidden="true" />Run</Button>
-        <kbd>Ctrl S</kbd><span className="grow" />
+        <kbd>{MOD} S</kbd><span className="grow" />
         {error ? <span className="tpl-error">{error}</span> : status && <span className="tpl-status">{status}</span>}
       </div>
     </div>

@@ -2195,7 +2195,7 @@ ipcMain.handle('files:context', (_e, rel, isDir) => new Promise(resolve => {
     { label: 'Copy relative path', click: () => clipboard.writeText(String(rel).replace(/\\/g, '/')) },
     { label: 'Copy name', click: () => clipboard.writeText(path.basename(full)) },
     { type: 'separator' },
-    { label: 'Delete (Recycle Bin)', click: async () => { pending = true; const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1, message: `Move ${path.basename(full)} to the Recycle Bin?` }); if (r.response === 0) { await shell.trashItem(full); result = 'deleted'; } resolve(result); } },
+    { label: process.platform === 'darwin' ? 'Delete (Trash)' : 'Delete (Recycle Bin)', click: async () => { pending = true; const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1, message: `Move ${path.basename(full)} to the ${process.platform === 'darwin' ? 'Trash' : 'Recycle Bin'}?` }); if (r.response === 0) { await shell.trashItem(full); result = 'deleted'; } resolve(result); } },
   ];
   Menu.buildFromTemplate(items).popup({ window: win, callback: () => setTimeout(() => { if (!pending) resolve(result); }, 0) });
 }));

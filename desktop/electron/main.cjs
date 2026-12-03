@@ -1,6 +1,12 @@
 // The app shell: one window with up to five project tabs. Each tab is its own renderer (WebContentsView) with its
 // own engine (engine.cjs: workspace, operation, agents), so a project's agents keep working while another tab is in
 // front. Global pieces live here: the window, tray, voice shortcut, Telegram bot, updater and .dispatch files.
+// Started from inside an agent (a release script, `open` in a boss terminal): the agent's own variables would point
+// Dispatch at the project's .dispatch folder instead of ~/.dispatch, so settings and tools look gone. Tests set
+// DISPATCH_TEST_HOME and keep theirs.
+if (!process.env.DISPATCH_TEST_HOME && (process.env.DISPATCH_AGENT || process.env.MYARMY_AGENT)) {
+  for (const key of ['DISPATCH_HOME', 'MYARMY_HOME', 'DISPATCH_AGENT', 'MYARMY_AGENT', 'DISPATCH_INDEX_INFO', 'AGENT_BROWSER_CONFIG']) delete process.env[key];
+}
 const { app, BaseWindow, WebContentsView, ipcMain, dialog, nativeImage, shell, protocol } = require('electron');
 // Must run before any ipcMain.handle: it records the handlers so another computer can call them (remote mode).
 const remote = require('./remote.cjs')(ipcMain, dialog);
@@ -322,7 +328,7 @@ ipcMain.handle('custom-tools:choose-file', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Program or script to run', properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Programs and scripts', extensions: ['bat', 'cmd', 'exe', 'ps1', 'js', 'mjs', 'py'] }, { name: 'All files', extensions: ['*'] }] : [] });
   if (r.canceled || !r.filePaths[0]) return null;
   const f = r.filePaths[0], ext = path.extname(f).toLowerCase(), q = /\s/.test(f) ? `"${f}"` : f;
-  const command = ext === '.js' || ext === '.mjs' ? `node ${q}` : ext === '.py' ? `python ${q}` : ext === '.ps1' ? `powershell -NoProfile -ExecutionPolicy Bypass -File ${q}` : q;
+  const command = ext === '.js' || ext === '.mjs' ? `node ${q}` : ext === '.py' ? `${process.platform === 'win32' ? 'python' : 'python3'} ${q}` : ext === '.ps1' ? `powershell -NoProfile -ExecutionPolicy Bypass -File ${q}` : q;
   return { command, cwd: path.dirname(f), name: path.basename(f, ext).replace(/[-_]+/g, ' ') };
 });
 ipcMain.handle('custom-tools:choose-folder', async () => { const r = await dialog.showOpenDialog(win, { title: 'Folder to run it in', properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0] || null; });

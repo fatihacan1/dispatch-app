@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { MAC } from "../lib/platform";
 import localIcons from "../../electron/local-icons.json";
 import { ChevronDownIcon, FolderIcon, PlusIcon, XMarkIcon } from "@heroicons/react/16/solid";
 import { Button, Console, StatusDot, type Tone } from "../components/common";
@@ -345,7 +346,7 @@ export function Providers({ focus = "" }: { focus?: string }) {
         <div className="prov-task">
           <div className="prov-task-head">
             <span>{task.done ? (task.code === 0 ? "Finished" : `Exited with code ${task.code}`) : `${VERB[task.kind] || "Running"} ${taskRow?.name || task.id}…`}</span>
-            <small>Follow the prompts below. Click the terminal and press Ctrl+Shift+V to paste. Browser sign-in opens your default browser when supported.</small>
+            <small>Follow the prompts below. Click the terminal and press {MAC ? "⌘V" : "Ctrl+Shift+V"} to paste. Browser sign-in opens your default browser when supported.</small>
             <Button className="ghost" onClick={closeTask}>{task.done ? "Close" : "Cancel"}</Button>
           </div>
           <Console key={task.name} name={task.name} />

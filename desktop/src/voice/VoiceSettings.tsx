@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MAC } from "../lib/platform";
 import { Button } from "../components/common";
 import { openMic } from "./dictation";
 import { MicLevel } from "./MicLevel";
@@ -14,7 +15,7 @@ export function accelerator(e: { code: string; key: string; ctrlKey: boolean; al
   if (!key) return "";
   return [e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super", key].filter(Boolean).join("+");
 }
-const pretty = (k: string) => k.replace("Control", "Ctrl").replace("Super", "Win").replace("Return", "Enter").replace(/\bnum(\d)/, "Num $1").split("+").join(" + ");
+const pretty = (k: string) => k.replace("Control", "Ctrl").replace("Super", MAC ? "Cmd" : "Win").replace("Return", "Enter").replace(/\bnum(\d)/, "Num $1").split("+").join(" + ");
 
 /** Settings > Voice: microphone, spoken language and the global shortcut. */
 export function VoiceSettings({ openTools }: { openTools: () => void }) {

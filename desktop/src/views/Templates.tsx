@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { MOD, modKey } from "../lib/platform";
 import { ChevronRightIcon, FolderArrowDownIcon, MagnifyingGlassIcon, PlusIcon, TrashIcon } from "@heroicons/react/16/solid";
 import { Button, ProviderIcon } from "../components/common";
 import { Dialog } from "../components/Dialog";
@@ -126,7 +127,7 @@ export function Templates({ hasBoss, activeBossFile, onReloadBoss }: { hasBoss: 
     catch (e: any) { setError(String(e?.message || e)); }
   };
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); void save(); } };
+    const key = (e: KeyboardEvent) => { if (modKey(e) && e.key.toLowerCase() === "s") { e.preventDefault(); void save(); } };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
   });
 
@@ -249,7 +250,7 @@ export function Templates({ hasBoss, activeBossFile, onReloadBoss }: { hasBoss: 
         <div className="tpl-actions">
           <Button className="primary" onClick={() => void save()} disabled={!draft.name.trim()}>Save</Button>
           {hasBoss && draft.extra?.role === "boss" && <Button className="secondary" disabled={!draft.name.trim()} onClick={() => setConfirmReload(true)}>Save and reload boss</Button>}
-          <kbd>Ctrl S</kbd>
+          <kbd>{MOD} S</kbd>
           <span className="grow" />
           {error ? <span className="tpl-error">{error}</span> : status && <span className="tpl-status">{status}</span>}
         </div>

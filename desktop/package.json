@@ -1,6 +1,6 @@
 {
   "name": "dispatch-desktop",
-  "version": "0.1.66",
+  "version": "0.1.67",
   "private": true,
   "main": "electron/main.cjs",
   "scripts": {
@@ -114,7 +114,24 @@
           ]
         }
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "extraResources": [
+        {
+          "from": "../extension",
+          "to": "extension"
+        },
+        {
+          "from": "resources/bin",
+          "to": "bin"
+        },
+        {
+          "from": "resources/mediaremote",
+          "to": "mediaremote"
+        }
+      ],
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Dispatch uses the microphone for voice typing."
+      }
     },
     "directories": {
       "buildResources": "build",
