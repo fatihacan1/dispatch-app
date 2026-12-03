@@ -1,5 +1,7 @@
-// Now playing (Windows): reads the system media session (Spotify app, YouTube or YouTube Music in a browser, any player
+// Now playing. Windows: reads the system media session (Spotify app, YouTube or YouTube Music in a browser, any player
 // that shows in the Windows media flyout) through a PowerShell WinRT loop. Runs only while the Music scene is open.
+// macOS: asks Spotify and Apple Music over AppleScript (the system-wide now-playing API is closed to apps since macOS 15.4,
+// so a browser tab with YouTube is not visible there).
 const { spawn } = require('node:child_process');
 
 const PRELUDE = String.raw`
@@ -72,19 +74,91 @@ function startLoop() {
   me.on('exit', () => { if (child !== me) return; child = null; last = null; if (subscribers.size) restart = setTimeout(() => { restart = null; startLoop(); }, 3000); });
   me.on('error', () => {});
 }
+// ── macOS ──
+const { execFile } = require('node:child_process');
+const fsp = require('node:fs/promises');
+const os = require('node:os');
+const pathMod = require('node:path');
+const MAC_APPS = [{ proc: 'Spotify', app: 'Spotify', ms: true }, { proc: 'Music', app: 'Apple Music', ms: false }];
+const run = (file, args) => new Promise(resolve => execFile(file, args, { timeout: 4000 }, (err, out) => resolve(err ? null : String(out))));
+const osa = script => run('/usr/bin/osascript', ['-e', script]);
+const num = v => Number(String(v || '').trim().replace(',', '.')) || 0; // Turkish and other locales print 1,5
+// The app must already run: telling a closed app would launch it. pgrep also proves it is installed.
+async function macApp() {
+  for (const a of MAC_APPS) if (await run('/usr/bin/pgrep', ['-x', a.proc]) !== null) {
+    const out = await osa(`tell application "${a.proc}"
+if player state is stopped then return ""
+set t to current track
+return (player state as text) & tab & (name of t) & tab & (artist of t) & tab & (album of t) & tab & (player position as text) & tab & (duration of t as text)${a.ms ? ' & tab & (artwork url of t)' : ''}
+end tell`);
+    const f = (out || '').replace(/\n$/, '').split('\t');
+    if (f.length < 6 || !f[1]) continue;
+    return { a, status: f[0] === 'playing' ? 'Playing' : 'Paused', title: f[1], artist: f[2], album: f[3], position: num(f[4]), duration: a.ms ? num(f[5]) / 1000 : num(f[5]), art: f[6] || '' };
+  }
+  return null;
+}
+async function macCover(t) {
+  try {
+    if (t.art) { const r = await fetch(t.art, { signal: AbortSignal.timeout(5000) }); if (!r.ok) return ''; const b = Buffer.from(await r.arrayBuffer()); return `data:${r.headers.get('content-type') || 'image/jpeg'};base64,${b.toString('base64')}`; }
+    if (t.a.proc !== 'Music') return '';
+    const file = pathMod.join(os.tmpdir(), `dispatch-cover-${process.pid}`);
+    const ok = await osa(`tell application "Music" to set d to raw data of artwork 1 of current track
+set fp to open for access (POSIX file "${file}") with write permission
+set eof fp to 0
+write d to fp
+close access fp`);
+    if (ok === null) return '';
+    const b = await fsp.readFile(file); await fsp.rm(file, { force: true });
+    return b.length && b.length < 4e6 ? `data:${b[0] === 0x89 ? 'image/png' : 'image/jpeg'};base64,${b.toString('base64')}` : '';
+  } catch { return ''; }
+}
+let macTimer = null, macKey = '';
+function macLoop() {
+  if (macTimer || !subscribers.size) return;
+  let stopped = false;
+  const tick = async () => {
+    const t = await macApp();
+    if (stopped) return;
+    let u;
+    if (!t) { u = { none: true }; macKey = ''; }
+    else {
+      u = { app: t.a.app, title: t.title, artist: t.artist, album: t.album, status: t.status, position: t.position, duration: t.duration, updated: Date.now(), canNext: true, canPrev: true };
+      const key = `${u.app}|${u.title}|${u.artist}`;
+      if (key !== macKey) { macKey = key; u.track = true; const c = await macCover(t); if (stopped) return; if (c) u.cover = c; }
+    }
+    publish(u);
+    macTimer = setTimeout(tick, 1000);
+  };
+  macTimer = setTimeout(tick, 0);
+  macTimer.stop = () => { stopped = true; };
+}
+function macStop() { if (macTimer) { clearTimeout(macTimer); macTimer.stop?.(); } macTimer = null; macKey = ''; }
+const MAC_COMMANDS = { toggle: 'playpause', next: 'next track', prev: 'previous track' };
+async function macSend(cmd) {
+  for (const a of MAC_APPS) if (await run('/usr/bin/pgrep', ['-x', a.proc]) !== null) {
+    const state = await osa(`tell application "${a.proc}" to return player state as text`);
+    if (!state || state.trim() === 'stopped') continue;
+    return (await osa(`tell application "${a.proc}" to ${MAC_COMMANDS[cmd]}`)) !== null;
+  }
+  return false;
+}
+
 /** watch(onUpdate) -> stop(). Each update is the current track (cover only when the track changes), { none } or { error }. */
 function watch(onUpdate) {
-  if (process.platform !== 'win32') { onUpdate({ unsupported: true }); return () => {}; }
+  const mac = process.platform === 'darwin';
+  if (process.platform !== 'win32' && !mac) { onUpdate({ unsupported: true }); return () => {}; }
   subscribers.add(onUpdate);
   if (last) try { onUpdate(last); } catch {}
-  startLoop();
+  if (mac) macLoop(); else startLoop();
   return () => {
     if (!subscribers.delete(onUpdate) || subscribers.size) return;
+    if (mac) { macStop(); last = null; return; }
     clearTimeout(restart); restart = null; last = null;
     const c = child; child = null; try { c?.kill(); } catch {}
   };
 }
 function send(cmd) {
+  if (process.platform === 'darwin' && COMMANDS[cmd]) return macSend(cmd);
   if (process.platform !== 'win32' || !COMMANDS[cmd]) return Promise.resolve(false);
   return new Promise(resolve => { const c = ps(control(cmd)); c.on('exit', code => resolve(code === 0)); c.on('error', () => resolve(false)); });
 }

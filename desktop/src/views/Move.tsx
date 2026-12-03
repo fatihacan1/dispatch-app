@@ -140,7 +140,7 @@ function ImportDialog({ opened, onClose }: { opened: MoveOpened; onClose: () => 
   </Dialog>;
 }
 
-// Managed tools Dispatch can install only on Windows today.
+// Managed tools Dispatch can install only on Windows and macOS today.
 const WINDOWS_ONLY = new Set(["comfyui", "blender", "voicestudio", "whisper", "rustxng", "ddgs"]);
 
 function SetupList({ list, onClose, openProvider, openTools }: { list: MoveChecklist | null; onClose: () => void; openProvider: (id: string) => void; openTools: () => void }) {
@@ -160,8 +160,8 @@ function SetupList({ list, onClose, openProvider, openTools }: { list: MoveCheck
       <p className="setting-note">Provider sign-ins are not moved. Sign in once on this computer.</p>
       {signIn.map(p => <div className="setting-row" key={p.id}><div><b>{p.name}</b><p>Not signed in.</p></div><Button className="secondary" onClick={() => openProvider(p.id)}>Sign in</Button></div>)}
       {(tools.length > 0 || custom.length > 0 || toAdd.length > 0) && <h3 className="label">Tools to add again</h3>}
-      {tools.map(t => <div className="setting-row" key={t.id}><div><b>{t.name}</b><p>{list.os === "win32" || !WINDOWS_ONLY.has(t.id) ? "Set it up again in Tools." : "Not available on this computer yet."}</p></div>
-        {(list.os === "win32" || !WINDOWS_ONLY.has(t.id)) && <Button className="secondary" onClick={openTools}>Open Tools</Button>}</div>)}
+      {tools.map(t => <div className="setting-row" key={t.id}><div><b>{t.name}</b><p>{list.os === "win32" || (list.os === "darwin" && t.id !== "rustxng") || !WINDOWS_ONLY.has(t.id) ? "Set it up again in Tools." : "Not available on this computer yet."}</p></div>
+        {(list.os === "win32" || (list.os === "darwin" && t.id !== "rustxng") || !WINDOWS_ONLY.has(t.id)) && <Button className="secondary" onClick={openTools}>Open Tools</Button>}</div>)}
       {custom.map(n => <div className="setting-row" key={n}><div><b>{n}</b><p>Custom tool. Add it again in Tools.</p></div><Button className="secondary" onClick={openTools}>Open Tools</Button></div>)}
       {toAdd.map(t => <div className="setting-row" key={t.id}><div><b>{t.name}</b><p>{t.status === "manual" ? "Runs a program of the old computer. Add it again in Tools." : `Added when ${t.repo} is cloned. Or add it in Tools.`}{t.command && <> Old command: <code>{t.command}</code></>}</p></div><Button className="secondary" onClick={openTools}>Open Tools</Button></div>)}
       {(list.projects.imported.length > 0 || waiting.length > 0) && <h3 className="label">Projects</h3>}

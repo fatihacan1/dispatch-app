@@ -85,6 +85,8 @@ function ClaudeSkills() {
 }
 
 /** Claude Code skills for the boss, installed from GitHub links or local folders. */
+const MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+
 export function Skills() {
   const [items, setItems] = useState<Installed[] | null>(null);
   const [claudeAgents, setClaudeAgents] = useState(false);
@@ -146,7 +148,7 @@ export function Skills() {
               <span className="mem-meta">{s.files} files{s.scripts ? ` · ${s.scripts} scripts` : ""}</span>
             </label>)}
           </div>
-          {!!preview.blocked?.length && <p className="skill-warn">Left out {preview.blocked.length === 1 ? "1 skill" : `${preview.blocked.length} skills`} Windows could not open, usually because the antivirus removed a file it flagged: {preview.blocked.slice(0, 6).join(", ")}{preview.blocked.length > 6 ? ", …" : ""}</p>}
+          {!!preview.blocked?.length && <p className="skill-warn">Left out {preview.blocked.length === 1 ? "1 skill" : `${preview.blocked.length} skills`} {MAC ? "macOS" : "Windows"} could not open, usually because the antivirus removed a file it flagged: {preview.blocked.slice(0, 6).join(", ")}{preview.blocked.length > 6 ? ", …" : ""}</p>}
           {scripts > 0 && <p className="skill-warn">The selected skills include {scripts} script{scripts === 1 ? "" : "s"} the boss may run. Install only from sources you trust.</p>}
           <div className="skill-preview-foot">
             <label className="field skill-scope">Install for<select value={scope} onChange={e => setScope(e.target.value as Scope)}><option value="global">Every workspace</option><option value="project">This workspace only</option></select></label>

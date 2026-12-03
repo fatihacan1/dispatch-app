@@ -50,11 +50,26 @@ function parseClaude(data, plan) {
 function readClaudeToken(accountDir) {
   const file = path.join(accountDir || process.env.CLAUDE_CONFIG_DIR || path.join(homeDir(), '.claude'), '.credentials.json');
   let j; try { j = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
-  const o = j?.claudeAiOauth; return o?.accessToken ? { token: o.accessToken, expiresAt: num(o.expiresAt), plan: o.subscriptionType } : null;
+  return claudeCred(j);
+}
+const claudeCred = j => { const o = j?.claudeAiOauth; return o?.accessToken ? { token: o.accessToken, expiresAt: num(o.expiresAt), plan: o.subscriptionType } : null; };
+// Claude Code on macOS keeps its sign-in in the login Keychain, not in .credentials.json. The item is
+// "Claude Code-credentials", with "-<first 8 hex of sha256(config dir)>" added for a non-default CLAUDE_CONFIG_DIR.
+function readClaudeKeychain(accountDir) {
+  if (process.platform !== 'darwin') return Promise.resolve(null);
+  const dir = accountDir || process.env.CLAUDE_CONFIG_DIR || '';
+  const services = ['Claude Code-credentials'];
+  if (dir && path.resolve(dir) !== path.join(homeDir(), '.claude')) services.unshift('Claude Code-credentials-' + require('node:crypto').createHash('sha256').update(dir).digest('hex').slice(0, 8));
+  const read = svc => new Promise(resolve => execFile('/usr/bin/security', ['find-generic-password', '-s', svc, '-a', os.userInfo().username, '-w'], { timeout: 15000 }, (err, out) => {
+    if (err) return resolve(null);
+    try { resolve(claudeCred(JSON.parse(String(out).trim()))); } catch { resolve(null); }
+  }));
+  // An account dir only falls back to the default item when it has no item of its own.
+  return services.reduce((p, svc, i) => p.then(hit => hit || (i > 0 && accountDir ? null : read(svc))), Promise.resolve(null));
 }
 
 async function fetchClaude(opts = {}) {
-  const cred = readClaudeToken(opts.accountDir);
+  const cred = readClaudeToken(opts.accountDir) || await readClaudeKeychain(opts.accountDir);
   if (!cred) return { error: 'No Claude subscription sign-in found (API-key users have no session or weekly limits).', errorCode: 'unsupported' };
   if (cred.expiresAt && cred.expiresAt < Date.now()) return { error: 'The Claude sign-in token has expired. Open Claude Code once to refresh it.', errorCode: 'token-expired', plan: cred.plan };
   try {

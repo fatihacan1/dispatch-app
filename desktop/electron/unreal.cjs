@@ -11,7 +11,9 @@ const PLUGINS = ['ModelContextProtocol', 'ToolsetRegistry', 'EditorToolset', 'Li
 
 // The launcher list can miss engines (e.g. after a Windows reinstall), so the usual folders are scanned too.
 function scannedInstalls() {
-  const roots = ['C', 'D', 'E', 'F'].flatMap(d => [`${d}:\\Program Files\\Epic Games`, `${d}:\\Epic Games`]);
+  const roots = process.platform === 'darwin'
+    ? ['/Users/Shared/Epic Games']
+    : ['C', 'D', 'E', 'F'].flatMap(d => [`${d}:\\Program Files\\Epic Games`, `${d}:\\Epic Games`]);
   return roots.flatMap(r => { try { return fs.readdirSync(r).filter(n => /^UE_\d/.test(n)).map(n => ({ version: n.slice(3), root: path.join(r, n) })); } catch { return []; } })
     .filter(i => fs.existsSync(editorExe(i.root)));
 }
@@ -20,6 +22,7 @@ function installs() {
   return [...launcherInstalls(), ...scannedInstalls()].filter(i => { const k = path.resolve(i.root).toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 function launcherInstalls() {
+  if (process.platform === 'darwin') return [];
   try {
     const file = path.join(process.env.ProgramData || 'C:\\ProgramData', 'Epic', 'UnrealEngineLauncher', 'LauncherInstalled.dat');
     return JSON.parse(fs.readFileSync(file, 'utf8')).InstallationList
@@ -27,7 +30,9 @@ function launcherInstalls() {
       .map(i => ({ version: i.AppName.slice(3), root: i.InstallLocation }));
   } catch { return []; }
 }
-const editorExe = root => path.join(root, 'Engine', 'Binaries', 'Win64', 'UnrealEditor.exe');
+const editorExe = root => process.platform === 'darwin'
+  ? path.join(root, 'Engine', 'Binaries', 'Mac', 'UnrealEditor.app', 'Contents', 'MacOS', 'UnrealEditor')
+  : path.join(root, 'Engine', 'Binaries', 'Win64', 'UnrealEditor.exe');
 const hasMcpPlugin = root => fs.existsSync(path.join(root, 'Engine', 'Plugins', 'Experimental', 'ModelContextProtocol', 'ModelContextProtocol.uplugin'));
 
 function config() {

@@ -29,7 +29,7 @@ const IDLE_MS = 10 * 60 * 1000;
 
 function findServer(dir = path.join(HOME(), 'bin'), depth = 0) {
   let entries = []; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
-  for (const e of entries) if (e.isFile() && /^whisper-server(\.exe)?$/i.test(e.name)) return path.join(dir, e.name);
+  for (const e of entries) if ((e.isFile() || e.isSymbolicLink()) && /^whisper-server(\.exe)?$/i.test(e.name)) return path.join(dir, e.name);
   if (depth < 3) for (const e of entries) if (e.isDirectory()) { const f = findServer(path.join(dir, e.name), depth + 1); if (f) return f; }
   return null;
 }
@@ -41,7 +41,27 @@ function status() {
 }
 
 const q = s => s.replace(/'/g, "''");
+const bq = s => String(s).replace(/'/g, "'\\''");
 function installScript() {
+  if (process.platform === 'darwin') {
+    return [
+      `set -euo pipefail`,
+      `dir='${bq(HOME())}'`,
+      `mkdir -p "$dir"`,
+      `if ! command -v brew >/dev/null 2>&1; then echo 'Homebrew is required: https://brew.sh'; exit 1; fi`,
+      `if ! brew list whisper-cpp >/dev/null 2>&1; then echo 'Installing whisper-cpp via Homebrew...'; brew install whisper-cpp; else echo 'whisper-cpp is already installed.'; fi`,
+      `mkdir -p "$dir/bin"`,
+      `srv="$(brew --prefix)/bin/whisper-server"`,
+      `if [ ! -e "$srv" ]; then echo "whisper-server not found at $srv"; exit 1; fi`,
+      `ln -sf "$srv" "$dir/bin/whisper-server"`,
+      `printf 'metal\\n' > "$dir/flavor.txt"`,
+      `mf='${MODELS.cuda.file}'; msha='${MODELS.cuda.sha}'; mlabel='${MODELS.cuda.label} (${MODELS.cuda.mb} MB)'`,
+      `model="$dir/$mf"; ok=false`,
+      `if [ -f "$model" ]; then got=$(shasum -a 256 "$model" | awk '{print $1}' | tr '[:upper:]' '[:lower:]'); if [ "$got" = "$msha" ]; then ok=true; fi; fi`,
+      `if [ "$ok" = false ]; then echo "Downloading the $mlabel model..."; tmp="$model.download"; curl -L --fail -o "$tmp" "${MODEL_BASE}$mf"; got=$(shasum -a 256 "$tmp" | awk '{print $1}' | tr '[:upper:]' '[:lower:]'); if [ "$got" != "$msha" ]; then rm -f "$tmp"; echo 'Model checksum mismatch, download removed.'; exit 1; fi; mv -f "$tmp" "$model"; fi`,
+      `echo 'Voice typing is ready.'`,
+    ].join('; ');
+  }
   return [
     `$ErrorActionPreference='Stop'; $dir='${q(HOME())}'; New-Item -ItemType Directory -Force $dir | Out-Null`,
     `$cuda=$false; if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { $drv=(nvidia-smi --query-gpu=driver_version --format=csv,noheader | Select-Object -First 1); $cuda=([double]($drv -split '\\.')[0]) -ge 528 }`,

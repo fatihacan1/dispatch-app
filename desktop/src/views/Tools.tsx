@@ -12,6 +12,7 @@ import { ask } from "../components/ask";
 import { CustomToolForm, CustomToolRows, EMPTY_TOOL, useCustomTools, type ToolDraft } from "./CustomTools";
 
 type Comfy = { installed: boolean; running: boolean; url: string; path: string; version: string; models: number; gpu: string; startedByDispatch: boolean };
+const MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const army = () => (window as any).army;
 // Single-color brand marks (simple-icons), inlined so they take the theme's text color.
 const MARKS: Record<string, string> = { blender: blenderSvg, unreal: unrealSvg, memory: memorySvg, rustxng: rustSvg, ddgs: ddgsSvg };
@@ -39,8 +40,8 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
   // What each Uninstall removes; Dispatch never deletes a tool the user installed on their own.
   const REMOVES: Record<string, string> = {
     comfyui: "Deletes the ComfyUI folder Dispatch installed, including every downloaded model.",
-    voicestudio: "Opens VoiceStudio's own uninstaller.",
-    rustxng: "Deletes rustxng.exe from Dispatch's tools folder.",
+    voicestudio: MAC ? "Deletes VoiceStudio.app. Your voices and settings stay." : "Opens VoiceStudio's own uninstaller.",
+    rustxng: MAC ? "Deletes rustxng from Dispatch's tools folder." : "Deletes rustxng.exe from Dispatch's tools folder.",
     ddgs: "Deletes DDGS and its Python environment.",
     whisper: "Deletes the whisper.cpp engine and the speech model.",
     blender: "Turns the MCP add-on off and deletes it. Blender itself stays installed. Close Blender first.",
@@ -111,7 +112,7 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
           <Mark id="blender" />
           <div className="prov-main">
             <div className="prov-title"><b>Blender</b><StatusDot tone={bl?.running ? "working" : "idle"} label={!bl ? "Checking…" : !bl.installed ? "Not found" : !bl.addon ? "Add-on missing" : bl.running ? "Connected" : "Closed"} /></div>
-            <small>{bl?.installed ? [`Blender ${bl.version}`, bl.path, bl.addon ? `MCP add-on on port ${bl.port}` : "MCP add-on not installed"].join(" · ") : "Install Blender from blender.org or Steam, or choose blender.exe."}</small>
+            <small>{bl?.installed ? [`Blender ${bl.version}`, bl.path, bl.addon ? `MCP add-on on port ${bl.port}` : "MCP add-on not installed"].join(" · ") : `Install Blender from blender.org or Steam, or choose ${MAC ? "Blender.app" : "blender.exe"}.`}</small>
             <small>Agents clean up and fix 3D models: remesh, UVs, baking, materials and textures, scale and pivot, export to FBX or glTF, and check the viewport. Blender opens automatically when an agent needs it.</small>
           </div>
           <div className="prov-actions">
@@ -119,7 +120,7 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
             {bl?.installed && bl.addon && !bl.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.blenderStart())}>Open Blender</Button>}
             {bl?.addon && remove("blender", "Blender MCP add-on")}
             {show("blender")}
-            <button type="button" className="icon-button lg" title="Choose blender.exe" aria-label="Choose blender.exe" onClick={() => run(async () => { await army().tools.blenderChoose(); void loadFiles(); })}><FolderIcon /></button>
+            <button type="button" className="icon-button lg" title={MAC ? "Choose Blender.app" : "Choose blender.exe"} aria-label={MAC ? "Choose Blender.app" : "Choose blender.exe"} onClick={() => run(async () => { await army().tools.blenderChoose(); void loadFiles(); })}><FolderIcon /></button>
           </div>
         </div>
         <div className="prov-row">
@@ -134,7 +135,7 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
             {voice?.installed && !voice.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.voiceStart())}>Start</Button>}
             {voice?.installed && remove("voicestudio", "VoiceStudio")}
             {show("voicestudio")}
-            <button type="button" className="icon-button lg" title="Choose VoiceStudio.exe" aria-label="Choose VoiceStudio.exe" onClick={() => run(async () => { await army().tools.voiceChoose(); void loadFiles(); })}><FolderIcon /></button>
+            <button type="button" className="icon-button lg" title={MAC ? "Choose VoiceStudio.app" : "Choose VoiceStudio.exe"} aria-label={MAC ? "Choose VoiceStudio.app" : "Choose VoiceStudio.exe"} onClick={() => run(async () => { await army().tools.voiceChoose(); void loadFiles(); })}><FolderIcon /></button>
           </div>
         </div>
         <div className="prov-row">
@@ -159,7 +160,7 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
           </div>
           <div className="prov-actions">{openMemory && <Button className="secondary" onClick={openMemory}>Open</Button>}</div>
         </div>
-        {[{ id: "rustxng", name: "RustXNG", desc: "Web search and page reading", how: "Official Windows release, checksum verified" }, { id: "ddgs", name: "DDGS", desc: "Image, video and news search", how: "Installed with Python in its own environment" }].map(t => (
+        {[{ id: "rustxng", name: "RustXNG", desc: "Web search and page reading", how: MAC ? "No macOS build yet" : "Official Windows release, checksum verified" }, { id: "ddgs", name: "DDGS", desc: "Image, video and news search", how: "Installed with Python in its own environment" }].map(t => (
           <div className="prov-row" key={t.id}>
             <Mark id={t.id} />
             <div className="prov-main">
@@ -176,7 +177,7 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
         {error && <p className="tpl-error">{error}</p>}
       </div>
       {task && <div className="prov-task">
-        <div className="prov-task-head"><span>{task.terminal ? `${task.label} · terminal` : task.done ? (task.code === 0 ? "Finished" : `Exited with code ${task.code}`) : `${task.removing ? "Uninstalling" : "Installing"} ${task.label}…`}</span>{task.label === "ComfyUI" && !task.removing && <small>Downloads the official Windows portable build (several GB).</small>}<Button className="ghost" onClick={() => setTask(null)}>{task.done || task.terminal ? "Close" : "Hide"}</Button></div>
+        <div className="prov-task-head"><span>{task.terminal ? `${task.label} · terminal` : task.done ? (task.code === 0 ? "Finished" : `Exited with code ${task.code}`) : `${task.removing ? "Uninstalling" : "Installing"} ${task.label}…`}</span>{task.label === "ComfyUI" && !task.removing && <small>{MAC ? "Installs ComfyUI in its own Python environment (several GB)." : "Downloads the official Windows portable build (several GB)."}</small>}<Button className="ghost" onClick={() => setTask(null)}>{task.done || task.terminal ? "Close" : "Hide"}</Button></div>
         <Console key={task.name} name={task.name} />
       </div>}
     </div>

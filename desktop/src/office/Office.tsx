@@ -5,12 +5,13 @@ import type { Message } from "../lib/types";
 type Props = { boss?: string; agents: { name: string; role?: string }[]; messages: Message[]; working: Record<string, boolean>; onReady?: () => void; /** The chat page is in front. */ active?: boolean; /** Opened by a click just now: load the scene at once. */ load?: boolean };
 type Factory = (container: HTMLElement, options?: SceneOptions) => OfficeScene;
 
+const MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const FLY_HINT = "RMB + WASD to fly · Q/E down/up · wheel dolly · MMB pan · Alt + drag orbit · F focus · Home reset";
 const SCENES = [
   { id: "office", label: "Office", hint: FLY_HINT, load: (): Promise<{ createOfficeScene: Factory }> => import("./OfficeScene") },
   { id: "studio", label: "Studio", hint: FLY_HINT, load: (): Promise<{ createOfficeScene: Factory }> => import("./StudioScene") },
   { id: "pixel", label: "Pixel", hint: "Drag to pan · wheel zoom · WASD pan · F focus · Home reset", load: (): Promise<{ createOfficeScene: Factory }> => import("./PixelScene") },
-  { id: "music", label: "Music", hint: "Plays what Windows is playing: Spotify, YouTube, YouTube Music. The bars follow your system sound.", load: (): Promise<{ createOfficeScene: Factory }> => import("./MusicScene") },
+  { id: "music", label: "Music", hint: MAC ? "Plays what Spotify or Apple Music is playing. The bars follow your system sound." : "Plays what Windows is playing: Spotify, YouTube, YouTube Music. The bars follow your system sound.", load: (): Promise<{ createOfficeScene: Factory }> => import("./MusicScene") },
 ] as const;
 type SceneId = (typeof SCENES)[number]["id"];
 

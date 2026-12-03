@@ -8,6 +8,7 @@ function create({ notify, onBeforeInstall = () => {} }) {
   let state = { current: app.getVersion(), available: '', ready: false, progress: 0, checking: false, checked: 0, error: '', enabled: false };
   const set = patch => { state = { ...state, ...patch }; notify('update', state); };
   if (!app.isPackaged || process.env.DISPATCH_TEST_HOME) return { status: () => state, check: async () => state, install: () => false, focus: () => {} };
+  if (process.platform === 'darwin') return macUpdater({ state, set, onBeforeInstall });
   const { autoUpdater } = require('electron-updater');
   state.enabled = true;
   autoUpdater.autoDownload = true;
@@ -33,5 +34,66 @@ function create({ notify, onBeforeInstall = () => {} }) {
     focus: () => { if (Date.now() - state.checked > 10 * 60e3) void check(); },
     install: () => { if (!state.ready) return false; onBeforeInstall(); setImmediate(() => autoUpdater.quitAndInstall(false, true)); return true; },
   };
+}
+// macOS: the app is not signed with a Developer ID, and Squirrel.Mac refuses an update whose signature does not match.
+// So Dispatch updates itself: it downloads the release zip for its CPU, unpacks it next to the cache, and on Install
+// a detached shell script waits for Dispatch to quit, swaps the .app bundle and opens it again.
+function macUpdater({ state, set, onBeforeInstall }) {
+  const fs = require('fs'), path = require('path'), { spawn, execFile } = require('child_process');
+  const REPO = 'fatihacan1/dispatch-app';
+  const dir = path.join(app.getPath('userData'), 'update');
+  const bundle = path.resolve(process.execPath, '..', '..', '..'); // .../Dispatch.app/Contents/MacOS/Dispatch
+  const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+  let staged = '', busy = false;
+  state.enabled = true;
+  const fail = e => set({ checking: false, error: String(e?.message || e).split('\n')[0] });
+  async function download(url, file) {
+    const r = await fetch(url); if (!r.ok || !r.body) throw new Error(`Download failed (${r.status}).`);
+    const total = Number(r.headers.get('content-length')) || 0; let got = 0;
+    const out = fs.createWriteStream(file);
+    for await (const chunk of r.body) { got += chunk.length; if (!out.write(chunk)) await new Promise(res => out.once('drain', res)); if (total) set({ progress: Math.round(got / total * 100) }); }
+    await new Promise((res, rej) => { out.on('error', rej); out.end(res); });
+  }
+  const check = async () => {
+    if (busy || state.ready) return state;
+    busy = true; set({ checking: true });
+    try {
+      const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`Update check failed (${r.status}).`);
+      const rel = await r.json(), version = String(rel.tag_name || '').replace(/^v/, '');
+      const name = `Dispatch-${version}-${process.arch === 'arm64' ? 'arm64-' : ''}mac.zip`;
+      const asset = (rel.assets || []).find(a => a.name === name);
+      if (!version || !newer(version, state.current) || !asset) set({ available: '', error: '' });
+      else {
+        set({ available: version, error: '', progress: 0 });
+        fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+        const zip = path.join(dir, name); await download(asset.browser_download_url, zip);
+        const out = path.join(dir, 'app');
+        await new Promise((res, rej) => execFile('/usr/bin/ditto', ['-x', '-k', zip, out], e => e ? rej(e) : res()));
+        const found = path.join(out, 'Dispatch.app');
+        if (!fs.existsSync(path.join(found, 'Contents', 'MacOS', 'Dispatch'))) throw new Error('The update zip has no Dispatch.app.');
+        fs.rmSync(zip, { force: true }); staged = found;
+        set({ ready: true, progress: 100 });
+      }
+    } catch (e) { fail(e); }
+    busy = false; set({ checking: false, checked: Date.now() });
+    return state;
+  };
+  const install = () => {
+    if (!state.ready || !staged) return false;
+    onBeforeInstall();
+    const script = path.join(dir, 'install.sh');
+    fs.writeFileSync(script, `#!/bin/bash
+while kill -0 ${process.pid} 2>/dev/null; do sleep 0.5; done
+xattr -cr "$2" 2>/dev/null
+rm -rf "$1.old" && mv "$1" "$1.old" && mv "$2" "$1" && rm -rf "$1.old" || { [ -d "$1" ] || mv "$1.old" "$1"; }
+open "$1"
+`, { mode: 0o755 });
+    spawn('/bin/bash', [script, bundle, staged], { detached: true, stdio: 'ignore' }).unref();
+    setImmediate(() => app.quit());
+    return true;
+  };
+  app.whenReady().then(() => { setTimeout(check, 8000); setInterval(check, 30 * 60e3).unref?.(); });
+  return { status: () => state, check, focus: () => { if (Date.now() - state.checked > 10 * 60e3) void check(); }, install };
 }
 module.exports = { create };

@@ -1693,14 +1693,14 @@ ipcMain.handle('outputs:preview', (_e, file) => { const full = path.resolve(Stri
 ipcMain.handle('tools:status', () => tools.comfyStatus());
 ipcMain.handle('tools:voice-status', () => tools.voiceStatus());
 ipcMain.handle('tools:voice-start', () => tools.voiceStart());
-ipcMain.handle('tools:voice-choose', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openFile'], title: 'VoiceStudio.exe', filters: [{ name: 'VoiceStudio', extensions: ['exe'] }] }); if (r.canceled || !r.filePaths[0]) return null; tools.setVoiceExe(r.filePaths[0]); return r.filePaths[0]; });
+ipcMain.handle('tools:voice-choose', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openFile'], title: process.platform === 'darwin' ? 'VoiceStudio.app' : 'VoiceStudio.exe', filters: [{ name: 'VoiceStudio', extensions: [process.platform === 'darwin' ? 'app' : 'exe'] }] }); if (r.canceled || !r.filePaths[0]) return null; tools.setVoiceExe(r.filePaths[0]); return r.filePaths[0]; });
 ipcMain.handle('tools:file', (_e, id) => { const f = tools.toolFile(id); return f ? path.basename(f) : null; });
 ipcMain.handle('tools:reveal', (_e, id) => { const f = tools.toolFile(id); if (!f) return false; shell.showItemInFolder(f); return true; });
 ipcMain.handle('tools:start', () => { tools.comfyStart(); return true; });
 ipcMain.handle('tools:unreal-status', () => unreal.status());
 ipcMain.handle('tools:blender-status', () => require('./blender.cjs').status());
 ipcMain.handle('tools:blender-start', () => require('./blender.cjs').start());
-ipcMain.handle('tools:blender-choose', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openFile'], title: 'blender.exe', filters: [{ name: 'Blender', extensions: ['exe'] }] }); if (r.canceled || !r.filePaths[0]) return null; require('./blender.cjs').setExe(r.filePaths[0]); return r.filePaths[0]; });
+ipcMain.handle('tools:blender-choose', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openFile'], title: process.platform === 'darwin' ? 'Blender.app' : 'blender.exe', filters: [{ name: 'Blender', extensions: [process.platform === 'darwin' ? 'app' : 'exe'] }] }); if (r.canceled || !r.filePaths[0]) return null; require('./blender.cjs').setExe(r.filePaths[0]); return r.filePaths[0]; });
 ipcMain.handle('tools:unreal-choose', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openFile'], title: 'Unreal project', filters: [{ name: 'Unreal project', extensions: ['uproject'] }] }); if (r.canceled || !r.filePaths[0]) return null; unreal.setProject(r.filePaths[0]); return r.filePaths[0]; });
 ipcMain.handle('tools:unreal-enable', () => unreal.enablePlugins());
 ipcMain.handle('tools:unreal-open', () => unreal.openEditor());
@@ -1743,7 +1743,9 @@ ipcMain.handle('tools:install', (_e, id = 'comfyui', mode = 'install') => {
   if (!script) throw new Error(`Unknown tool: ${id}`);
   const name = `tool-${id}-${uninstall ? 'uninstall' : 'install'}`;
   processes.get(name)?.terminal.kill(); processes.delete(name);
-  const terminal = pty.spawn('powershell.exe', ['-NoProfile', '-Command', script], { name: 'xterm-256color', cols: 100, rows: 24, cwd: os.homedir(), env: process.env });
+  // Windows runs the PowerShell script; macOS and Linux get the bash version each tool module returns there.
+  const [shellFile, shellArgs] = process.platform === 'win32' ? ['powershell.exe', ['-NoProfile', '-Command', script]] : ['/bin/bash', ['-lc', script]];
+  const terminal = pty.spawn(shellFile, shellArgs, { name: 'xterm-256color', cols: 100, rows: 24, cwd: os.homedir(), env: process.env });
   const entry = { terminal, queue: [], output: '' }; processes.set(name, entry);
   terminal.onData(data => { entry.output += data; if (entry.output.length > 300000) entry.output = entry.output.slice(-200000); terminalOut(name, data); });
   terminal.onExit(({ exitCode }) => { watchTools(); notify('tool:done', { id, exitCode, name }); });
@@ -2185,9 +2187,9 @@ ipcMain.handle('files:context', (_e, rel, isDir) => new Promise(resolve => {
   let result = null, pending = false;
   const items = [
     ...(isDir ? [] : [{ label: 'Open', click: () => { result = 'open'; } }, { type: 'separator' }]),
-    { label: 'Reveal in File Explorer', click: () => shell.showItemInFolder(full) },
+    { label: process.platform === 'darwin' ? 'Reveal in Finder' : 'Reveal in File Explorer', click: () => shell.showItemInFolder(full) },
     { label: isDir ? 'Open folder' : 'Open with default app', click: () => void shell.openPath(full) },
-    { label: 'Open terminal here', click: () => spawn('cmd.exe', ['/c', 'start', 'powershell.exe', '-NoExit'], { cwd: isDir ? full : path.dirname(full), detached: true, stdio: 'ignore' }).unref() },
+    { label: 'Open terminal here', click: () => { const cwd = isDir ? full : path.dirname(full); if (process.platform === 'darwin') spawn('open', ['-a', 'Terminal', cwd], { detached: true, stdio: 'ignore' }).unref(); else spawn('cmd.exe', ['/c', 'start', 'powershell.exe', '-NoExit'], { cwd, detached: true, stdio: 'ignore' }).unref(); } },
     { type: 'separator' },
     { label: 'Copy path', click: () => clipboard.writeText(full) },
     { label: 'Copy relative path', click: () => clipboard.writeText(String(rel).replace(/\\/g, '/')) },
@@ -2399,8 +2401,9 @@ ipcMain.on('resize', (_e, name, cols, rows) => { if (host.customTools?.resize(na
 // On quit every agent goes down with everything it started. A child left behind without its terminal (a git
 // fetch, a login helper) falls back to desktop prompts such as Git's credential helper window.
 function killTrees() {
-  if (process.platform !== 'win32') return;
   const { execFileSync } = require('node:child_process');
+  // macOS/Linux: each pty child leads its own process group, so signal the whole group.
+  if (process.platform !== 'win32') { for (const a of processes.values()) { const pid = a.terminal?.pid; if (pid) try { process.kill(-pid, 'SIGTERM'); } catch {} } return; }
   for (const a of processes.values()) { const pid = a.terminal?.pid; if (pid) try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 4000 }); } catch {} }
 }
 // Tab closed or app quitting: every agent goes down with everything it started, and nothing keeps watching.

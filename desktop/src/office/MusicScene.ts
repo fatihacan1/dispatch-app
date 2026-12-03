@@ -12,7 +12,8 @@ const ICON = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15L19.5 12z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.5h4.5v15H6zM13.5 4.5H18v15h-4.5z"/></svg>',
 };
-const APPS: [RegExp, string][] = [[/spotify/i, "Spotify"], [/msedge/i, "Edge"], [/chrome/i, "Chrome"], [/firefox/i, "Firefox"], [/opera/i, "Opera"], [/brave/i, "Brave"], [/zune|music/i, "Media Player"]];
+const MAC = /Mac/i.test(navigator.platform);
+const APPS: [RegExp, string][] = [[/^Apple Music$/, "Apple Music"], [/spotify/i, "Spotify"], [/msedge/i, "Edge"], [/chrome/i, "Chrome"], [/firefox/i, "Firefox"], [/opera/i, "Opera"], [/brave/i, "Brave"], [/zune|music/i, "Media Player"]];
 const appName = (id = "") => APPS.find(([re]) => re.test(id))?.[1] || id.split(/[\\/!.]/).filter(Boolean).pop() || "";
 const clock = (s: number) => { if (!Number.isFinite(s) || s < 0) s = 0; const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s % 60)).padStart(2, "0")}`; };
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement) => { const e = document.createElement(tag); e.className = cls; parent?.appendChild(e); return e; };
@@ -60,8 +61,8 @@ export function createOfficeScene(container: HTMLElement, _options?: SceneOption
   const render = () => {
     const empty = !track.title;
     root.classList.toggle("idle", empty);
-    source.textContent = track.unsupported ? "Now playing works on Windows" : empty ? "Nothing playing" : `Playing on ${appName(track.app)}`;
-    title.textContent = empty ? "Play something in Spotify, YouTube or YouTube Music" : track.title!;
+    source.textContent = track.unsupported ? "Now playing works on Windows and macOS" : empty ? "Nothing playing" : `Playing on ${appName(track.app)}`;
+    title.textContent = empty ? (MAC ? "Play something in Spotify or Apple Music" : "Play something in Spotify, YouTube or YouTube Music") : track.title!;
     artist.textContent = empty ? "It shows up here by itself, with the cover and controls." : [track.artist, track.album].filter(Boolean).join(" · ");
     const playing = track.status === "Playing";
     play.innerHTML = playing ? ICON.pause : ICON.play; play.setAttribute("aria-label", playing ? "Pause" : "Play"); play.title = playing ? "Pause" : "Play";

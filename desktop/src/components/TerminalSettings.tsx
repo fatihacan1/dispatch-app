@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 type Choice = { id: string; label: string; path: string };
+const MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 /** Settings > Terminal: which shell the Terminal tab in the side panel opens (PowerShell, Git Bash, a custom program) and where. */
 export function TerminalSettings({ workspace }: { workspace: string }) {
@@ -20,7 +21,7 @@ export function TerminalSettings({ workspace }: { workspace: string }) {
       <select aria-label="Shell" style={{ width: 200 }} value={shell} onChange={e => set({ terminalShell: e.target.value })}>
         {choices.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
       </select></div>
-    {shell === "custom" && <div className="setting-row"><div><b>Program</b><p>Full path, for example C:\Program Files\Git\bin\bash.exe</p></div>
+    {shell === "custom" && <div className="setting-row"><div><b>Program</b><p>Full path, for example {MAC ? "/bin/zsh" : "C:\\Program Files\\Git\\bin\\bash.exe"}</p></div>
       <div className="terminal-custom">
         <input aria-label="Shell program" placeholder="Path to the program" defaultValue={ui.terminalPath || ""} key={"p" + (ui.terminalPath || "")} onBlur={e => set({ terminalPath: e.target.value })} />
         <input aria-label="Shell arguments" placeholder="Arguments, e.g. --login -i" defaultValue={ui.terminalArgs || ""} key={"a" + (ui.terminalArgs || "")} onBlur={e => set({ terminalArgs: e.target.value })} />

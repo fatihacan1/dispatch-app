@@ -16,7 +16,10 @@ function comfyLayout(root) {
     const python = path.join(root, 'python_embeded', process.platform === 'win32' ? 'python.exe' : 'bin/python');
     return { root, app: path.join(root, 'ComfyUI'), python: fs.existsSync(python) ? python : 'python', portable: fs.existsSync(python) };
   }
-  if (fs.existsSync(path.join(root, 'main.py')) && fs.existsSync(path.join(root, 'comfy'))) return { root, app: root, python: 'python', portable: false };
+  if (fs.existsSync(path.join(root, 'main.py')) && fs.existsSync(path.join(root, 'comfy'))) {
+    const venvPy = process.platform === 'darwin' ? path.join(root, 'venv', 'bin', 'python') : '';
+    return { root, app: root, python: venvPy && fs.existsSync(venvPy) ? venvPy : 'python', portable: false };
+  }
   return null;
 }
 const DEFAULT_INSTALL = () => path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'Dispatch', 'ComfyUI');
@@ -33,7 +36,7 @@ function candidates() {
 function comfyConfig() {
   const s = readSettings().comfyui || {};
   const layout = candidates().map(comfyLayout).find(Boolean) || null;
-  return { url: s.url || 'http://127.0.0.1:8188', layout, extraArgs: s.args || ['--lowvram'] };
+  return { url: s.url || 'http://127.0.0.1:8188', layout, extraArgs: s.args || (process.platform === 'darwin' ? [] : ['--lowvram']) };
 }
 async function ping(url) {
   try { const r = await fetch(url + '/system_stats', { signal: AbortSignal.timeout(2000) }); return r.ok ? await r.json() : null; } catch { return null; }
@@ -71,15 +74,38 @@ function comfyStart({ detached = false } = {}) {
 function comfyStop() {
   if (child) { child.kill(); child = null; return true; }
   const cfg = comfyConfig();
-  if (!cfg.layout || process.platform !== 'win32') return false;
+  if (!cfg.layout) return false;
+  if (process.platform === 'darwin') {
+    execFile('pkill', ['-f', path.join(cfg.layout.app, 'main.py')]);
+    return true;
+  }
+  if (process.platform !== 'win32') return false;
   // Same rule as the portable build's Durdur.ps1: only python.exe from this install running main.py.
   const py = cfg.layout.python.replace(/'/g, "''");
   execFile('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.ExecutablePath -eq '${py}' -and $_.CommandLine -like '*main.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId }`], { windowsHide: true });
   return true;
 }
 function setComfyPath(p) { if (!comfyLayout(p)) throw new Error('This folder does not contain ComfyUI (main.py not found).'); const s = readSettings(); s.comfyui = { ...(s.comfyui || {}), path: p }; writeSettings(s); }
+const bq = s => String(s).replace(/'/g, "'\\''");
 // One-click install: the official Windows portable build, downloaded and unpacked by Windows tar (bsdtar reads .7z).
 function installScript(target = DEFAULT_INSTALL()) {
+  if (process.platform === 'darwin') {
+    return [
+      `set -euo pipefail`,
+      `dst='${bq(target)}'`,
+      `if [ -f "$dst/main.py" ]; then echo "Updating existing ComfyUI in $dst..."; git -C "$dst" pull; else echo "Cloning ComfyUI into $dst..."; mkdir -p "$(dirname "$dst")"; git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git "$dst"; fi`,
+      `py=""`,
+      `for p in /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 /opt/homebrew/bin/python3 /usr/local/bin/python3.12 /usr/local/bin/python3.11 /usr/local/bin/python3 python3.12 python3.11 python3; do if command -v "$p" >/dev/null 2>&1; then py="$p"; break; fi; done`,
+      `if [ -z "$py" ]; then echo "Python 3 is required (e.g. brew install python@3.12)."; exit 1; fi`,
+      `echo "Creating venv with $py..."`,
+      `"$py" -m venv "$dst/venv"`,
+      `echo "Installing PyTorch and ComfyUI dependencies..."`,
+      `"$dst/venv/bin/python" -m pip install -U pip`,
+      `"$dst/venv/bin/python" -m pip install torch torchvision torchaudio`,
+      `"$dst/venv/bin/python" -m pip install -r "$dst/requirements.txt"`,
+      `echo "ComfyUI installed to $dst"`,
+    ].join('; ');
+  }
   return [
     `$ErrorActionPreference='Stop'; $dst='${target.replace(/'/g, "''")}'; New-Item -ItemType Directory -Force $dst | Out-Null`,
     `$rel=Invoke-RestMethod https://api.github.com/repos/comfyanonymous/ComfyUI/releases/latest`,
@@ -99,7 +125,9 @@ const binDirs = () => [path.join(TOOLS_HOME(), 'bin'), path.join(TOOLS_HOME(), '
 const q = s => s.replace(/'/g, "''");
 const TOOL_INSTALL = {
   // Official release binary, checked against its SHA-256 sidecar.
-  rustxng: () => [
+  rustxng: () => process.platform === 'darwin'
+    ? "set -euo pipefail; echo 'RustXNG has no macOS build yet.'; exit 1"
+    : [
     `$ErrorActionPreference='Stop'; $bin='${q(path.join(TOOLS_HOME(), 'bin'))}'; New-Item -ItemType Directory -Force $bin | Out-Null`,
     `$rel=Invoke-RestMethod https://api.github.com/repos/sahenjp/RustXNG/releases/latest`,
     `$a=$rel.assets | Where-Object name -match 'x86_64-pc-windows-msvc\\.exe$' | Select-Object -First 1; $s=$rel.assets | Where-Object name -eq ($a.name + '.sha256')`,
@@ -109,7 +137,16 @@ const TOOL_INSTALL = {
     `Move-Item $f (Join-Path $bin 'rustxng.exe') -Force; Write-Host 'RustXNG installed, checksum verified.'`,
   ].join('; '),
   // Private virtual environment so the user's Python stays untouched.
-  ddgs: () => [
+  ddgs: () => process.platform === 'darwin'
+    ? [
+      `set -euo pipefail`,
+      `venv='${bq(path.join(TOOLS_HOME(), 'ddgs'))}'`,
+      `echo 'Creating environment...'`,
+      `python3 -m venv "$venv"`,
+      `"$venv/bin/python" -m pip install -U 'ddgs[mcp]'`,
+      `echo 'DDGS installed.'`,
+    ].join('; ')
+    : [
     `$ErrorActionPreference='Stop'; $venv='${q(path.join(TOOLS_HOME(), 'ddgs'))}'`,
     `$py=(Get-Command py -ErrorAction SilentlyContinue).Source; $pyArgs=@('-3'); if (-not $py) { $py=(Get-Command python -ErrorAction Stop).Source; $pyArgs=@() }`,
     `Write-Host 'Creating environment...'; & $py @pyArgs -m venv $venv`,
@@ -125,6 +162,11 @@ function onPath(names) {
 }
 // The installer puts the app under the user's Programs folder and its CLI on PATH.
 function voiceApp() {
+  if (process.platform === 'darwin') {
+    const exe = [readSettings().voicestudio?.exe, '/Applications/VoiceStudio.app', path.join(os.homedir(), 'Applications', 'VoiceStudio.app')].filter(Boolean).find(f => fs.existsSync(f));
+    const cli = onPath(['voicestudio']);
+    return exe || cli ? { exe, cli } : null;
+  }
   const local = process.env.LOCALAPPDATA || '';
   const exe = [readSettings().voicestudio?.exe, path.join(local, 'Programs', 'VoiceStudio', 'VoiceStudio.exe'), path.join(local, 'Programs', 'voicestudio', 'VoiceStudio.exe'), path.join(local, 'VoiceStudio', 'VoiceStudio.exe')].filter(Boolean).find(f => fs.existsSync(f));
   const cli = onPath(process.platform === 'win32' ? ['voicestudio.exe', 'voicestudio.cmd', 'voicestudio.bat'] : ['voicestudio']);
@@ -137,13 +179,48 @@ async function voiceStatus() {
 }
 function voiceStart() {
   const app = voiceApp(); if (!app) throw new Error('VoiceStudio is not installed.');
+  if (process.platform === 'darwin' && app.exe) {
+    spawn('open', ['-a', app.exe], { detached: true, stdio: 'ignore' }).unref();
+    return true;
+  }
   const [cmd, args] = app.exe ? [app.exe, []] : [app.cli, []];
   spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: false, shell: /\.(cmd|bat)$/i.test(cmd) }).unref();
   return true;
 }
-function setVoiceExe(p) { if (!/\.exe$/i.test(p) || !fs.existsSync(p)) throw new Error('Choose VoiceStudio.exe.'); const s = readSettings(); s.voicestudio = { ...(s.voicestudio || {}), exe: p }; writeSettings(s); }
+function setVoiceExe(p) {
+  if (process.platform === 'darwin') {
+    if (!/\.app\/?$/i.test(p) || !fs.existsSync(p)) throw new Error('Choose VoiceStudio.app.');
+    const s = readSettings(); s.voicestudio = { ...(s.voicestudio || {}), exe: p.replace(/\/$/, '') }; writeSettings(s);
+    return;
+  }
+  if (!/\.exe$/i.test(p) || !fs.existsSync(p)) throw new Error('Choose VoiceStudio.exe.'); const s = readSettings(); s.voicestudio = { ...(s.voicestudio || {}), exe: p }; writeSettings(s);
+}
 // Official installer script: picks the right installer, verifies it and opens the setup wizard.
-TOOL_INSTALL.voicestudio = () => `$ErrorActionPreference='Stop'; Write-Host 'Running the official VoiceStudio installer (voicestudio.sh). Finish the setup wizard when it opens.'; irm https://voicestudio.sh/install.ps1 | iex`;
+TOOL_INSTALL.voicestudio = () => process.platform === 'darwin'
+  ? [
+      `set -euo pipefail`,
+      `arch=$(uname -m); if [ "$arch" = "arm64" ]; then arch=arm64; else arch=x64; fi`,
+      `echo "Fetching latest VoiceStudio release..."`,
+      `tag=$(curl -fsSL https://api.github.com/repos/debpalash/VoiceStudio/releases/latest | /usr/bin/python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")`,
+      `ver="\${tag#v}"`,
+      `file="VoiceStudio-\${ver}-mac-\${arch}.zip"`,
+      `tmp=$(mktemp -d)`,
+      `trap 'rm -rf "$tmp"' EXIT`,
+      `echo "Downloading $file ($tag)..."`,
+      `curl -fsSL -o "$tmp/$file" "https://github.com/debpalash/VoiceStudio/releases/download/\${tag}/\${file}"`,
+      `curl -fsSL -o "$tmp/SHA256SUMS.txt" "https://github.com/debpalash/VoiceStudio/releases/download/\${tag}/SHA256SUMS.txt"`,
+      `want=$(grep "  \${file}$" "$tmp/SHA256SUMS.txt" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')`,
+      `if [ -z "$want" ]; then echo "Checksum entry for $file not found."; exit 1; fi`,
+      `got=$(shasum -a 256 "$tmp/$file" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')`,
+      `if [ "$want" != "$got" ]; then rm -rf "$tmp"; echo "Checksum mismatch, download removed."; exit 1; fi`,
+      `echo "Checksum verified. Installing to ~/Applications..."`,
+      `mkdir -p "$HOME/Applications"`,
+      `rm -rf "$HOME/Applications/VoiceStudio.app"`,
+      `ditto -x -k "$tmp/$file" "$HOME/Applications"`,
+      `xattr -dr com.apple.quarantine "$HOME/Applications/VoiceStudio.app" || true`,
+      `echo "VoiceStudio installed to $HOME/Applications/VoiceStudio.app. Done."`,
+    ].join('; ')
+  : `$ErrorActionPreference='Stop'; Write-Host 'Running the official VoiceStudio installer (voicestudio.sh). Finish the setup wizard when it opens.'; irm https://voicestudio.sh/install.ps1 | iex`;
 
 // Voice typing: whisper.cpp engine + large-v3-turbo model (electron/whisper.cjs pins versions and checksums).
 TOOL_INSTALL.blender = () => require('./blender.cjs').installScript();
@@ -154,23 +231,31 @@ TOOL_INSTALL.whisper =() => require('./whisper.cjs').installScript();
 const comfyManaged = () => { const l = comfyConfig().layout; return !!l && path.resolve(l.root).toLowerCase() === path.resolve(DEFAULT_INSTALL()).toLowerCase(); };
 function voiceUninstaller() {
   const a = voiceApp(); if (!a?.exe) return null;
+  if (process.platform === 'darwin') return a.exe;
   const d = path.dirname(a.exe);
   try { const f = fs.readdirSync(d).find(n => /^(uninstall.*|unins\d*)\.exe$/i.test(n)); return f ? path.join(d, f) : null; } catch { return null; }
 }
-const removePath = (p, label) => `$ErrorActionPreference='Stop'; $d='${q(p)}'; if (Test-Path $d) { Write-Host 'Removing' $d; Remove-Item $d -Recurse -Force; Write-Host '${label} removed.' } else { Write-Host '${label} was already removed.' }`;
+const removePath = (p, label) => process.platform === 'darwin'
+  ? `set -euo pipefail; d='${bq(p)}'; if [ -e "$d" ]; then echo "Removing $d"; rm -rf "$d"; echo '${bq(label)} removed.'; else echo '${bq(label)} was already removed.'; fi`
+  : `$ErrorActionPreference='Stop'; $d='${q(p)}'; if (Test-Path $d) { Write-Host 'Removing' $d; Remove-Item $d -Recurse -Force; Write-Host '${label} removed.' } else { Write-Host '${label} was already removed.' }`;
 const TOOL_UNINSTALL = {
   rustxng: () => removePath(path.join(binDirs()[0], process.platform === 'win32' ? 'rustxng.exe' : 'rustxng'), 'RustXNG'),
   ddgs: () => removePath(path.join(TOOLS_HOME(), 'ddgs'), 'DDGS'),
-  whisper: () => { const w = require('./whisper.cjs'); w.stop(); return 'Start-Sleep -Seconds 1; ' + removePath(w.HOME(), 'Voice typing'); },
+  whisper: () => { const w = require('./whisper.cjs'); w.stop(); return (process.platform === 'darwin' ? 'sleep 1; ' : 'Start-Sleep -Seconds 1; ') + removePath(w.HOME(), 'Voice typing'); },
   blender: () => require('./blender.cjs').uninstallScript(),
   comfyui: () => {
     if (!comfyManaged()) throw new Error('This ComfyUI was not installed by Dispatch, so Dispatch leaves its files alone.');
     const root = comfyConfig().layout.root; comfyStop();
     // Give python a moment to exit and release its files.
-    return 'Start-Sleep -Seconds 3; ' + removePath(root, 'ComfyUI');
+    return (process.platform === 'darwin' ? 'sleep 3; ' : 'Start-Sleep -Seconds 3; ') + removePath(root, 'ComfyUI');
   },
   voicestudio: () => {
-    const u = voiceUninstaller(); if (!u) throw new Error('VoiceStudio uninstaller not found. Remove it from Windows Settings, Apps.');
+    const u = voiceUninstaller();
+    if (process.platform === 'darwin') {
+      if (!u) throw new Error('VoiceStudio.app not found.');
+      return `set -euo pipefail; echo 'Removing ${bq(u)}...'; rm -rf '${bq(u)}'; echo 'VoiceStudio removed.'`;
+    }
+    if (!u) throw new Error('VoiceStudio uninstaller not found. Remove it from Windows Settings, Apps.');
     return `$ErrorActionPreference='Stop'; Write-Host 'Running the VoiceStudio uninstaller. Finish it in its window.'; Start-Process -FilePath '${q(u)}' -Wait; Write-Host 'Done.'`;
   },
 };

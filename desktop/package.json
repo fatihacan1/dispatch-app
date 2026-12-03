@@ -1,6 +1,6 @@
 {
   "name": "dispatch-desktop",
-  "version": "0.1.65",
+  "version": "0.1.66",
   "private": true,
   "main": "electron/main.cjs",
   "scripts": {
@@ -104,8 +104,13 @@
         {
           "target": "dmg",
           "arch": [
-            "arm64",
-            "x64"
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
           ]
         }
       ],

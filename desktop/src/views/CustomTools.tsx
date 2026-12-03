@@ -7,6 +7,7 @@ import { getLang } from "../lib/i18n";
 
 type Draft = { id?: string; name: string; command: string; cwd: string; note: string; page?: string; autostart: boolean; agents: boolean };
 const EMPTY: Draft = { name: "", command: "", cwd: "", note: "", page: "", autostart: false, agents: true };
+const MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const clean = (e: unknown) => String(e).replace(/^Error:\s*(Error invoking remote method '[^']+':\s*)?(Error:\s*)?/, "");
 
 export function useCustomTools() {
@@ -51,7 +52,7 @@ export function CustomToolForm({ open, draft, setDraft, close, saved }: { open: 
           </label>
           <label className="wide">Note for the agents
             <textarea aria-label="Note for the agents" rows={4} value={draft.note} onChange={e => set({ note: e.target.value })}
-              placeholder={"What it does and how to use it. For example: Image and video API at http://127.0.0.1:3210. Read GET /help first. Send Authorization: Bearer <token>; the token is in C:\\tools\\image-api\\data\\settings.json."} />
+              placeholder={`What it does and how to use it. For example: Image and video API at http://127.0.0.1:3210. Read GET /help first. Send Authorization: Bearer <token>; the token is in ${MAC ? "~/tools/image-api/data/settings.json" : "C:\\tools\\image-api\\data\\settings.json"}.`} />
           </label>
         </div>
         <div className="custom-tool-checks">
