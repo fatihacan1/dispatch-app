@@ -11,6 +11,8 @@ const SKIP_WALK = new Set(['.git', 'node_modules', 'dist', 'build', 'out', 'rele
 // .dispatch: watching it held its folders open on Windows, so deleting an old chat failed (EPERM) and builds could
 // not move their .asar. Build output folders are skipped for the same reason.
 const WATCH_SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'target', '.next', '.dispatch', '.myarmy', 'win-unpacked', 'win-unpacked.tmp']);
+// Generated trees nobody edits in the Files panel: watching them file by file costs thousands of descriptors.
+const WATCH_SKIP_MAC = new Set([...WATCH_SKIP, 'Pods', 'DerivedData', '.expo', 'build', 'dist', 'release']);
 const MAX_READ = 5 << 20;
 const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
 const git = (cwd, args, input) => new Promise(resolve => {
@@ -118,20 +120,40 @@ const watchers = new Map();
 function watch(ws, send, key = 'default') {
   unwatch(key);
   if (!ws) return;
-  const w = { watcher: chokidar.watch(ws, {
-    ignoreInitial: true, depth: 12, followSymlinks: false,
-    ignored: p => WATCH_SKIP.has(path.basename(p)),
-    awaitWriteFinish: { stabilityThreshold: 150, pollInterval: 50 },
-  }), pending: new Map(), timer: null };
+  const w = { watcher: null, pending: new Map(), timer: null };
   watchers.set(key, w);
   const push = kind => p => {
     w.pending.set(norm(path.relative(ws, p)), kind);
     clearTimeout(w.timer);
     w.timer = setTimeout(() => { const batch = [...w.pending].map(([file, k]) => ({ path: file, kind: k })); w.pending = new Map(); send(batch); }, 120);
   };
+  // macOS: chokidar watches every file with its own descriptor (kqueue). A workspace with an iOS Pods tree or a
+  // built .app held 14,000+ open files, and child_process.spawn then failed with EBADF ("send" to the boss broke).
+  // One recursive FSEvents watch uses a single descriptor.
+  if (process.platform === 'darwin') {
+    try {
+      const watcher = fs.watch(ws, { recursive: true }, (type, name) => {
+        if (!name) return;
+        const rel = String(name);
+        if (rel.split(/[\\/]/).some(x => WATCH_SKIP_MAC.has(x))) return;
+        const full = path.join(ws, rel);
+        fs.stat(full, (err, st) => push(err ? 'unlink' : type === 'rename' ? (st.isDirectory() ? 'addDir' : 'add') : 'change')(full));
+      });
+      watcher.on('error', () => {});
+      w.watcher = { close: async () => watcher.close() };
+      return;
+    } catch {}
+  }
+  w.watcher = chokidar.watch(ws, {
+    ignoreInitial: true, depth: 12, followSymlinks: false,
+    ignored: p => WATCH_SKIP.has(path.basename(p)),
+    awaitWriteFinish: { stabilityThreshold: 150, pollInterval: 50 },
+  });
   for (const kind of ['add', 'change', 'unlink', 'addDir', 'unlinkDir']) w.watcher.on(kind, push(kind));
   w.watcher.on('error', () => {});
 }
 function unwatch(key = 'default') { const w = watchers.get(key); if (!w) return; void w.watcher.close(); clearTimeout(w.timer); watchers.delete(key); }
 
-module.exports = { list, read, write, head, all, search, watch, unwatch, resolve };
+function unwatchAll() { for (const key of [...watchers.keys()]) unwatch(key); }
+
+module.exports = { list, read, write, head, all, search, watch, unwatch, unwatchAll, resolve };

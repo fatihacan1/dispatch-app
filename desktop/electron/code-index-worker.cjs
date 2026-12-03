@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 const http = require('node:http');
 const root = workerData.root, dir = workerData.dir, token = workerData.token;
 const extensions = { '.ts':'typescript', '.tsx':'tsx', '.js':'javascript', '.jsx':'javascript', '.cjs':'javascript', '.mjs':'javascript', '.go':'go', '.py':'python', '.rs':'rust', '.java':'java', '.c':'c', '.h':'c', '.cpp':'cpp', '.cc':'cpp', '.hpp':'cpp', '.cs':'c_sharp' };
-const skipped = new Set(['.git','.dispatch','.myarmy','node_modules','vendor','dist','build','coverage','.next','.venv','venv','target','__pycache__']);
+const skipped = new Set(['.git','.dispatch','.myarmy','node_modules','vendor','dist','build','coverage','.next','.venv','venv','target','__pycache__','Pods','DerivedData','.expo','release','out']);
 const types = { function_declaration:'function', function_definition:'function', method_definition:'method', method_declaration:'method', fn_item:'function', class_declaration:'class', class_definition:'class', struct_item:'class', type_spec:'type', interface_declaration:'interface', trait_item:'interface', type_alias_declaration:'type', arrow_function:'function' };
 fs.mkdirSync(dir,{recursive:true});
 const db = new DatabaseSync(path.join(dir,'symbols.sqlite'));

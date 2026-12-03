@@ -519,9 +519,24 @@ function feedback(msg, text) {
 }
 // The text goes through standard input: as an argument, one that starts with "-" was read as a flag, and a very long
 // one did not fit on a Windows command line.
-function sendMessage(to, text, from = 'you', replyTo = '') {
+// Too many open descriptors make every child_process.spawn fail (EBADF/EMFILE): sending, agents and git all stop.
+// Watch the count; past the limit drop the Files panel watchers (the usual cause) and tell the user once.
+const FD_LIMIT = 4000;
+let fdWarned = false;
+function openFds() { try { return fs.readdirSync(process.platform === 'darwin' ? '/dev/fd' : '/proc/self/fd').length; } catch { return 0; } }
+if (process.platform !== 'win32') setInterval(() => {
+  const n = openFds();
+  if (n < FD_LIMIT) { fdWarned = false; return; }
+  filesLib.unwatchAll();
+  if (!fdWarned) { fdWarned = true; console.error(`[dispatch] ${n} open files: Files panel watching paused`); notify('send-error', `Dispatch had ${n} open files; live file watching in the Files panel is paused to keep it responsive.`); }
+}, 20000).unref();
+const spawnRetry = e => /EBADF|EMFILE|ENFILE|EAGAIN/.test(String(e?.code || e?.message || ''));
+function sendMessage(to, text, from = 'you', replyTo = '', attempt = 0) {
   return new Promise((resolve, reject) => {
-    const child = execFile(bin(), replyTo ? ['reply', '--from', from, '--to', to, '--reply-to', replyTo, '--stdin'] : ['send', '--from', from, '--to', to, '--stdin'], { cwd: workspace, env: { ...process.env, DISPATCH_HOME: path.join(workspace, '.dispatch'), MYARMY_HOME: path.join(workspace, '.dispatch') } }, (error, _stdout, stderr) => error ? reject(new Error(`dispatch send failed: ${stderr.trim() || error.message}`)) : resolve(true));
+    const retry = e => { if (attempt < 2 && spawnRetry(e)) { filesLib.unwatchAll(); setTimeout(() => sendMessage(to, text, from, replyTo, attempt + 1).then(resolve, reject), 300); return true; } return false; };
+    let child;
+    try { child = execFile(bin(), replyTo ? ['reply', '--from', from, '--to', to, '--reply-to', replyTo, '--stdin'] : ['send', '--from', from, '--to', to, '--stdin'], { cwd: workspace, env: { ...process.env, DISPATCH_HOME: path.join(workspace, '.dispatch'), MYARMY_HOME: path.join(workspace, '.dispatch') } }, (error, _stdout, stderr) => { if (!error) return resolve(true); if (!retry(error)) reject(new Error(`dispatch send failed: ${stderr.trim() || error.message}`)); });
+    } catch (e) { if (!retry(e)) reject(e); return; }
     child.stdin.on('error', () => {}); child.stdin.end(String(text));
   });
 }
@@ -708,7 +723,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   const resolved = demo ? null : resolveCommand(command);
   const accountEnv = account ? accountsLib.envFor(provider, account) : {};
   if (!demo && provider === 'antigravity') ensureBrowserDaemon(name);
-  const terminal = demo ? createDemoTerminal(name, workspace, bin()) : pty.spawn(resolved.file, [...resolved.args, ...args], { name: 'xterm-256color', cols: 100, rows: 30, cwd: workspace, env: { ...process.env, ...accountEnv, ...mcpConfig.env, ...geminiEnv, ...(memoryOn && provider === 'claude' && mem.settings().disableProviderMemory ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}), DISPATCH_INDEX_INFO: codeIndexInfo || '', DISPATCH_AGENT: name, MYARMY_AGENT: name, ...browserEnv(name, provider), AGENT_BROWSER_MAX_OUTPUT: process.env.AGENT_BROWSER_MAX_OUTPUT || '16000', DISPATCH_HOME: path.join(workspace, '.dispatch'), MYARMY_HOME: path.join(workspace, '.dispatch'), PATH: `${path.dirname(bin())}${path.delimiter}${process.env.PATH}` } });
+  const terminal = demo ? createDemoTerminal(name, workspace, bin()) : pty.spawn(resolved.file, [...resolved.args, ...args], { name: 'xterm-256color', cols: 100, rows: 30, cwd: workspace, env: { ...process.env, ...accountEnv, ...mcpConfig.env, ...geminiEnv, ...(memoryOn && provider === 'claude' && mem.settings().disableProviderMemory ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}), ...(provider === 'claude' ? { CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' } : {}), DISPATCH_INDEX_INFO: codeIndexInfo || '', DISPATCH_AGENT: name, MYARMY_AGENT: name, ...browserEnv(name, provider), AGENT_BROWSER_MAX_OUTPUT: process.env.AGENT_BROWSER_MAX_OUTPUT || '16000', DISPATCH_HOME: path.join(workspace, '.dispatch'), MYARMY_HOME: path.join(workspace, '.dispatch'), PATH: `${path.dirname(bin())}${path.delimiter}${process.env.PATH}` } });
   const agent = { terminal, queue: [], output: '', lastOutput: Date.now(), atPrompt: false, template, session, enlistedBy, command, args, prompt, tracksTurns: direct, accountId: account?.id || null, accountDir: account?.dir || null, startedAt: Date.now(), view: screenLib.create(100, 30, demo), ...(localProvider ? { localModel: localConfig.model } : {}) }; processes.set(name, agent);
   // Antigravity loads and signs in first: the chat says "Starting", not "Working".
   if (provider === 'antigravity' && !demo) { agent.starting = true; notify('starting', { name, on: true }); }
