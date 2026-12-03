@@ -76,9 +76,13 @@ setInterval(() => { if (!tabs.length) return; const s = JSON.stringify(tabsState
 // translucent panels. Without a material the renderer falls back to an opaque tint (data-material is absent).
 let materialOn = false;
 // Window colour behind the page before it paints: Courier (the default) is true black.
+const initialTheme = () => { const u = readUi(); return !u.themeMigrated && (!u.theme || u.theme === 'dark') ? 'courier' : (u.theme || 'courier'); };
+let windowTheme = null;
+const isCourier = () => (windowTheme ??= initialTheme()) === 'courier';
 function windowBg(id) { return id === 'light' ? '#f4f4f2' : id === 'dark' || id === 'frosted' ? '#0d0e10' : '#000000'; }
 function setWindowTheme(id) {
   if (!win || win.isDestroyed()) return;
+  windowTheme = id || initialTheme();
   const frosted = id === 'frosted';
   let ok = false;
   try {
@@ -91,15 +95,17 @@ function setWindowTheme(id) {
   const bg = ok ? '#00000000' : windowBg(id);
   try { win.setBackgroundColor(bg); } catch {}
   for (const t of tabs) try { t.view.setBackgroundColor(bg); } catch {}
-  if (process.platform !== 'darwin') try { win.setTitleBarOverlay({ color: ok ? '#00000000' : light ? '#ffffff' : '#131417', symbolColor: light ? '#55585f' : '#a3a6ad', height: barHeight() }); } catch {}
+  if (process.platform === 'darwin') placeButtons();
+  else try { win.setTitleBarOverlay({ color: ok ? '#00000000' : light ? '#ffffff' : '#131417', symbolColor: light ? '#55585f' : '#a3a6ad', height: barHeight() }); } catch {}
   broadcast('material', ok);
 }
 // ── Zoom: the whole window, every tab, like VS Code. Kept in ui.json. The title bar buttons follow the bar's height. ──
 const ZOOMS = [0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.5, 1.75, 2];
 let zoom = null;
 const zoomNow = () => zoom ??= ZOOMS.includes(readUi().zoom) ? readUi().zoom : 1;
+const topbarHeight = () => isCourier() ? 56 : 44;
 const barHeight = () => Math.round(44 * zoomNow()) - 1;
-const placeButtons = () => { if (process.platform === 'darwin') try { win.setWindowButtonPosition({ x: 14, y: Math.max(4, Math.round((44 * zoomNow() - 12) / 2)) }); } catch {} };
+const placeButtons = () => { if (process.platform === 'darwin' && win && !win.isDestroyed()) try { win.setWindowButtonPosition({ x: isCourier() ? 16 : 14, y: Math.max(4, Math.round((topbarHeight() * zoomNow() - 12) / 2)) }); } catch {} };
 function setZoom(next) {
   if (next === zoomNow()) return next;
   zoom = next;
@@ -481,11 +487,11 @@ app.whenReady().then(() => {
   storage.migrate(process.env.DISPATCH_HOME || os.homedir());
   // DISPATCH_TEST_HIDDEN: e2e runs never show a window or take focus from what the user is doing.
   const hidden = !!process.env.DISPATCH_TEST_HIDDEN;
-  win = new BaseWindow({ show: !hidden, focusable: !hidden, title: 'Dispatch', icon: iconPath(), width: 1280, height: 800, minWidth: 800, minHeight: 560, backgroundColor: '#0d0e10', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden', ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 16 } } : { titleBarOverlay: { color: '#131417', symbolColor: '#a3a6ad', height: 43 } }) });
+  win = new BaseWindow({ show: !hidden, focusable: !hidden, title: 'Dispatch', icon: iconPath(), width: 1280, height: 800, minWidth: 800, minHeight: 560, backgroundColor: '#0d0e10', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden', ...(process.platform === 'darwin' ? { trafficLightPosition: { x: isCourier() ? 16 : 14, y: Math.max(4, Math.round((topbarHeight() * zoomNow() - 12) / 2)) } } : { titleBarOverlay: { color: '#131417', symbolColor: '#a3a6ad', height: 43 } }) });
   win.on('resize', layout); win.on('move', windowMoves);
   setWindowTheme(readUi().theme); placeButtons();
   win.on('enter-full-screen', () => broadcast('window-fullscreen', true));
-  win.on('leave-full-screen', () => broadcast('window-fullscreen', false));
+  win.on('leave-full-screen', () => { placeButtons(); broadcast('window-fullscreen', false); });
   win.on('focus', () => updater.focus());
   // The close button keeps Dispatch (and its agents) running in the tray; Quit in the tray menu ends it.
   win.on('close', e => { if (!quitting && tray && !process.env.DISPATCH_TEST_HOME) { e.preventDefault(); win.hide(); } });

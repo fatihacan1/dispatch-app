@@ -16,6 +16,9 @@
 :root[data-theme="courier"] .topbar { border-bottom: 0; background: transparent; padding: 0 0 0 4px; gap: 12px; }
 /* Windows draws its min / max / close buttons over the top right: keep Search clear of them */
 :root[data-theme="courier"].os-win .topbar, :root[data-theme="courier"] .os-win .topbar { padding-right: calc(150px / var(--zoom, 1)); }
+/* macOS places the window buttons on the top left: keep the brand clear of them (unless fullscreen, where they hide) */
+:root[data-theme="courier"].os-mac .topbar, :root[data-theme="courier"] .os-mac .topbar { padding-left: max(4px, calc(84px / var(--zoom, 1) - var(--gutter))); }
+:root[data-theme="courier"].os-mac.mac-fs .topbar, :root[data-theme="courier"] .os-mac.mac-fs .topbar { padding-left: 4px; }
 :root[data-theme="courier"] .brand strong { font: 700 20px/1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; }
 :root[data-theme="courier"] .brand img { width: 24px; height: 24px; border-radius: 7px; }
 :root[data-theme="courier"] .search-trigger { width: 240px; height: 34px; border: 0; border-radius: 999px; background: var(--surface); }
