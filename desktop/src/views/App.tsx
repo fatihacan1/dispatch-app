@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 const Office = lazy(() => import("../office/Office").then(m => ({ default: m.Office })));
 const IdePanel = lazy(() => import("../ide/IdePanel"));
 import type { OpenRequest } from "../ide/IdePanel";
@@ -27,6 +27,7 @@ import { ToolPage, useCustomTools } from "./CustomTools";
 import { ArrowDownIcon } from "@heroicons/react/20/solid";
 import { Skills } from "./Skills";
 import { Share } from "./Share";
+import { MoveSettings } from "./Move";
 import { Connectors } from "./Connectors";
 import { Schedules } from "../components/Schedules";
 import { UsageSwitch } from "../components/Usage";
@@ -43,7 +44,7 @@ import { Memory, MemorySettings } from "./Memory";
 import { MemoryBubble } from "../components/MemoryBubble";
 import { Tasks, needsLook } from "./Tasks";
 import type { TaskCard } from "../lib/types";
-import { RemoteRailButton, RemoteSettings } from "./Remote";
+import { RemoteBadge, RemoteRailButton, RemoteSettings } from "./Remote";
 import { Servers, RailServers, ServerApprovals } from "./Servers";import { Markdown, firstSentence } from "../components/Markdown";
 import { Sidebar, type AgentInfo } from "./Sidebar";
 import { providers, labels } from "../lib/data";
@@ -311,6 +312,10 @@ export function App() {
   const [brainTab, setBrainTab] = useState<"templates" | "skills" | "memory">("templates");
   const [providerFocus, setProviderFocus] = useState("");
   const [packFile, setPackFile] = useState<string | null>(null);
+  const [moveFile, setMoveFile] = useState<string | null>(null);
+  const clearMoveFile = useCallback(() => setMoveFile(null), []);
+  // After a settings import the page reloads into Settings, where the setup list opens.
+  useEffect(() => { if (sessionStorage.getItem("dispatch.afterImport")) setView("settings"); }, []);
   // A .dispatch file opened from the OS (double-click, or dropped onto the app icon) goes to Share > Import.
   useEffect(() => {
     const show = (file: string | null) => { if (file) { setPackFile(file); setView("share"); } };
@@ -1037,7 +1042,8 @@ export function App() {
       {tabEnter > 0 && <span key={tabEnter} className="tab-flash" aria-hidden="true" />}
       <header className="topbar">
         <div className="brand"><img src="./logo-dispatch.png" alt="" /><strong>Dispatch</strong></div>
-        <ProjectTabs recent={workspaces} onError={setError} />
+        <ProjectTabs recent={workspaces} onError={setError} remoteWorkspace={window.army.remote?.state().target ? workspace : ""} />
+        <RemoteBadge />
         <span className="grow" />
         {/* The team panel already shows who is on the team; the top bar only speaks up when someone needs you. */}
         {needs > 0 && <div className="live" role="status">
@@ -1152,7 +1158,7 @@ export function App() {
             </>
           ) : view === "servers" ? <Servers focus={serverFocus} />
           : view.startsWith("tool:") && toolPages.some(t => "tool:" + t.id === view) ? <ToolPage tool={toolPages.find(t => "tool:" + t.id === view)!} />
-          : view === "share" ? <Share workspace={workspace} openFile={packFile} clearFile={() => setPackFile(null)} openWorkspace={target => openWorkspace(target)} />
+          : view === "share" ? <Share workspace={workspace} openFile={packFile} clearFile={() => setPackFile(null)} openWorkspace={target => openWorkspace(target)} openSettingsFile={file => { setMoveFile(file); setView("settings"); }} />
           : view === "brain" ? (
             <>
               <PageSwitch label="Brain section" value={brainTab} onChange={setBrainTab} options={[["templates", "Templates"], ["skills", "Skills"], ["memory", "Memory"]]} />
@@ -1187,6 +1193,7 @@ export function App() {
                   <input type="checkbox" aria-label="Button to hide the file tree" checked={!!prefs.ideTreeToggle} onChange={e => setPref({ ideTreeToggle: e.target.checked })} /></label>
               </section>
               <RemoteSettings />
+              <MoveSettings openFile={moveFile} clearFile={clearMoveFile} openProvider={id => { setProviderFocus(id); setView("providers"); }} openTools={() => setView("tools")} />
               <VoiceSettings openTools={() => setView("tools")} />
               <MemorySettings open={() => go("memory")} />
               <TerminalSettings workspace={workspace} />

@@ -996,6 +996,17 @@ html.overlay-window, html.overlay-window body, html.overlay-window #root { backg
 .mem-table tr.mem-failed td.mem-detail { color: var(--danger); }
 .mem-index { margin: 10px 0 0; padding: 14px 16px; background: var(--surface); border: var(--border); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .setting-note { color: var(--text-3); font-size: var(--text-sm); margin: 0 0 4px; }
+.move-list { display: flex; flex-direction: column; gap: 4px; }
+.move-list h3.label { margin: 14px 0 2px; }
+.move-list h3.label:first-child { margin-top: 0; }
+.move-warn { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: var(--text-sm); display: flex; flex-direction: column; gap: 6px; }
+.move-warn ul { margin: 0; padding-left: 18px; color: var(--text-2); }
+.move-warn > span { color: var(--text-3); }
+.move-actions { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
+.move-actions .setting-note { margin: 0; }
+.move-repos small { color: var(--text-3); font-weight: 400; }
+.move-list .setting-row p.error { color: var(--danger, var(--text-2)); }
+.move-list .setting-row code { font-family: var(--font-mono); font-size: var(--text-xs, 12px); overflow-wrap: anywhere; }
 .mem-budget { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
 .mem-budget input { width: 90px; }
 label.setting-row { cursor: pointer; }
@@ -1699,3 +1710,7 @@ button.recipient[aria-expanded="true"] svg { transform: rotate(180deg); }
 .mem-cand-head small { color: var(--text-3); font-size: var(--text-xs); white-space: nowrap; }
 .mem-cand .mb-lines { max-height: none; }
 .mem-cand-actions { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* Top bar label while this window works on another computer */
+.remote-badge { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 11px 0 9px; margin-left: 8px; border-radius: 999px; background: var(--raised, #1a1c20); box-shadow: inset 0 0 0 1px var(--line, #26282d); color: var(--text, #ebecee); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.remote-badge svg { width: 14px; height: 14px; color: var(--focus); }

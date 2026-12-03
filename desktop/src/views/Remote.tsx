@@ -58,6 +58,13 @@ export function RemoteRailButton() {
   }}><SignalIcon aria-hidden="true" /><span>{name.length > 8 ? name.slice(0, 7) + "…" : name}</span></button>;
 }
 
+/** Top bar label while connected, so it is always clear which computer this window works on. */
+export function RemoteBadge() {
+  const s = useRemoteState();
+  if (!s.target) return null;
+  return <span className="remote-badge" title={`Agents, files and tools run on ${s.target.name} (${s.target.hosts[0]})`}><SignalIcon aria-hidden="true" />On {s.target.name}</span>;
+}
+
 /** Settings > Other computers: share this one, or connect to one that is shared. */
 export function RemoteSettings() {
   const [st, setSt] = useState<RemoteStatus | null>(null);
@@ -100,33 +107,42 @@ function RemotePicker() {
   const [pick, setPick] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
-  useEffect(() => remote().onDialog(r => { setReq(r); setPick(""); setError(""); const d = r.options.defaultPath || ""; setName(r.mode === "save" ? d.split(/[\\/]/).pop() || "" : ""); void go(r.mode === "save" ? undefined : d || undefined); }), []);
-  const go = async (path?: string) => { try { setDir(await remote().list(path)); setPick(""); setError(""); } catch (e) { setError(errText(e)); if (path) setDir(await remote().list().catch(() => null)); } };
+  const [copied, setCopied] = useState(false);
+  useEffect(() => remote().onDialog(r => { setReq(r); setError(""); setCopied(false); const d = r.options.defaultPath || ""; setName(r.mode === "save" ? d.split(/[\\/]/).pop() || "" : ""); void go(r.mode === "save" ? undefined : d || undefined, r.mode === "browse" ? r.options.select || "" : ""); }), []);
+  const go = async (path?: string, select = "") => { try { setDir(await remote().list(path)); setPick(select); setError(""); } catch (e) { setError(errText(e)); if (path) setDir(await remote().list().catch(() => null)); } };
   if (!req) return null;
   const props = req.options.properties || [];
   const wantDir = req.mode === "open" && props.includes("openDirectory");
   const exts = (req.options.filters || []).flatMap(f => f.extensions).filter(x => x !== "*");
   const fits = (n: string) => !exts.length || exts.some(x => n.toLowerCase().endsWith("." + x.toLowerCase()));
-  const close = (result: { canceled: boolean; filePaths?: string[]; filePath?: string }) => { void remote().answerDialog(req.id, result); setReq(null); };
+  const browse = req.mode === "browse";
+  // browse: "Show in folder" / "Open" asked on the other computer; nothing to answer, it only shows where the file is
+  const close = (result: { canceled: boolean; filePaths?: string[]; filePath?: string }) => { if (!browse) void remote().answerDialog(req.id, result); setReq(null); };
   const join = (n: string) => dir!.path.replace(/[\\/]$/, "") + dir!.sep + n;
   const chosen = req.mode === "save" ? (name.trim() && dir ? join(name.trim()) : "") : wantDir ? (pick ? join(pick) : dir?.path || "") : pick ? join(pick) : "";
   const done = () => { if (!chosen) return; close(req.mode === "save" ? { canceled: false, filePath: chosen } : { canceled: false, filePaths: [chosen] }); };
-  const entries = (dir?.entries || []).filter(e => e.dir || (!wantDir && fits(e.name)));
-  return <Dialog title={req.options.title || (wantDir ? "Choose a folder" : req.mode === "save" ? "Save as" : "Choose a file")} size="md" description={`On ${remote().state().target?.name || "the other computer"}`} onClose={() => close({ canceled: true, filePaths: [] })} footer={<>
-    <Button className="ghost" onClick={() => close({ canceled: true, filePaths: [] })}>Cancel</Button>
-    <Button className="primary" disabled={!chosen} onClick={done}>{req.mode === "save" ? "Save" : wantDir ? (pick ? `Open ${pick}` : "Choose this folder") : "Open"}</Button>
+  const entries = (dir?.entries || []).filter(e => browse || e.dir || (!wantDir && fits(e.name)));
+  const copyPath = () => { const p = pick ? join(pick) : dir?.path || ""; if (!p) return; void navigator.clipboard.writeText(p); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  return <Dialog title={req.options.title || (browse ? (dir?.path.split(/[\\/]/).filter(Boolean).pop() || "Folder") : wantDir ? "Choose a folder" : req.mode === "save" ? "Save as" : "Choose a file")} size="md" description={`On ${remote().state().target?.name || "the other computer"}`} onClose={() => close({ canceled: true, filePaths: [] })} footer={<>
+    {browse ? <>
+      <Button className="ghost" onClick={copyPath}>{copied ? "Copied" : pick ? "Copy path" : "Copy folder path"}</Button>
+      <Button className="primary" onClick={() => setReq(null)}>Close</Button>
+    </> : <>
+      <Button className="ghost" onClick={() => close({ canceled: true, filePaths: [] })}>Cancel</Button>
+      <Button className="primary" disabled={!chosen} onClick={done}>{req.mode === "save" ? "Save" : wantDir ? (pick ? `Open ${pick}` : "Choose this folder") : "Open"}</Button>
+    </>}
   </>}>
     <div className="remote-picker">
       <div className="remote-path"><button type="button" className="icon-button" aria-label="Up one folder" title="Up one folder" disabled={!dir?.parent} onClick={() => void go(dir!.parent!)}><ArrowUturnLeftIcon /></button><code title={dir?.path}>{dir?.path || "…"}</code><Button className="ghost" onClick={() => void go(dir?.home)}>Home</Button></div>
       <div className="rows remote-entries" role="listbox" aria-label="Files">
         {entries.length === 0 && <p className="empty-line">{wantDir ? "No folders here." : "Nothing here."}</p>}
         {entries.map(e => <button type="button" role="option" aria-selected={pick === e.name} key={e.name} className={"list-row" + (pick === e.name ? " selected" : "")}
-          onClick={() => setPick(e.name)} onDoubleClick={() => { if (e.dir) void go(join(e.name)); else { setPick(e.name); close({ canceled: false, filePaths: [join(e.name)] }); } }}>
+          onClick={() => setPick(e.name)} onDoubleClick={() => { if (e.dir) void go(join(e.name)); else if (browse) setPick(e.name); else { setPick(e.name); close({ canceled: false, filePaths: [join(e.name)] }); } }}>
           <FileIcon name={e.name} dir={e.dir} className="row-glyph" /><span className="row-text"><b>{e.name}</b></span></button>)}
       </div>
       {req.mode === "save" && <label className="field">File name<input value={name} onChange={e => setName(e.target.value)} /></label>}
       {error && <p className="setting-note error" role="alert">{error}</p>}
-      <p className="setting-note">Double-click a folder to open it.</p>
+      <p className="setting-note">{browse ? "These files are on the other computer. Double-click a folder to open it." : "Double-click a folder to open it."}</p>
     </div>
   </Dialog>;
 }

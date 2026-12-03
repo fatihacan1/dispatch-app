@@ -135,7 +135,7 @@ function Export() {
   </>;
 }
 
-function Import({ workspace, openFile, clearFile, openWorkspace }: { workspace: string; openFile: string | null; clearFile: () => void; openWorkspace: (t: string) => Promise<void> }) {
+function Import({ workspace, openFile, clearFile, openWorkspace, openSettingsFile }: { workspace: string; openFile: string | null; clearFile: () => void; openWorkspace: (t: string) => Promise<void>; openSettingsFile: (file: string) => void }) {
   const [pack, setPack] = useState<Opened | null>(null);
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const [memory, setMemory] = useState<Record<string, string>>({});
@@ -148,11 +148,13 @@ function Import({ workspace, openFile, clearFile, openWorkspace }: { workspace: 
   const [error, setError] = useState("");
   const [result, setResult] = useState<any>(null);
   const [over, setOver] = useState(false);
-  const show = useCallback((p: Opened | null) => {
+  const show = useCallback((p: Opened | { settingsFile: string } | null) => {
     if (!p) return;
+    // A settings file (Move to another computer) is imported from Settings.
+    if ("settingsFile" in p) { openSettingsFile(p.settingsFile); return; }
     setPack(p); setSkip(new Set()); setResult(null); setError("");
     setMemory(Object.fromEntries(Object.keys(p.memory).map(k => [k, k === "project" ? "project" : ""])));
-  }, []);
+  }, [openSettingsFile]);
   useEffect(() => { if (openFile) { army().packs.open(openFile).then(show).catch((e: unknown) => setError(clean(e))); clearFile(); } }, [openFile, show, clearFile]);
   const choose = async () => { setError(""); try { show(await army().packs.choose()); } catch (e) { setError(clean(e)); } };
   const close = () => { if (pack) void army().packs.discard(pack.id); setPack(null); };
@@ -238,7 +240,7 @@ function Import({ workspace, openFile, clearFile, openWorkspace }: { workspace: 
 }
 
 /** Share a trained workspace as a .dispatch pack, or bring one in. */
-export function Share({ workspace, openFile, clearFile, openWorkspace }: { workspace: string; openFile: string | null; clearFile: () => void; openWorkspace: (t: string) => Promise<void> }) {
+export function Share({ workspace, openFile, clearFile, openWorkspace, openSettingsFile }: { workspace: string; openFile: string | null; clearFile: () => void; openWorkspace: (t: string) => Promise<void>; openSettingsFile: (file: string) => void }) {
   const [tab, setTab] = useState<"export" | "import">(openFile ? "import" : "export");
   useEffect(() => { if (openFile) setTab("import"); }, [openFile]);
   return (
@@ -249,7 +251,7 @@ export function Share({ workspace, openFile, clearFile, openWorkspace }: { works
           <button role="tab" aria-selected={tab === "import"} onClick={() => setTab("import")}>Import</button>
         </div>
       </div>
-      {tab === "export" ? <Export key={workspace} /> : <Import workspace={workspace} openFile={openFile} clearFile={clearFile} openWorkspace={openWorkspace} />}
+      {tab === "export" ? <Export key={workspace} /> : <Import workspace={workspace} openFile={openFile} clearFile={clearFile} openWorkspace={openWorkspace} openSettingsFile={openSettingsFile} />}
     </div>
   );
 }

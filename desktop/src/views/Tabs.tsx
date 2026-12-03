@@ -7,7 +7,9 @@ type State = { max: number; from: number | null; telegram: number | null; tabs: 
 const api = () => (window as any).army.tabs;
 
 /** Project tabs in the top bar. Every tab is a project whose agents keep working while another tab is in front. */
-export function ProjectTabs({ recent, onError }: { recent: string[]; onError: (e: string) => void }) {
+// remoteWorkspace: connected to another computer, the folder open there (the tab list itself is this computer's)
+export function ProjectTabs({ recent, onError, remoteWorkspace = "" }: { recent: string[]; onError: (e: string) => void; remoteWorkspace?: string }) {
+  const remoteName = remoteWorkspace.split(/[\\/]/).filter(Boolean).pop() || "";
   const [state, setState] = useState<State | null>(null);
   const [menu, setMenu] = useState(false);
   const strip = useRef<HTMLDivElement>(null);
@@ -66,11 +68,11 @@ export function ProjectTabs({ recent, onError }: { recent: string[]; onError: (e
           const tone = t.needs ? "needs" : t.working ? "working" : t.running ? "running" : "idle";
           const label = t.needs ? `${t.needs} need you` : t.working ? `${t.working} working` : t.running ? `${t.running} running` : "No agents running";
           return (
-            <div key={t.id} className={"ptab" + (t.active ? " active" : "")} title={`${t.path || t.name} · ${label}`}
+            <div key={t.id} className={"ptab" + (t.active ? " active" : "")} title={`${(t.active && remoteName ? remoteWorkspace : t.path) || t.name} · ${label}`}
               onMouseDown={e => { if (e.button === 1 && open.length > 1) { e.preventDefault(); void closeTab(t); } }}>
               <button type="button" role="tab" aria-selected={t.active} className="ptab-main" onClick={() => void api().switch(t.id)}>
                 <span className={"ptab-dot " + tone} aria-label={label} />
-                <span className="ptab-name">{t.name}</span>
+                <span className="ptab-name">{t.active && remoteName ? remoteName : t.name}</span>
                 {state.telegram === t.id && open.length > 1 && <PaperAirplaneIcon className="ptab-tg" aria-label="Telegram messages without @name come here" />}
               </button>
               {open.length > 1 && <button type="button" className="ptab-close" aria-label={`Close ${t.name}`} onClick={() => void closeTab(t)}><XMarkIcon aria-hidden="true" /></button>}

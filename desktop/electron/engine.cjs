@@ -58,7 +58,10 @@ const isMock = w => !!w && path.resolve(path.dirname(w)).toLowerCase() === path.
 const cleanMocks = keep => { try { for (const n of fs.readdirSync(os.tmpdir())) { const p = path.join(os.tmpdir(), n); if (isMock(p) && p !== keep) try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 }); } catch {} } } catch {} };
 let mockPrevious = null;
 function recentWorkspaces() { try { return JSON.parse(fs.readFileSync(path.join(globalDir(), 'workspaces.json'), 'utf8')).filter(w => !isMock(w) || isMock(workspace)); } catch { return []; } }
-function rememberWorkspace() { fs.mkdirSync(globalDir(), { recursive: true }); fs.writeFileSync(path.join(globalDir(), 'workspaces.json'), JSON.stringify([workspace, ...recentWorkspaces().filter(w => w !== workspace)].slice(0, 20), null, 2)); }
+function rememberWorkspace() { fs.mkdirSync(globalDir(), { recursive: true }); fs.writeFileSync(path.join(globalDir(), 'workspaces.json'), JSON.stringify([workspace, ...recentWorkspaces().filter(w => w !== workspace)].slice(0, 20), null, 2));
+  // Settings imported from another computer that waited for this folder name are applied now.
+  const opened = workspace; require('./settings-move.cjs').applyPending({ globalDir: globalDir(), workspace: opened }).then(r => { if (r && opened === workspace) notify('settings-imported', r.folder); }).catch(e => console.error('Imported settings could not be applied:', e.message));
+}
 function stopAgents() { for (const [name, a] of processes) { clearTimeout(a.timer); setAttention(name, a, null); a.terminal.kill(); } processes.clear(); stopBrowserDaemons(); }
 function history(op) { let log; try { log = fs.readFileSync(logPath()); } catch { return []; } return (op.segments || []).flatMap(s => log.subarray(s.start, s.end ?? log.length).toString('utf8').split('\n').map(parseMessage).filter(Boolean)); }
 
@@ -1484,7 +1487,10 @@ const packArgs = { get workspace() { return workspace; }, get globalDir() { retu
 function openPackFile(file) {
   const stat = fs.statSync(file);
   if (stat.size > 300 * 1024 * 1024) throw new Error('This pack is larger than 300 MB.');
-  const pack = packLib.open(fs.readFileSync(file));
+  const buffer = fs.readFileSync(file);
+  // A settings file (Move to another computer) opened from Share or the OS goes to Settings instead.
+  if (settingsMove.peek(buffer)?.format === settingsMove.FORMAT) return { settingsFile: file };
+  const pack = packLib.open(buffer);
   const id = crypto.randomUUID(); packs.set(id, { pack, file });
   return { id, file, ...packLib.describe(pack, packArgs) };
 }
@@ -1516,6 +1522,76 @@ ipcMain.handle('packs:import', async (_e, id, choice, newFolder) => {
   packs.delete(String(id));
   return { ...result, workspace: path.resolve(target) };
 });
+
+// ── Move to another computer: every setting in one password-protected .dispatch file ──
+const settingsMove = require('./settings-move.cjs');
+const moves = new Map();
+function openMoveFile(file) {
+  if (fs.statSync(file).size > 300 * 1024 * 1024) throw new Error('This file is larger than 300 MB.');
+  const pkg = settingsMove.open(fs.readFileSync(file));
+  const id = crypto.randomUUID(); moves.set(id, pkg);
+  return { id, file, ...settingsMove.describe(pkg) };
+}
+const reposLib = require('./repos.cjs');
+// Export: the projects folder defaults to where most recent workspaces sit; the scan lists its git repos.
+ipcMain.handle('move:export-info', () => ({ root: reposLib.commonRoot(recentWorkspaces()) }));
+ipcMain.handle('move:scan', async (_e, root) => { root = String(root || ''); if (!root) return []; if (!fs.existsSync(root)) throw new Error('That folder is not on this computer.'); return reposLib.scan(root); });
+ipcMain.handle('move:export', async (_e, password, local, target, repos) => {
+  const extraTools = (() => { try { return require('./whisper.cjs').status().installed ? ['whisper'] : []; } catch { return []; } })();
+  const { buffer, manifest } = settingsMove.build({ globalDir: globalDir(), password: String(password || ''), vault: serverVault, local: local || {}, appVersion: app.getVersion(), extraTools, repos: repos && typeof repos === 'object' ? repos : null });
+  let file = process.env.DISPATCH_TEST_HOME && target ? String(target) : null;
+  if (!file) {
+    const r = await dialog.showSaveDialog(win, { title: 'Export settings', defaultPath: path.join(app.getPath('documents'), settingsMove.fileName()), filters: [{ name: 'Dispatch settings', extensions: [settingsMove.EXT] }] });
+    if (r.canceled || !r.filePath) return null; file = r.filePath;
+  }
+  fs.writeFileSync(file, buffer);
+  return { file, size: buffer.length, contents: manifest.contents };
+});
+ipcMain.handle('move:choose', async () => { const r = await dialog.showOpenDialog(win, { title: 'Import settings', properties: ['openFile'], filters: [{ name: 'Dispatch settings', extensions: [settingsMove.EXT] }] }); if (r.canceled || !r.filePaths[0]) return null; return openMoveFile(r.filePaths[0]); });
+ipcMain.handle('move:open', (_e, file) => openMoveFile(String(file)));
+ipcMain.handle('move:discard', (_e, id) => { moves.delete(String(id)); return true; });
+ipcMain.handle('move:choose-folder', async () => { const r = await dialog.showOpenDialog(win, { title: 'Folder that holds your projects', properties: ['openDirectory'] }); return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]; });
+ipcMain.handle('move:import', async (_e, id, password, projectsRoot, cloneRepos) => {
+  const pkg = moves.get(String(id)); if (!pkg) throw new Error('Open the settings file again.');
+  const result = await settingsMove.apply(pkg, { globalDir: globalDir(), password: String(password || ''), vault: serverVault, projectsRoot: projectsRoot ? String(projectsRoot) : '', home: userHome(), cloneRepos: cloneRepos !== false });
+  cloneStatus.clear();
+  // Repos already in the projects folder (any layout) are marked and get their settings now.
+  if (result.report.repos?.root) for (const row of await settingsMove.adoptExisting({ globalDir: globalDir(), root: result.report.repos.root, list: result.report.repos.list, tools: result.report.repos.tools }).catch(() => [])) cloneStatus.set(row.path, row);
+  moves.delete(String(id)); providerChecks.clear(); notify('custom-tools-changed', null);
+  // This workspace may be one of the projects that waited for its folder.
+  if (!needsFolder) await settingsMove.applyPending({ globalDir: globalDir(), workspace }).catch(() => null);
+  notify('connectors-changed', null);
+  return result;
+});
+// The setup list after an import: what to install, sign in to and add again on this computer.
+ipcMain.handle('move:checklist', async () => {
+  let report = null; try { report = JSON.parse(fs.readFileSync(path.join(globalDir(), 'settings-import.json'), 'utf8')); } catch {}
+  if (!report) return null;
+  const providers = await Promise.all(providersLib.PROVIDERS.map(async p => { const s = await checkProvider(p.id).catch(() => ({ installed: false, auth: 'n/a' })); return { id: p.id, name: p.name, installed: !!s.installed, auth: s.auth, install: p.install }; }));
+  const pending = settingsMove.pending(globalDir()).map(p => p.folder);
+  const git = report.repos?.list?.length ? await reposLib.installed() : true;
+  const repoTools = report.repos?.tools?.length ? settingsMove.repoToolsState({ globalDir: globalDir(), tools: report.repos.tools }) : [];
+  return { ...report, os: process.platform, providers, pending, git, clones: Object.fromEntries(cloneStatus), repoTools };
+});
+// Clone the chosen repos in the main process; each row's progress goes to the page as 'move-clone' (also in remote mode).
+const cloneStatus = new Map();
+let cloning = false;
+ipcMain.handle('move:clone', async (_e, paths, root) => {
+  if (cloning) throw new Error('Cloning is already running.');
+  const reportFile = path.join(globalDir(), 'settings-import.json');
+  let report = null; try { report = JSON.parse(fs.readFileSync(reportFile, 'utf8')); } catch {}
+  if (!report?.repos) throw new Error('Import a settings file first.');
+  root = String(root || report.repos.root || '');
+  if (!root) throw new Error('Choose the folder for your projects first.');
+  if (!(await reposLib.installed())) throw new Error(process.platform === 'darwin' ? 'Install git first: xcode-select --install' : 'Install git first.');
+  if (report.repos.root !== root) { report.repos.root = root; fs.writeFileSync(reportFile, JSON.stringify(report, null, 2)); }
+  const want = new Set((Array.isArray(paths) ? paths : []).map(String));
+  cloning = true;
+  try {
+    return await settingsMove.cloneRepos({ globalDir: globalDir(), root, list: report.repos.list.filter(r => want.has(r.path)), tools: report.repos.tools || [], onStatus: row => { cloneStatus.set(row.path, row); notify('move-clone', row); if (row.tools?.length) notify('custom-tools-changed', null); } });
+  } finally { cloning = false; }
+});
+ipcMain.handle('move:dismiss', () => { fs.rmSync(path.join(globalDir(), 'settings-import.json'), { force: true }); return true; });
 
 // ── Boss memory (project + global knowledge graphs) ─────────────
 const memoryLib = require('./memory.cjs');

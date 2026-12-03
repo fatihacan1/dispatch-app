@@ -34,6 +34,21 @@ module.exports = function createRemote(ipcMain, dialog) {
   };
   dialog.showOpenDialog = bridge(dialog.showOpenDialog, 'open');
   dialog.showSaveDialog = bridge(dialog.showSaveDialog, 'save');
+  // "Show in folder", "Open" and "Copy path" asked by a remote caller would happen on this computer's screen, where
+  // nobody looks: show the folder in the caller's picker instead, and put copied text on the caller's clipboard.
+  let el = null; try { el = require('electron'); } catch {}
+  const { shell, clipboard } = (el && typeof el === 'object') ? el : {};
+  const browse = (ctx, dir, select = '') => broadcast('remote:dialog', { client: ctx.client, id: crypto.randomUUID(), mode: 'browse', options: { defaultPath: dir, select } });
+  const viaCaller = (orig, fn) => function (...args) { const ctx = callCtx.getStore(); return ctx ? fn(ctx, ...args) : orig(...args); };
+  if (shell) {
+    const show = shell.showItemInFolder.bind(shell), open = shell.openPath.bind(shell);
+    shell.showItemInFolder = viaCaller(show, (ctx, full) => browse(ctx, path.dirname(String(full)), path.basename(String(full))));
+    shell.openPath = viaCaller(open, async (ctx, full) => { let dir = false; try { dir = fs.statSync(full).isDirectory(); } catch {} if (dir) browse(ctx, String(full)); else browse(ctx, path.dirname(String(full)), path.basename(String(full))); return ''; });
+  }
+  if (clipboard) {
+    const write = clipboard.writeText.bind(clipboard);
+    clipboard.writeText = viaCaller(write, (ctx, text) => broadcast('remote:clipboard', { client: ctx.client, text: String(text ?? '') }));
+  }
 
   let file = '', config = {}, server = null, win = null, keepAwake = null, electron = null;
   const clients = new Set();
@@ -154,6 +169,8 @@ module.exports = function createRemote(ipcMain, dialog) {
       const status = () => ({ share: !!server, link: server ? link() : '', clients: new Set([...clients].map(c => c.id)).size, target: config.target || null, loginItem: electron.app.getLoginItemSettings().openAtLogin, host: hostName() });
       origOn('remote:target', e => { e.returnValue = config.target || null; });
       origHandle('remote:status', () => status());
+      // the other computer copied something for this screen
+      origHandle('remote:clipboard', (_e, text) => { electron.clipboard.writeText(String(text ?? '')); return true; });
       origHandle('remote:share', async (_e, on) => {
         if (on) { config.token ||= crypto.randomBytes(18).toString('hex'); config.share = true; save(); await startServer(); }
         else { config.share = false; save(); stopServer(); }

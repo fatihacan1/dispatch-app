@@ -31,11 +31,26 @@ export type ServerCall = { id: string; time: number; agent: string; server: stri
 export type RemoteTarget = { hosts: string[]; port: number; token: string; name: string };
 export type RemoteState = { state: "local" | "connecting" | "connected" | "lost" | "failed"; error: string; target: RemoteTarget | null };
 export type RemoteStatus = { share: boolean; link: string; clients: number; target: RemoteTarget | null; loginItem: boolean; host: string };
-export type RemoteDialog = { id: string; mode: "open" | "save"; options: { title?: string; properties?: string[]; defaultPath?: string; filters?: { name: string; extensions: string[] }[] } };
+export type RemoteDialog = { id: string; mode: "open" | "save" | "browse"; options: { title?: string; properties?: string[]; defaultPath?: string; select?: string; filters?: { name: string; extensions: string[] }[] } };
+export type MoveContents = { settings: string[]; agents: number; teams: number; workflows: number; skills: number; memory: boolean; servers: number; vpns: number; connectors: number; customAI: number; telegram: boolean; projects: { name: string; folder: string; from: string; files: number }[]; secrets: number; lostSecrets: number; repos?: number; localRepos?: string[]; repoTools?: string[]; notMoved: { customTools: string[]; tools: { id: string; name: string }[]; accounts: string[] } };
+export type MoveRepo = { path: string; url: string; branch: string; dirty: boolean; unpushed: boolean; local: boolean };
+export type MoveClone = { path: string; status: "waiting" | "cloning" | "done" | "here" | "exists" | "failed"; error?: string; auth?: boolean; at?: string; target?: string };
+export type MoveOpened = { id: string; file: string; created: string; fromOs: string; fromHost: string; app: string; sameOs: boolean; contents: MoveContents };
+export type MoveReport = { at: string; fromOs: string; fromHost: string; sameOs: boolean; projects: { imported: { name: string; path: string }[]; pending: { name: string }[] }; notMoved: MoveContents["notMoved"]; lostSecrets: number; repos?: { root: string; list: MoveRepo[]; tools?: unknown[] } };
+export type MoveResult = { settings: number; files: number; secrets: number; sshKeys: string[]; backups: string[]; schedules: number; projects: MoveReport["projects"]; local: Record<string, string>; report: MoveReport };
+export type MoveChecklist = MoveReport & { os: string; providers: { id: string; name: string; installed: boolean; auth: string; install: string }[]; pending: string[]; git: boolean; clones: Record<string, MoveClone>; repoTools: MoveRepoTool[] };
+export type MoveRepoTool = { id: string; name: string; command: string; repo: string; status: "added" | "manual" | "waiting" };
 declare global {
   interface Window {
     army: {
       packs: { pending(): Promise<string | null>; [key: string]: any };
+      move: {
+        exportInfo(): Promise<{ root: string }>; scan(root: string): Promise<MoveRepo[]>; clone(paths: string[], root?: string): Promise<MoveClone[]>;
+        export(password: string, local: Record<string, string>, target?: string, repos?: { root: string; list: MoveRepo[] } | null): Promise<{ file: string; size: number; contents: MoveContents } | null>;
+        choose(): Promise<MoveOpened | null>; open(file: string): Promise<MoveOpened>; discard(id: string): Promise<boolean>; chooseFolder(): Promise<string | null>;
+        import(id: string, password: string, projectsRoot?: string, cloneRepos?: boolean): Promise<MoveResult>;
+        checklist(): Promise<MoveChecklist | null>; dismiss(): Promise<boolean>;
+      };
       attention: { list(): Promise<Record<string, string>>; trust(): Promise<string[]> };
       customTools: {
         list(): Promise<CustomTool[]>; save(t: Partial<CustomTool>): Promise<CustomTool>; remove(id: string): Promise<boolean>;
