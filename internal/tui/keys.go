@@ -2,7 +2,6 @@ package tui
 
 import (
 	"encoding/json"
-	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/fatihacan1/dispatch-app/internal/config"
 	"github.com/fatihacan1/dispatch-app/internal/provider"
@@ -446,7 +445,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					cmd.Args = append(cmd.Args, args...)
 				}
 			case "darwin":
-				cmd = exec.Command("osascript", "-e", `tell application "Terminal" to do script `+fmt.Sprintf("%q", shown))
+				// Terminal's do script runs in the home folder: cd into the project first, every part shell-quoted.
+				sq := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+				line := "cd " + sq(m.project) + " && " + sq(bin)
+				for _, x := range args {
+					line += " " + sq(x)
+				}
+				as := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(line)
+				cmd = exec.Command("osascript", "-e", `tell application "Terminal" to do script "`+as+`"`)
 			default:
 				cmd = exec.Command("x-terminal-emulator", append([]string{"-e", bin}, args...)...)
 			}

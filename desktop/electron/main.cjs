@@ -415,11 +415,12 @@ function createTray() {
     trayWin.setBounds({ x: Math.round(Math.min(Math.max(b.x + b.width / 2 - w / 2, wa.x), wa.x + wa.width - w)), y: Math.round(Math.min(Math.max(b.y < wa.y + wa.height / 2 ? b.y + b.height : b.y - h, wa.y), wa.y + wa.height - h)), width: w, height: h });
     trayWin.shownAt = Date.now(); trayWin.show(); trayWin.focus();
   };
-  tray.on('right-click', () => {
+  const showTrayMenu = () => {
     const open = openTabs(), sum = open.reduce((a, t) => { const s = t.engine.status(); return { running: a.running + s.running, needs: a.needs + s.needs }; }, { running: 0, needs: 0 });
     let recent = []; try { recent = JSON.parse(fs.readFileSync(path.join(globalDir(), 'workspaces.json'), 'utf8')); } catch {}
     trayWin.webContents.send('tray:state', { icon: nativeImage.createFromPath(iconPath()).resize({ width: 44 }).toDataURL(), folder: open.map(tabName).join(', ') || 'No project', running: sum.running, attention: sum.needs, recent: recent.filter(w => !open.some(t => same(t.engine.workspace(), w)) && !path.resolve(w).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase()) && fs.existsSync(w)).slice(0, 5).map(w => ({ name: path.basename(w) || w, path: w })) });
-  });
+  };
+  tray.on('right-click', showTrayMenu);
   ipcMain.on('tray:ready', (_e, height) => trayPlace(Number(height) || 300));
   ipcMain.on('tray:action', (_e, action, arg) => {
     trayWin.hide();
@@ -430,7 +431,8 @@ function createTray() {
     else if (action === 'workspace') openTab(String(arg), active).catch(e => sendTo(active, 'send-error', e.message));
   });
   // Click always brings the window back (no toggle): a double click used to show then hide it again.
-  tray.on('click', revealWin);
+  // macOS menu bar icons open their menu on a left click (the menu has Show Dispatch).
+  tray.on('click', process.platform === 'darwin' ? showTrayMenu : revealWin);
   tray.on('double-click', revealWin);
 }
 // show() alone does not undo a minimize on Windows, so restore first.

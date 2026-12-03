@@ -33,10 +33,18 @@ func Binary(name string) (string, error) {
 		}
 	}
 	home, _ := os.UserHomeDir()
-	dirs := []string{filepath.Join(os.Getenv("LOCALAPPDATA"), "agy", "bin"), filepath.Join(os.Getenv("APPDATA"), "npm"), filepath.Join(home, ".local", "bin")}
+	dirs := []string{filepath.Join(home, ".local", "bin")}
+	exts := []string{""}
+	if runtime.GOOS == "windows" {
+		dirs = append([]string{filepath.Join(os.Getenv("LOCALAPPDATA"), "agy", "bin"), filepath.Join(os.Getenv("APPDATA"), "npm")}, dirs...)
+		exts = []string{"", ".exe", ".cmd", ".ps1"}
+	} else {
+		// An app started from Finder or the Dock gets a short PATH without Homebrew or npm's global folder.
+		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", filepath.Join(home, ".npm-global", "bin"), filepath.Join(home, ".bun", "bin"))
+	}
 	for _, dir := range dirs {
 		for _, n := range candidates {
-			for _, ext := range []string{"", ".exe", ".cmd", ".ps1"} {
+			for _, ext := range exts {
 				p := filepath.Join(dir, n+ext)
 				if info, err := os.Stat(p); err == nil && !info.IsDir() {
 					return p, nil
