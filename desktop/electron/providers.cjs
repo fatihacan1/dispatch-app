@@ -214,10 +214,22 @@ async function updateInfo(id, installed) {
   return { latest, update: cmpVer(latest, installed) > 0 ? 'available' : 'current' };
 }
 
-// Returns a spawn spec {file,args} for an interactive action run in an in-app terminal.
+// npm 11+ requires allow-scripts for packages whose postinstall script downloads or links a native binary (e.g. opencode-ai, qodercli).
+// Passing via env var avoids breaking older npm (<11) that rejects unknown CLI flags while keeping install scripts scoped to this package.
+function allowScriptsEnv(pkg) {
+  if (!pkg) return undefined;
+  const existing = String(process.env.npm_config_allow_scripts || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (!existing.includes(pkg)) existing.push(pkg);
+  return { npm_config_allow_scripts: existing.join(',') };
+}
+
+// Returns a spawn spec {file,args,env?} for an interactive action run in an in-app terminal.
 function actionSpec(resolveCommand, id, kind) {
   const p = PROVIDERS.find(x => x.id === id);
-  const shell = cmd => WIN ? { file: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd] } : { file: process.platform === 'darwin' ? (process.env.SHELL || '/bin/zsh') : '/bin/sh', args: ['-lc', cmd] };
+  const shell = (cmd, env) => ({
+    ...(WIN ? { file: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd] } : { file: process.platform === 'darwin' ? (process.env.SHELL || '/bin/zsh') : '/bin/sh', args: ['-lc', cmd] }),
+    ...(env ? { env } : {}),
+  });
   if (kind === 'repair' && id === 'opencode') {
     // Move the entire data directory aside, including credentials and the database.
     return shell(WIN
@@ -226,9 +238,12 @@ function actionSpec(resolveCommand, id, kind) {
   }
   // agy has no logout subcommand (only /logout inside a session); its token lives in Windows Credential Manager.
   if (WIN && kind === 'logout' && id === 'antigravity') return shell('cmdkey /delete:gemini:antigravity; if ($LASTEXITCODE -eq 0) { Write-Host "Signed out of Antigravity." } else { Write-Host "No saved Antigravity sign-in found." }');
-  if (kind === 'install') return shell(p.install);
+  if (kind === 'install') return shell(p.install, p.pkg && /^npm\s+install\b/.test(p.install) ? allowScriptsEnv(p.pkg) : undefined);
   if (kind === 'uninstall') return shell(p.uninstall);
-  if (kind === 'update') return shell(p.update || p.install);
+  if (kind === 'update') {
+    const cmd = p.update || p.install;
+    return shell(cmd, p.pkg && /^npm\s+install\b/.test(cmd) ? allowScriptsEnv(p.pkg) : undefined);
+  }
   const base = resolveCommand(p.bin);
   const args = kind === 'login' ? p.login : kind === 'logout' ? (p.logout || []) : [];
   return { file: base.file, args: [...base.args, ...args] };

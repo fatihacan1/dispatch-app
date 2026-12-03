@@ -1788,7 +1788,7 @@ ipcMain.handle('providers:action', (_e, id, kind) => {
   processes.get(name)?.terminal.kill(); processes.delete(name);
   const opts = providerAccountOpts(id);
   const spec = providersLib.actionSpec(resolveCommand, id, kind, opts);
-  const terminal = pty.spawn(spec.file, spec.args, { name: 'xterm-256color', cols: 100, rows: 24, cwd: os.homedir(), env: { ...process.env, ...(opts.env || {}) } });
+  const terminal = pty.spawn(spec.file, spec.args, { name: 'xterm-256color', cols: 100, rows: 24, cwd: os.homedir(), env: { ...process.env, ...(opts.env || {}), ...(spec.env || {}) } });
   const entry = { terminal, queue: [], output: '' }; processes.set(name, entry);
   terminal.onData(data => { entry.output += data; if (entry.output.length > 300000) entry.output = entry.output.slice(-200000); terminalOut(name, data); });
   terminal.onExit(({ exitCode }) => { providerChecks.delete(id); notify('provider:done', { id, kind, exitCode, name }); notify('accounts-changed', id); });
@@ -1803,7 +1803,7 @@ ipcMain.handle('accounts:add', (_e, provider, label) => {
   processes.get(name)?.terminal.kill(); processes.delete(name);
   const env = accountsLib.envFor(provider, account);
   const spec = providersLib.actionSpec(resolveCommand, provider, 'login', { account });
-  const terminal = pty.spawn(spec.file, spec.args, { name: 'xterm-256color', cols: 100, rows: 24, cwd: os.homedir(), env: { ...process.env, ...env } });
+  const terminal = pty.spawn(spec.file, spec.args, { name: 'xterm-256color', cols: 100, rows: 24, cwd: os.homedir(), env: { ...process.env, ...env, ...(spec.env || {}) } });
   const entry = { terminal, queue: [], output: '' }; processes.set(name, entry);
   terminal.onData(data => { entry.output += data; if (entry.output.length > 300000) entry.output = entry.output.slice(-200000); terminalOut(name, data); });
   terminal.onExit(({ exitCode }) => {

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { PROVIDERS, filterClaudeModels, claudeBundleModels, allModels } = require('./providers.cjs');
+const { PROVIDERS, actionSpec, filterClaudeModels, claudeBundleModels, allModels } = require('./providers.cjs');
 
 test('filterClaudeModels keeps current 5.x+ families and drops dated, -v1, and pre-5 ids', () => {
   const sample = [
@@ -63,4 +63,29 @@ test('Claude known models include Mythos 5.2 and 5.1 newest first', () => {
   const list = allModels().claude;
   assert.ok(list.includes('claude-mythos-5-2'));
   assert.ok(list.includes('claude-mythos-5-1'));
+});
+
+test('actionSpec passes npm_config_allow_scripts for npm install/update actions', () => {
+  const prev = process.env.npm_config_allow_scripts;
+  try {
+    delete process.env.npm_config_allow_scripts;
+    const opInstall = actionSpec(() => ({ file: 'opencode', args: [] }), 'opencode', 'install');
+    assert.equal(opInstall.env?.npm_config_allow_scripts, 'opencode-ai');
+
+    const opUpdate = actionSpec(() => ({ file: 'opencode', args: [] }), 'opencode', 'update');
+    assert.equal(opUpdate.env?.npm_config_allow_scripts, 'opencode-ai');
+
+    const qoderInstall = actionSpec(() => ({ file: 'qodercli', args: [] }), 'qoder', 'install');
+    assert.equal(qoderInstall.env?.npm_config_allow_scripts, '@qoder-ai/qodercli');
+
+    const claudeInstall = actionSpec(() => ({ file: 'claude', args: [] }), 'claude', 'install');
+    assert.equal(claudeInstall.env, undefined);
+
+    process.env.npm_config_allow_scripts = 'other-pkg';
+    const merged = actionSpec(() => ({ file: 'opencode', args: [] }), 'opencode', 'install');
+    assert.equal(merged.env?.npm_config_allow_scripts, 'other-pkg,opencode-ai');
+  } finally {
+    if (prev === undefined) delete process.env.npm_config_allow_scripts;
+    else process.env.npm_config_allow_scripts = prev;
+  }
 });
