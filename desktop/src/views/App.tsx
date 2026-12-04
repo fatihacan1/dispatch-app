@@ -799,11 +799,17 @@ export function App() {
     try { await window.army.agentAction(name, action); setAgentMenu(null); } catch (e) { setError(String(e)); }
   };
   const tplOf = (name: string) => agentTemplates[name] || { provider: agentProvider(name), model: models[agentProvider(name)] || "default" };
+  useEffect(() => {
+    const off = window.army.on("agent-setting-applied", ({ name, field, value }: { name: string; field: "model" | "effort" | "permission"; value: string }) => {
+      setAgentTemplates(t => ({ ...t, [name]: { ...(t[name] || { provider: agentProvider(name), model: models[agentProvider(name)] || "default" }), [field]: value } }));
+    });
+    return off;
+  }, []);
   const switchModel = async (name: string, model: string) => {
     const tpl = tplOf(name);
     if (model === "__custom") { const id = await ask.prompt("Custom model", "Model id", tpl.model || ""); if (!id) return; model = id; }
     if (model === tpl.model) return;
-    const restarts = tpl.provider !== "claude" && !stopped[name];
+    const restarts = !["claude", "codex"].includes(tpl.provider) && !stopped[name];
     try {
       if (restarts) {
         const resumes = await window.army.keepsChat(name).catch(() => false);
@@ -812,22 +818,22 @@ export function App() {
         if (!(await ask.confirm(busy ? "Agent is working; switch now?" : "Switch model?", { description, action: "Switch" }))) return;
       }
       const r = await window.army.setModel(name, model);
-      setAgentTemplates(t => ({ ...t, [name]: { ...tplOf(name), ...t[name], model } }));
-      if (r.mode === "queued") setError(`Model switch queued for ${name}; it applies when the agent is idle.`);
+      if (r.mode !== "queued") setAgentTemplates(t => ({ ...t, [name]: { ...tplOf(name), ...t[name], model } }));
+      if (r.mode === "queued") setToast({ text: `Model switch queued for ${name}; it applies when the agent is idle.`, tone: "working" });
     } catch (e) { setError(String(e)); }
   };
   const switchEffort = async (name: string, effort: string) => {
     const tpl = tplOf(name);
     if (effort === (tpl.effort || "")) return;
     try {
-      if (tpl.provider !== "claude" && !stopped[name]) {
+      if (!["claude", "codex"].includes(tpl.provider) && !stopped[name]) {
         const busy = await window.army.isWorking(name);
         const description = (busy ? "Agent is working; switching now interrupts the current task. " : "") + ((await window.army.keepsChat(name).catch(() => false)) ? "The agent restarts and continues the conversation." : "This provider cannot resume, so the conversation starts fresh.");
         if (!(await ask.confirm(busy ? "Agent is working; switch now?" : "Change effort?", { description, action: "Change" }))) return;
       }
       const r = await window.army.setEffort(name, effort);
-      setAgentTemplates(t => ({ ...t, [name]: { ...tplOf(name), ...t[name], effort } }));
-      if (r.mode === "queued") setError(`Effort change queued for ${name}; it applies when the agent is idle.`);
+      if (r.mode !== "queued") setAgentTemplates(t => ({ ...t, [name]: { ...tplOf(name), ...t[name], effort } }));
+      if (r.mode === "queued") setToast({ text: `Effort change queued for ${name}; it applies when the agent is idle.`, tone: "working" });
     } catch (e) { setError(String(e)); }
   };
   const switchPermission = async (name: string, permission: string) => {
@@ -837,15 +843,15 @@ export function App() {
       if (!stopped[name]) {
         const busy = await window.army.isWorking(name);
         const resumes = await window.army.keepsChat(name).catch(() => false);
-        const livePossible = ["claude", "antigravity"].includes(tpl.provider) && !!permission && permission !== "bypass";
+        const livePossible = tpl.provider === "claude" ? !!permission : tpl.provider === "antigravity" && !!permission && permission !== "bypass";
         if (!livePossible) {
         const description = (busy ? "Agent is working; switching now interrupts the current task. " : "") + (resumes ? "The agent restarts and continues the conversation." : "This provider cannot resume, so the conversation starts fresh.");
         if (!(await ask.confirm(busy ? "Agent is working; switch now?" : "Change permission mode?", { description, action: "Change" }))) return;
         }
       }
       const r = await window.army.setPermission(name, permission);
-      setAgentTemplates(t => ({ ...t, [name]: { ...tplOf(name), ...t[name], permission } }));
-      const how = r.mode === "applied" ? "switched right away" : r.mode === "restarted" ? "it restarted in the same conversation" : r.mode === "fresh" ? `${labels[tpl.provider] || tpl.provider} cannot reopen this conversation, so it starts a new one` : "it applies when the agent starts";
+      if (r.mode !== "queued") setAgentTemplates(t => ({ ...t, [name]: { ...tplOf(name), ...t[name], permission } }));
+      const how = r.mode === "applied" ? "switched right away" : r.mode === "queued" ? "queued; it applies when the agent is idle" : r.mode === "restarted" ? "it restarted in the same conversation" : r.mode === "fresh" ? `${labels[tpl.provider] || tpl.provider} cannot reopen this conversation, so it starts a new one` : "it applies when the agent starts";
       setToast({ text: `Permission mode changed for ${name}: ${how}.`, tone: "working" });
     } catch (e) { setError(String(e)); }
   };

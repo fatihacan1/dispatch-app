@@ -93,7 +93,7 @@ declare global {
         import(dir: string, items: { name: string; data: ArrayBuffer | null }[]): Promise<number>;
       };
       setEffort(name: string, effort: string): Promise<{ mode: "applied" | "queued" | "saved" | "restarted" | "fresh" }>;
-      setPermission(name: string, permission: string): Promise<{ mode: "applied" | "saved" | "restarted" | "fresh" }>;
+      setPermission(name: string, permission: string): Promise<{ mode: "applied" | "queued" | "saved" | "restarted" | "fresh" }>;
       interrupt(name: string): Promise<boolean>;
       context: { list(): Promise<Record<string, AgentContext>>; compact(name: string): Promise<boolean> };
       keepsChat(name: string): Promise<boolean>;

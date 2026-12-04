@@ -27,6 +27,7 @@ const tools = require('./tools.cjs');
 const browserRelay = require('./browser-relay.cjs');
 const teams = require('./teams.cjs');
 const { createTaskBoard } = require('./tasks.cjs');
+const liveSwitch = require('./live-switch.cjs');
 module.exports = function createEngine(host) {
 const ipcMain = host.ipc, win = host.window;
 let workspace = process.cwd(), watcher, operation = null, needsFolder = false;
@@ -686,9 +687,9 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   // The shared Codex daemon may run in another workspace with a different
   // environment. Each Dispatch agent needs its own bus and identity.
   if (provider === 'codex') args.push('--no-daemon');
-  if (provider === 'antigravity' && resumeSession && !demo && session && fs.existsSync(activity.agyFile(session, account?.dir))) args.push('--conversation', session);
+  if (provider === 'antigravity' && resumeSession && !demo && session) args.push('--conversation', session);
   else if (provider === 'antigravity') resumeSession = false;
-  if (openCode && direct && resumeSession && session && activity.opencodeHas(session)) args.push('--session', session);
+  if (openCode && direct && resumeSession && session) args.push('--session', session);
   else if (openCode) resumeSession = false;
   if (provider === 'codex' && resumeSession && saved?.sessionId) args.push('resume', saved.sessionId);
   if (localProvider) args.push('--model', `dispatch-local/${localConfig.model}`);
@@ -709,6 +710,9 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       else args.push('-s', permission);
     } else if (provider === 'claude') args.push('--permission-mode', permission);
     else if (provider === 'antigravity') { if (permission === 'bypass') args.push('--dangerously-skip-permissions'); else args.push('--mode', permission); }
+  }
+  if (provider === 'claude' && !args.includes('--dangerously-skip-permissions') && !args.includes('--allow-dangerously-skip-permissions')) {
+    args.push('--allow-dangerously-skip-permissions');
   }
   // Dispatch skills are Claude Code plugins: the boss always gets them, other Claude agents only if the user chose so.
   if (provider === 'claude' && !demo) { const sk = skillStore(); if (name === 'boss' || sk.settings().claudeAgents) for (const dir of sk.pluginDirs()) args.push('--plugin-dir', dir); }
@@ -2284,75 +2288,75 @@ ipcMain.handle('boss:switch', (_e, { provider, accountId } = {}) => {
 });
 ipcMain.handle('enlist', async (_e, name, template, task) => { const agent = startAgent(name, template); if (task) await sendMessage(name, task); return { name, template: agent.template }; });
 ipcMain.handle('agent:action', (_e, name, action) => agentAction(name, action));
-// Change an agent's model without losing the conversation. Claude: /model in the live pty (queued until at its prompt). Others: restart with resume (fresh chat where the provider cannot resume).
+// Change an agent's model without losing the conversation. Claude + Codex: /model in the live pty (queued until at its prompt). Others: restart with resume.
 ipcMain.handle('agent:set-model', (_e, name, model) => {
   const saved = operation?.agents.find(a => a.name === name);
   if (!saved) throw new Error('Agent not found');
   model = String(model || '').trim(); if (!model || /[\r\n]/.test(model)) throw new Error('Invalid model');
   saved.template = { ...saved.template, model }; saved.model = model; saveOperation();
-  return applyLive(name, saved, `/model ${model}`);
+  return runAgentSwitch(name, saved, 'model', model);
 });
-// Effort '' means the CLI's own default. Claude switches live with /effort; the others restart with the new flag.
+// Effort '' means the CLI's own default. Claude + Codex switch live with /effort; the others restart with the new flag.
 ipcMain.handle('agent:set-effort', (_e, name, effort) => {
   const saved = operation?.agents.find(a => a.name === name);
   if (!saved) throw new Error('Agent not found');
   effort = String(effort || '');
   if (effort && !(providersLib.EFFORTS[saved.template.provider] || []).includes(effort)) throw new Error('This provider does not take that effort level');
   saved.template = { ...saved.template, effort }; saveOperation();
-  return applyLive(name, saved, `/effort ${effort || 'auto'}`);
+  return runAgentSwitch(name, saved, 'effort', effort);
 });
 // Can a restart go on in the same conversation? Nothing said yet counts as yes: there is nothing to lose.
 function keepsChat(name, saved) {
   const p = saved.template.provider, agent = processes.get(name);
   if (demo || (agent && !agent.hadTurn && !agent.turn && !agent.deliveredAt && !agent.args?.includes('--conversation'))) return true;
-  if (p === 'claude' || p === 'codex') return !!saved.sessionId;
-  if (p === 'opencode' || p === 'local' || p.startsWith('local:')) return !!saved.sessionId && activity.opencodeHas(saved.sessionId);
-  return p === 'antigravity' && !!saved.sessionId && fs.existsSync(activity.agyFile(saved.sessionId, agent?.accountDir));
+  if (p === 'claude' || p === 'codex' || p === 'antigravity') return !!saved.sessionId;
+  if (p === 'opencode' || p === 'local' || p.startsWith('local:')) return !!saved.sessionId;
+  return false;
 }
 ipcMain.handle('agent:keeps-chat', (_e, name) => { const saved = operation?.agents.find(a => a.name === name); return !!saved && keepsChat(name, saved); });
-// Claude and Antigravity change their mode live with Shift+Tab; the footer says which one is on.
+// Claude (all modes incl. bypassPermissions) and Antigravity (accept-edits/auto/plan) change their mode live with Shift+Tab; the footer says which one is on.
 async function liveMode(agent, provider, permission) {
-  if (!['claude', 'antigravity'].includes(provider) || !permission || permission === 'bypass' || !agent.ready || agent.blocked || agent.submitting || agent.answering) return false;
+  if (!liveSwitch.supportsLivePermission(provider, permission) || !agent.ready || agent.blocked || agent.submitting || agent.answering) return false;
   if (provider === 'antigravity' && !['idle', 'busy'].includes(agent.screenState)) return false;
+  const targetMode = provider === 'claude' && permission === 'bypass' ? 'bypassPermissions' : permission;
   agent.answering = true;
   try {
     for (let i = 0; i < 6; i++) {
-      if (screenLib.shownMode(provider, agent.view.lines()) === permission) return true;
+      if (screenLib.shownMode(provider, agent.view.lines()) === targetMode) return true;
       if (i === 5) break;
       agent.terminal.write('\x1b[Z'); await sleep(500);
     }
     return false;
   } catch { return false; } finally { agent.answering = false; if (agent.queue.length) deliver(agent); }
 }
-// Permission mode: switched live where the CLI can, otherwise the agent restarts in the same conversation.
-ipcMain.handle('agent:set-permission', async (_e, name, permission) => {
+// Permission mode: switched live where the CLI can (queued if mid-turn), otherwise the agent restarts in the same conversation.
+ipcMain.handle('agent:set-permission', (_e, name, permission) => {
   const saved = operation?.agents.find(a => a.name === name);
   if (!saved) throw new Error('Agent not found');
   permission = String(permission || '');
   if (permission && !(providersLib.PERMISSIONS[saved.template.provider] || []).includes(permission)) throw new Error('This provider does not take that permission mode');
   saved.template = { ...saved.template, permission }; saveOperation();
-  const agent = processes.get(name);
-  if (!agent || saved.stopped) return { mode: 'saved' };
-  if (!demo && await liveMode(agent, saved.template.provider, permission)) return { mode: 'applied' };
-  if (processes.get(name) !== agent) return { mode: 'saved' };
-  const fresh = !keepsChat(name, saved);
-  agentAction(name, 'restart');
-  return { mode: fresh ? 'fresh' : 'restarted' };
+  return runAgentSwitch(name, saved, 'permission', permission);
 });
-function applyLive(name, saved, slash) {
-  const agent = processes.get(name); const provider = saved.template.provider;
-  if (agent && provider === 'claude' && !saved.stopped) {
-    const send = () => { agent.terminal.write(`${slash}\r`); agent.atPrompt = false; };
-    const idle = () => !agent.submitting && !agent.inFlight && agent.ready && agent.atPrompt;
-    if (idle()) { send(); return { mode: 'applied' }; }
-    clearInterval(agent.modelTimer); let tries = 0;
-    agent.modelTimer = setInterval(() => { if (processes.get(name) !== agent || ++tries > 1200) return clearInterval(agent.modelTimer); if (idle()) { clearInterval(agent.modelTimer); send(); } }, 500);
-    return { mode: 'queued' };
-  }
-  if (!agent || saved.stopped) return { mode: 'saved' };
-  const fresh = !keepsChat(name, saved);
-  agentAction(name, 'restart');
-  return { mode: fresh ? 'fresh' : 'restarted' };
+function runAgentSwitch(name, saved, field, value) {
+  const agent = processes.get(name);
+  return liveSwitch.applyAgentSwitch({
+    name,
+    agent,
+    saved,
+    field,
+    value,
+    isCurrentAgent: (n, a) => processes.get(n) === a,
+    applySlash: (a, slash) => { a.terminal.write(`${slash}\r`); a.atPrompt = false; },
+    applyPermission: (a, p, perm) => !demo && liveMode(a, p, perm),
+    restart: () => {
+      liveSwitch.clearPendingSwitches(agent);
+      const fresh = !keepsChat(name, saved);
+      agentAction(name, 'restart');
+      return { mode: fresh ? 'fresh' : 'restarted' };
+    },
+    notify,
+  });
 }
 ipcMain.handle('debug:agent', (_e, name) => { const a = processes.get(name); return a && { command: a.command, args: a.args, prompt: a.prompt }; });
 // Files the user sent: copies kept with the operation, or files of this computer named in a message of theirs.
