@@ -17,52 +17,82 @@ function makeAgent(overrides = {}) {
   };
 }
 
-test('Claude and Codex apply /model and /effort immediately when idle', async () => {
-  for (const provider of ['claude', 'codex']) {
-    const agent = makeAgent();
-    const saved = { stopped: false, template: { provider } };
-    const writes = [];
-    const events = [];
+test('Claude applies /model and /effort immediately when idle; Codex restarts with resume', async () => {
+  const agent = makeAgent();
+  const saved = { stopped: false, template: { provider: 'claude' } };
+  const writes = [];
+  const events = [];
 
-    const r1 = await applyAgentSwitch({
-      name: 'worker',
-      agent,
-      saved,
-      field: 'model',
-      value: provider === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-terra',
-      isCurrentAgent: () => true,
-      applySlash: (_a, s) => writes.push(s),
-      applyPermission: async () => true,
-      restart: () => ({ mode: 'restarted' }),
-      notify: (ev, payload) => events.push([ev, payload]),
-    });
-    assert.equal(r1.mode, 'applied');
+  const r1 = await applyAgentSwitch({
+    name: 'worker',
+    agent,
+    saved,
+    field: 'model',
+    value: 'claude-opus-5-5',
+    isCurrentAgent: () => true,
+    applySlash: (_a, s) => writes.push(s),
+    applyPermission: async () => true,
+    restart: () => ({ mode: 'restarted' }),
+    notify: (ev, payload) => events.push([ev, payload]),
+  });
+  assert.equal(r1.mode, 'applied');
 
-    const r2 = await applyAgentSwitch({
-      name: 'worker',
-      agent,
-      saved,
-      field: 'effort',
-      value: 'high',
-      isCurrentAgent: () => true,
-      applySlash: (_a, s) => writes.push(s),
-      applyPermission: async () => true,
-      restart: () => ({ mode: 'restarted' }),
-      notify: (ev, payload) => events.push([ev, payload]),
-    });
-    assert.equal(r2.mode, 'applied');
-    assert.deepEqual(writes, [
-      `/model ${provider === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-terra'}`,
-      '/effort high',
-    ]);
-    assert.equal(events.length, 2);
-    assert.equal(events[0][0], 'agent-setting-applied');
-  }
+  const r2 = await applyAgentSwitch({
+    name: 'worker',
+    agent,
+    saved,
+    field: 'effort',
+    value: 'high',
+    isCurrentAgent: () => true,
+    applySlash: (_a, s) => writes.push(s),
+    applyPermission: async () => true,
+    restart: () => ({ mode: 'restarted' }),
+    notify: (ev, payload) => events.push([ev, payload]),
+  });
+  assert.equal(r2.mode, 'applied');
+  assert.deepEqual(writes, ['/model claude-opus-5-5', '/effort high']);
+  assert.equal(events.length, 2);
+  assert.equal(events[0][0], 'agent-setting-applied');
+
+  const codexAgent = makeAgent();
+  const codexSaved = { stopped: false, sessionId: 'sess-123', template: { provider: 'codex' } };
+  let codexRestarts = 0;
+  const cm = await applyAgentSwitch({
+    name: 'coder',
+    agent: codexAgent,
+    saved: codexSaved,
+    field: 'model',
+    value: 'gpt-6.1-terra',
+    isCurrentAgent: () => true,
+    applySlash: () => assert.fail('codex should not use slash command'),
+    applyPermission: async () => true,
+    restart: () => {
+      codexRestarts++;
+      return { mode: 'restarted' };
+    },
+  });
+  const ce = await applyAgentSwitch({
+    name: 'coder',
+    agent: codexAgent,
+    saved: codexSaved,
+    field: 'effort',
+    value: 'high',
+    isCurrentAgent: () => true,
+    applySlash: () => assert.fail('codex should not use slash command'),
+    applyPermission: async () => true,
+    restart: () => {
+      codexRestarts++;
+      return { mode: 'restarted' };
+    },
+  });
+  assert.equal(cm.mode, 'restarted');
+  assert.equal(ce.mode, 'restarted');
+  assert.equal(codexRestarts, 2);
 });
 
 test('mid-turn switches queue, coalesce same-field, preserve model+effort, and notify on confirm', async () => {
   const agent = makeAgent({ inFlight: true, atPrompt: false });
-  const saved = { stopped: false, template: { provider: 'codex' } };
+  const saved = { stopped: false, template: { provider: 'claude' } };
   const writes = [];
   const events = [];
   const opts = {
@@ -78,8 +108,8 @@ test('mid-turn switches queue, coalesce same-field, preserve model+effort, and n
     maxTries: 50,
   };
 
-  const r1 = await applyAgentSwitch({ ...opts, field: 'model', value: 'gpt-6.1-mini' });
-  const r2 = await applyAgentSwitch({ ...opts, field: 'model', value: 'gpt-6.1-terra' });
+  const r1 = await applyAgentSwitch({ ...opts, field: 'model', value: 'claude-sonnet-5-5' });
+  const r2 = await applyAgentSwitch({ ...opts, field: 'model', value: 'claude-opus-5-5' });
   const r3 = await applyAgentSwitch({ ...opts, field: 'effort', value: 'xhigh' });
 
   assert.equal(r1.mode, 'queued');
@@ -94,9 +124,9 @@ test('mid-turn switches queue, coalesce same-field, preserve model+effort, and n
   await sleep(60);
   clearPendingSwitches(agent);
 
-  assert.deepEqual(writes, ['/model gpt-6.1-terra', '/effort xhigh']);
+  assert.deepEqual(writes, ['/model claude-opus-5-5', '/effort xhigh']);
   assert.deepEqual(events, [
-    ['agent-setting-applied', { name: 'coder', field: 'model', value: 'gpt-6.1-terra' }],
+    ['agent-setting-applied', { name: 'coder', field: 'model', value: 'claude-opus-5-5' }],
     ['agent-setting-applied', { name: 'coder', field: 'effort', value: 'xhigh' }],
   ]);
 });

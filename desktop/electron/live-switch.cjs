@@ -1,6 +1,6 @@
 // Live model, effort, and permission switching with mid-turn queueing and back-to-back coalescing.
 
-const LIVE_SLASH_PROVIDERS = new Set(['claude', 'codex']);
+const LIVE_SLASH_PROVIDERS = new Set(['claude']);
 
 function supportsLivePermission(provider, permission) {
   if (!permission) return false;

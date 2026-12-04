@@ -809,7 +809,7 @@ export function App() {
     const tpl = tplOf(name);
     if (model === "__custom") { const id = await ask.prompt("Custom model", "Model id", tpl.model || ""); if (!id) return; model = id; }
     if (model === tpl.model) return;
-    const restarts = !["claude", "codex"].includes(tpl.provider) && !stopped[name];
+    const restarts = tpl.provider !== "claude" && !stopped[name];
     try {
       if (restarts) {
         const resumes = await window.army.keepsChat(name).catch(() => false);
@@ -826,7 +826,7 @@ export function App() {
     const tpl = tplOf(name);
     if (effort === (tpl.effort || "")) return;
     try {
-      if (!["claude", "codex"].includes(tpl.provider) && !stopped[name]) {
+      if (tpl.provider !== "claude" && !stopped[name]) {
         const busy = await window.army.isWorking(name);
         const description = (busy ? "Agent is working; switching now interrupts the current task. " : "") + ((await window.army.keepsChat(name).catch(() => false)) ? "The agent restarts and continues the conversation." : "This provider cannot resume, so the conversation starts fresh.");
         if (!(await ask.confirm(busy ? "Agent is working; switch now?" : "Change effort?", { description, action: "Change" }))) return;
