@@ -165,3 +165,9 @@ test('the CLI feedback survey is skipped with 0, only when its Skip choice is sh
   assert.equal(nudgeAnswer('antigravity', "How's the CLI experience so far?"), null);
   assert.equal(nudgeAnswer('claude', "How's the CLI experience so far? [0] Skip"), null);
 });
+
+test('codex approval with a long command between question and choices', () => {
+  const { attentionFrom } = require('./attention.cjs');
+  const t = 'Would you like to run the following command? $ python3 - <<PY ' + 'x'.repeat(2500) + ' › 1. Yes, proceed (y) 2. No, and tell Codex what to do differently (esc)';
+  require('node:assert').strictEqual(attentionFrom(t, { provider: 'codex', hadTurn: true }), 'Approve command');
+});

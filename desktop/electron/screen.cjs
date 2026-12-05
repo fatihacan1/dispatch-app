@@ -62,7 +62,9 @@ function parseMenu(rawLines) {
   // Below the options only the key hints; the prompt box under them means the list is old output.
   let below = 0; for (let i = last + 1; i <= end; i++) { if (RULE.test(lines[i]) || /^ *[>❯›] *$/.test(lines[i])) return null; if (lines[i].trim()) below++; }
   if (below > 5) return null;
-  const hinted = lines.slice(last + 1, end + 1).some(l => HINT.test(l));
+  // Codex shows a long command over its approval menu ("[… 41 lines] ⌃a view all"), pushing the question out of reach,
+  // and draws no key hints under it: its options carry their own keys ("Yes, proceed (y)", "No, and tell Codex … (esc)").
+  const hinted = lines.slice(last + 1, end + 1).some(l => HINT.test(l)) || (numbered && options.some(o => /\((?:esc|y|n|a|p)\)$/i.test(o)));
   if (!numbered && !hinted) return null;
   // Above: the question right over the options, the details before it, up to a rule or the top of the block.
   let q = first - 1; while (q >= 0 && !lines[q].trim()) q--;

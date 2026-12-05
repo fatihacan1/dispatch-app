@@ -76,3 +76,10 @@ test('agy with commands running in the background: the strip under the box does 
   assert.strictEqual(screen.agyState(strip('', '? for shortcuts')), 'idle');
   assert.strictEqual(screen.agyState(strip('half a message', '')), 'typing');
 });
+
+test('codex approval with a long command (question scrolled away) is still an approval', () => {
+  const lines = L(`  needle="$('#crop').src=..."\n  if needle not in s: raise SystemExit('needle missing')\n  [… 41 lines] ⌃a view all\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)`);
+  assert.strictEqual(screen.menuKind(screen.parseMenu(lines)), 'Approve command');
+  // A numbered list in prose with a selector but no key hints and no question stays nothing.
+  assert.strictEqual(screen.parseMenu(L(`some text\n› 1. first thing\n  2. second thing`)), null);
+});

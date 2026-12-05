@@ -13,7 +13,8 @@ function normalize(text) {
 function approvalPrompt(t) {
   const asks = /(?:do you want to|would you like to) (?:proceed|run|make|create|allow|apply|delete|overwrite|execute|write|edit)[^?]{0,200}\?|allow (?:execution|this|command|tool)[^?]{0,200}\?|apply this change\?/.exec(t);
   if (!asks) return false;
-  const rest = t.slice(asks.index, asks.index + 1200);
+  // Codex prints the whole command between the question and the choices: a long script runs past 1200 characters.
+  const rest = t.slice(asks.index, asks.index + 4000);
   return /\b1\.\s*yes\b/.test(rest) && /\b[2-4]\.\s*no\b|\bno,? (?:and )?(?:tell|suggest)|\bno \((?:esc|n)\)/.test(rest);
 }
 // What a terminal chunk says once spinner glyphs and elapsed timers are gone. A stalled CLI redraws

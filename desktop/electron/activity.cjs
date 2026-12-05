@@ -63,7 +63,7 @@ function parseClaude(o) {
 function parseCodex(o) {
   const out = { steps: [] }; const p = o.payload || {};
   if (o.type === 'event_msg' && p.type === 'task_started') out.turn = true;
-  if (o.type === 'event_msg' && (p.type === 'task_complete' || p.type === 'turn_aborted')) { out.turn = false; out.final = String(p.last_agent_message || '').trim(); }
+  if (o.type === 'event_msg' && (p.type === 'task_complete' || p.type === 'turn_aborted')) { out.turn = false; out.final = String(p.last_agent_message || '').trim(); if (!out.final && p.error?.message) out.final = `Codex error: ${String(p.error.message).trim()}`; }
   if (o.type === 'event_msg' && p.type === 'token_count' && p.info?.last_token_usage) {
     const l = p.info.last_token_usage, t = p.info.total_token_usage || {}, cached = l.cached_input_tokens || 0;
     out.usage = { used: l.input_tokens || 0, cached, fresh: Math.max(0, (l.input_tokens || 0) - cached), output: l.output_tokens || 0, window: p.info.model_context_window || null, session: { input: t.input_tokens || 0, cached: t.cached_input_tokens || 0, output: t.output_tokens || 0 } };
