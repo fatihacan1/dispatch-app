@@ -10,7 +10,7 @@ on:
         description: Release tag to attach the macOS files to (for example v1.0.0)
         required: true
   push:
-    branches: ['release/**', 'kerem/windows-copilot-1.0']
+    branches: ['release/**']
 
 permissions:
   contents: write

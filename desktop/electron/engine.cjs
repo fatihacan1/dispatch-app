@@ -337,6 +337,7 @@ function bossVisibleTemplates() {
 }
 function watch() {
   watcher?.close();
+  if (!isMock(workspace)) require('./git-exclude.cjs').excludeDispatch(workspace);
   clearTimeout(codeIndexTimer);
   codeIndexWorkspace = null;
   storage.migrate(workspace);
