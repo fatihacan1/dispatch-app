@@ -129,3 +129,43 @@ test('boss writes wait as suggestions; repeated reads skip facts already given',
     child.kill();
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('vault off: the boss prompt is byte for byte what the engine built before vault mode', async () => {
+  const root = tmp();
+  try {
+    const m = make(root);
+    await m.writable('project').createEntities([{ name: 'deploy', entityType: 'convention', summary: 'Deploy from main', observations: ['Tags release'] }]);
+    // The engine's memory text before vault mode existed (engine.cjs, startAgent), kept here verbatim.
+    const before = mem => (mem.settings().autoInject ? mem.overview().text : '') + `\nDispatch memory is on (${mem.active().join(' + ')}${mem.settings().bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files.${mem.settings().askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}`;
+    for (const patch of [{}, { askBeforeSave: false }, { bossCanWrite: false, includeGlobal: false }, { autoInject: false }, { vaultPath: path.join(root, 'Beyin') }]) {
+      m.saveSettings(patch);
+      const fresh = make(root);
+      assert.equal(fresh.vault, null);
+      assert.equal(fresh.promptText({ provider: 'claude' }), before(fresh), JSON.stringify(patch));
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// Review L2: the vault-off output is pinned to what the code before vault mode (d300b07) produced for fixed
+// made-up data: the whole memory part of the boss prompt, and the server's full tools/list (schemas included).
+test('vault off: prompt text and tools/list equal the golden output of the code before vault mode', async () => {
+  const golden = require('./fixtures/memory-off.json'), DATA = require('./fixtures/memory-off-data.cjs');
+  const root = tmp();
+  try {
+    for (const { patch, text } of golden.prompts) {
+      const m = create(DATA.write(root, patch));
+      assert.equal(m.vault, null);
+      for (const provider of ['claude', 'codex']) assert.equal(m.promptText({ provider }), text, `${provider} ${JSON.stringify(patch)}`);
+    }
+    const dirs = DATA.write(root, {});
+    const child = require('node:child_process').spawn(process.execPath, [path.join(__dirname, 'mcp-memory.cjs')], { env: { ...process.env, DISPATCH_MEMORY_GLOBAL_DIR: dirs.globalDir, DISPATCH_MEMORY_PROJECT_DIR: dirs.projectDir, DISPATCH_MEMORY_LOG: '' } });
+    let buf = '';
+    const tools = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('no tools/list answer')), 10000);
+      child.stdout.on('data', d => { buf += d; const l = buf.split('\n').find(x => x.includes('"id":1')); if (l) { clearTimeout(timer); resolve(JSON.parse(l).result.tools); } });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
+    });
+    child.kill();
+    assert.deepEqual(tools, golden.tools);
+  } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+});

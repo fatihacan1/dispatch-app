@@ -639,9 +639,9 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   if (provider === 'local' && !localConfig) throw new Error('Configure Local AI in Providers first.');
   // Dispatch memory belongs to the boss alone; sub-agents get facts from the boss in their task.
   const mem = name === 'boss' ? memoryStore() : null;
-  const mcpConfig = mcp.configure(viaCodex ? 'codex' : localProvider ? 'local' : provider, template, demo ? cmd => ({ file: cmd, args: [] }) : resolveCommand, localConfig && !viaCodex ? localAI.envConfig(localConfig) : null, { memory: !!mem && mem.active().length > 0, servers: serverStore().list().some(s => s.access !== 'off'), connectors: connectorHub.forAgents(), catalog: connectorHub.catalog().items, appsDir: path.join(workspace, '.dispatch', 'mcp-apps'), agent: name, builtinEnv });
+  const mcpConfig = mcp.configure(viaCodex ? 'codex' : localProvider ? 'local' : provider, template, demo ? cmd => ({ file: cmd, args: [] }) : resolveCommand, localConfig && !viaCodex ? localAI.envConfig(localConfig) : null, { memory: !!mem && mem.active().length > 0, servers: serverStore().list().some(s => s.access !== 'off'), connectors: connectorHub.forAgents(), catalog: connectorHub.catalog().items, appsDir: path.join(workspace, '.dispatch', 'mcp-apps'), agent: name, memorySession: saved?.chatId || crypto.randomUUID(), builtinEnv });
   const memoryOn = mcpConfig.ids.includes('memory');
-  const memoryText = memoryOn ? (mem.settings().autoInject ? mem.overview().text : '') + `\nDispatch memory is on (${mem.active().join(' + ')}${mem.settings().bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files.${mem.settings().askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}` : '';
+  const memoryText = memoryOn ? mem.promptText({ provider }) : '';
   const providerSettings = bossProviders();
   const providerInfo = [...providersLib.PROVIDERS.map(p => ({ id: p.id, name: p.name })), { id: 'local', name: 'Local AI' }].filter(p => providerEnabled(p.id)).map(p => { const settings = providerSettings[p.id] || {}; return `${p.name} (${p.id})${settings.plan && settings.plan !== 'unknown' ? ' · ' + settings.plan : ''}${settings.note ? ' · ' + settings.note : ''}`; }).join('\n');
   // Custom providers the user added under Local AI, by the name they gave them: without this the boss only sees
@@ -1701,20 +1701,31 @@ let memoryWatcher = null;
 function watchMemory() {
   memoryWatcher?.close();
   const m = memoryStore();
-  memoryWatcher = chokidar.watch([...Object.values(m.files), ...Object.values(m.settingsFiles), path.join(workspace, '.dispatch', 'memory-log.jsonl'), m.candidatesFile], { ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 120 } });
+  // In vault mode the vault folder is watched too (notes edited in Obsidian or by hand show up at once).
+  memoryWatcher = chokidar.watch([...Object.values(m.files), ...Object.values(m.settingsFiles), path.join(workspace, '.dispatch', 'memory-log.jsonl'), m.candidatesFile, ...(m.vault ? [m.vault.root] : [])], { ignoreInitial: true, ignored: p => /[\\/](\.[^\\/]+|node_modules)$/.test(p), awaitWriteFinish: { stabilityThreshold: 120 } });
   memoryWatcher.on('all', file => notify(path.resolve(file) === path.resolve(m.candidatesFile) ? 'memory-candidates' : 'memory-changed', null));
 }
 async function memorySnapshot() {
   const m = memoryStore(), scopes = {};
   for (const s of memoryLib.SCOPES) { const g = await m.graph(s); scopes[s] = { file: m.files[s], enabled: m.enabled(s), entities: g.entities, relations: g.relations, tokens: m.tokens(g.entities.map(e => [e.name, e.entityType, e.summary, ...e.observations].join(' ')).join('\n')) }; }
-  const o = m.overview();
-  return { settings: m.settings(), scopes, overview: { text: o.text, shown: o.shown, total: o.total, tokens: o.tokens }, activity: m.activity() };
+  const o = m.overview(undefined, {});
+  const vault = m.vault ? { root: m.vault.root, project: m.vaultProject(), companionDir: m.vault.companionDir, store: m.vault.store, projects: m.vault.projects(), notes: m.vault.notes().length } : null;
+  return { vault, settings: m.settings(), scopes, overview: { text: o.text, shown: o.shown, total: o.total, tokens: o.tokens }, activity: m.activity() };
 }
 const memScope = s => { if (!memoryLib.SCOPES.includes(s)) throw new Error('Unknown memory scope'); return s; };
 ipcMain.handle('memory:get', () => memorySnapshot());
 ipcMain.handle('memory:candidates', () => memoryStore().candidates());
 ipcMain.handle('memory:resolve', (_e, id, approve) => memoryStore().resolve(String(id), !!approve));
-ipcMain.handle('memory:settings', (_e, patch) => memoryStore().saveSettings(patch || {}));
+// The CLAUDE.md / AGENTS.md block (vault-instructions.cjs) follows the vault and instructionBlock settings.
+const vaultInstructions = require('./vault-instructions.cjs');
+const syncInstructions = () => { try { vaultInstructions.sync(workspace, memoryStore()); } catch {} };
+ipcMain.handle('memory:settings', (_e, patch) => { const out = memoryStore().saveSettings(patch || {}); if (patch && ('vaultEnabled' in patch || 'vaultPath' in patch)) watchMemory(); if (patch && ['instructionBlock', 'vaultEnabled', 'vaultPath', 'vaultProject'].some(k => k in patch)) syncInstructions(); return out; });
+// Vault migration (vault-migrate.cjs): plan shows what would happen; apply backs up, moves and turns vault mode on.
+const vaultMigrate = require('./vault-migrate.cjs');
+const vaultPlan = vaultPath => vaultMigrate.plan({ vault: String(vaultPath || '').trim(), globalDir: globalDir(), home: process.env.DISPATCH_TEST_HOME || os.homedir(), workspaces: [...new Set([workspace, ...recentWorkspaces()])] });
+ipcMain.handle('memory:vault-plan', (_e, vaultPath) => { const p = vaultPlan(vaultPath); return { text: vaultMigrate.describe(p), steps: p.steps.length, warnings: p.warnings }; });
+ipcMain.handle('memory:vault-apply', (_e, vaultPath) => { const r = vaultMigrate.apply(vaultPlan(vaultPath)); watchMemory(); notify('memory-changed', null); return r; });
+ipcMain.handle('memory:vault-rollback', () => { const f = memoryStore().settings().vaultLastManifest; if (!f) throw new Error('No migration to undo.'); const r = vaultMigrate.rollback(f); watchMemory(); notify('memory-changed', null); if (!r.ok) throw new Error(`Undo finished with problems:\n${r.problems.join('\n')}`); notify('memory-changed', null); return r; });
 ipcMain.handle('memory:save', async (_e, scope, entity, isNew) => {
   const m = memoryStore(), g = m.graphs[memScope(scope)];
   const name = String(entity?.name || '').trim(); if (!name) throw new Error('Name is required');
@@ -1726,9 +1737,9 @@ ipcMain.handle('memory:save', async (_e, scope, entity, isNew) => {
 });
 ipcMain.handle('memory:delete', async (_e, scope, name) => { const m = memoryStore(); await m.graphs[memScope(scope)].deleteEntities([String(name)]); m.record({ by: 'user', tool: 'delete_entities', scope, detail: String(name), ok: true }); return true; });
 ipcMain.handle('memory:relation', async (_e, scope, relation, remove) => { const m = memoryStore(), g = m.graphs[memScope(scope)]; const r = { from: String(relation.from), to: String(relation.to), relationType: String(relation.relationType || '').trim() }; if (!r.relationType) throw new Error('Relation type is required'); if (remove) await g.deleteRelations([r]); else await g.createRelations([r]); m.record({ by: 'user', tool: remove ? 'delete_relations' : 'create_relations', scope, detail: `${r.from} ${r.relationType} ${r.to}`, ok: true }); return true; });
-ipcMain.handle('memory:reveal', (_e, scope) => { const f = memoryStore().files[memScope(scope)]; fs.mkdirSync(path.dirname(f), { recursive: true }); if (fs.existsSync(f)) shell.showItemInFolder(f); else void shell.openPath(path.dirname(f)); return true; });
+ipcMain.handle('memory:reveal', (_e, scope) => { const m = memoryStore(); if (m.vault) { const dir = m.vault.abs(memScope(scope) === 'global' ? m.vault.companionDir : m.vault.projectDir(m.vaultProject())); fs.mkdirSync(dir, { recursive: true }); void shell.openPath(dir); return true; } const f = m.files[memScope(scope)]; fs.mkdirSync(path.dirname(f), { recursive: true }); if (fs.existsSync(f)) shell.showItemInFolder(f); else void shell.openPath(path.dirname(f)); return true; });
 ipcMain.handle('memory:clear-activity', () => { try { fs.writeFileSync(path.join(workspace, '.dispatch', 'memory-log.jsonl'), ''); } catch {} return true; });
-const builtinEnv = (id, opts = {}) => id === 'blender' ? { DISPATCH_BLENDER_EXE: require('./blender.cjs').exe() } : id === 'servers' ? { DISPATCH_SERVERS_URL: serversBridge.url, DISPATCH_AGENT: opts.agent || 'agent' } : id === 'memory' ? { DISPATCH_MEMORY_GLOBAL_DIR: globalDir(), DISPATCH_MEMORY_PROJECT_DIR: path.join(workspace, '.dispatch'), DISPATCH_MEMORY_LOG: path.join(workspace, '.dispatch', 'memory-log.jsonl'), DISPATCH_AGENT: 'boss' } : id === 'comfyui' ? { COMFY_URL: tools.comfyConfig().url, COMFY_ROOT: tools.comfyConfig().layout?.root || '', DISPATCH_OUTPUTS: outputsFile() } : id === 'voicestudio' ? { VOICE_URL: tools.voiceUrl(), DISPATCH_OUTPUTS: outputsFile() } : {};
+const builtinEnv = (id, opts = {}) => id === 'blender' ? { DISPATCH_BLENDER_EXE: require('./blender.cjs').exe() } : id === 'servers' ? { DISPATCH_SERVERS_URL: serversBridge.url, DISPATCH_AGENT: opts.agent || 'agent' } : id === 'memory' ? { DISPATCH_MEMORY_GLOBAL_DIR: globalDir(), DISPATCH_MEMORY_PROJECT_DIR: path.join(workspace, '.dispatch'), DISPATCH_MEMORY_LOG: path.join(workspace, '.dispatch', 'memory-log.jsonl'), DISPATCH_AGENT: 'boss', ...(opts.memorySession ? { DISPATCH_MEMORY_SESSION: String(opts.memorySession).replace(/\W/g, '').slice(0, 8) } : {}) } : id === 'comfyui' ? { COMFY_URL: tools.comfyConfig().url, COMFY_ROOT: tools.comfyConfig().layout?.root || '', DISPATCH_OUTPUTS: outputsFile() } : id === 'voicestudio' ? { VOICE_URL: tools.voiceUrl(), DISPATCH_OUTPUTS: outputsFile() } : {};
 let outputsWatcher = null, galleryWatcher = null, outputsOffset = 0;
 function readOutputs(onlyNew = false) { let lines = []; try { lines = fs.readFileSync(outputsFile(), 'utf8').split('\n').filter(Boolean); } catch {} const start = onlyNew ? Math.min(outputsOffset, lines.length) : 0; outputsOffset = lines.length; return lines.slice(start).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); }
 function appendOutput(event) { try { fs.mkdirSync(path.dirname(outputsFile()), { recursive: true }); fs.appendFileSync(outputsFile(), JSON.stringify({ time: Date.now(), ...event }) + '\n'); } catch {} }
