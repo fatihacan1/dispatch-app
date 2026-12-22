@@ -1517,5 +1517,11 @@
 "Balanced: the cheapest model that fits the task. Save quota: one step cheaper. Prioritize quality: the strongest model.": "Dengeli: işe yeten en ucuz model. Kotayı koru: bir basamak daha ucuzu. Kaliteye öncelik ver: en güçlü model.",
 "Off by default. For several agents coding at once: each claims the files it changes, can work in its own copy of the project, and the lead accepts or sends back the work. While it is off, agents get no extra instructions and none of it runs.": "Varsayılan olarak kapalıdır. Aynı anda kod yazan birden fazla ajan için: her ajan değiştireceği dosyaları sahiplenir, projenin kendi kopyasında çalışabilir ve lead işi kabul eder ya da geri gönderir. Kapalıyken ajanlara ek talimat gitmez ve bunların hiçbiri çalışmaz.",
 "Model selection may pick it.": "Model seçimi bunu seçebilir.",
-"Model selection may pick it. Its limits are read only when you refresh them, and stay valid until they reset.": "Model seçimi bunu seçebilir. Limitleri yalnızca sen yenilediğinde okunur ve sıfırlanana kadar geçerli kalır."
+"Model selection may pick it. Its limits are read only when you refresh them, and stay valid until they reset.": "Model seçimi bunu seçebilir. Limitleri yalnızca sen yenilediğinde okunur ve sıfırlanana kadar geçerli kalır.",
+"Show live": "Canlı göster",
+"Being made now": "Şu an yapılıyor",
+"Show": "Göster",
+"Open the whole page": "Tam sayfada aç",
+"Hide the live view": "Canlı ekranı gizle",
+"Live view beside the chat": "Sohbetin yanında canlı ekran"
 }

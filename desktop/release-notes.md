@@ -1,6 +1,4 @@
-0.2.29
-- **See what goes into memory, and where.** The popup that asks before something is remembered now says on top, in color, what it is and where it is saved: in this project's memory or in the one every project shares.
-- **No more false sign-in stops.** A new Claude agent no longer waits for a sign-in just because Claude says that its login ends in a few days.
-- **Switching accounts asks in the chat.** Claude's question about copying the session to the other account now shows in the chat, not only in the terminal.
-- **No hidden notes.** Claude's own memory is now off for every Claude agent Dispatch starts, not only for the boss. You can turn it back on in Settings.
-- **For the Vault: ask or do not ask.** With the Vault on, two new settings let the work log and project notes be saved without asking, and each can be undone. Both start off. Thanks to Kerem.
+0.2.30
+- **New tool: Kiln.** Ask for a 3D model and watch it take shape, block by block. Move, recolor or resize any part, then export GLB, STL or OBJ. Install it from Tools > Market.
+- **Watch it beside the chat.** While a model is being made, the chat offers Show live, and the model opens in a panel on the right. It works for Blender too: what an agent models there shows in the same panel.
+- **Show in folder.** Pictures and videos opened from the chat have a new button that shows the file in its folder.

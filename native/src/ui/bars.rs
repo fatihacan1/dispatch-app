@@ -91,9 +91,9 @@ impl Shell {
     }
 
     pub fn head(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let th = t(cx); let s = self.store.read(cx); let agent = s.agents.iter().find(|a| a.name == s.selected).cloned(); let lists = s.templates.clone(); let (mode, side, h) = (self.mode, self.side, th.hover);
+        let th = t(cx); let s = self.store.read(cx); let agent = s.agents.iter().find(|a| a.name == s.selected).cloned(); let lists = s.templates.clone(); let (mode, side, h) = (self.mode, self.side_fits(window, cx), th.hover);
         // With little room the words of the buttons go first, then the chips that would be cut off; the model stays longest.
-        let wide = f32::from(window.viewport_size().width) - 100. - if side { 340. } else { 0. }; let wide = wide - if self.files.read(cx).open { let (n, w) = self.files_width(window, cx); (if self.files.read(cx).compact() { n } else { w }) + 10. } else { 0. }; let narrow = wide <= 760.;
+        let wide = f32::from(window.viewport_size().width) - 100. - if side { 340. } else { 0. }; let wide = wide - if self.files.read(cx).open { let (n, w) = self.files_width(window, cx); (if self.files.read(cx).compact() { n } else { w }) + 10. } else { 0. } - self.live_width(window, cx); let narrow = wide <= 760.; let tiny = wide <= 620.;
         let seg = |label: &'static str, m: Mode| row().id(label).control(label).w(px(76.)).h(px(26.)).justify_center().rounded_full().cursor_pointer().text_size(px(13.)).when(mode == m, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if mode == m { th.text } else { th.text_3 }).child(tr(label)).on_click(cx.listener(move |s, _, w, cx| { s.mode = m; s.visit += 1; s.focus_body(w, cx); cx.notify(); }));
         let tabs = div().relative().flex_none().p(px(3.)).child(motion::glide_x(div().top(px(3.)).h(px(26.)).rounded_full().bg(th.selected), "mode", if mode == Mode::Chat { 3. } else { 79. }, 76., cx)).child(row().relative().child(seg("Chat", Mode::Chat)).child(seg("Terminal", Mode::Terminal)));
         let mut title = row().gap(px(8.)).min_w_0().overflow_hidden();
@@ -102,7 +102,7 @@ impl Shell {
             let pick = |id: &'static str, field: &'static str, value: &str| { let name = setting(field, value); row().id(id).control(name.clone()).relative().h(px(30.)).px(px(9.)).min_w(px(60.)).rounded_full().cursor_pointer().bg(th.raised).soft(h).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(place(id)).child(div().min_w_0().truncate().child(name)).on_click(cx.listener(move |s, _, _, cx| s.pick(field, placed(id), cx))) };
             // What everything else in this row takes, with the gaps; a chip is shown only when its words fit.
             let long = |x: &str| x.chars().count() as f32; let chip = |k: &str, v: &str| long(&setting(k, v)) * 7.2 + 26.;
-            let rest = 32. + 158. + 14. * 7. + 44. + if s.selected == "boss" { 100. } else { 0. } + if narrow { 34. } else { 98. } + 64. + if self.files.read(cx).open { 0. } else if narrow { 49. } else { 86. } + 32. + long(&a.name) * 8.2;
+            let rest = 32. + 158. + 14. * 7. + 44. + if s.selected == "boss" { 100. } else { 0. } + if narrow { 34. } else { 98. } + 64. + if self.live.read(cx).any() { 48. } else { 0. } + if self.files.read(cx).open { 0. } else if narrow { 49. } else { 86. } + 32. + long(&a.name) * 8.2;
             let mut room = wide - rest - chip("model", &a.model); let mut fits = |k: &str, v: &str| { let w = chip(k, v); if w <= room { room -= w; true } else { false } };
             let permission = has("permissions") && fits("permission", &a.permission); let effort = has("efforts") && !narrow && fits("effort", &a.effort);
             let who = a.name.clone(); title = title.child(row().relative().id("agent-id").gap(px(8.)).mr(px(6.)).flex_none().child(place("agent-id")).on_hover(cx.listener(move |s, h: &bool, _, cx| s.hover_card(cards::About::Agent(who.clone()), *h, placed("agent-id"), cx))).child(provider(&a.provider, 18.)).when(wide > 420., |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(a.name.clone())))).when(wide > 600., |d| d.child(pick("agent-model", "model", &a.model)))
@@ -112,15 +112,16 @@ impl Shell {
         let tracking=s.prefs["usageTracking"]==true;
         let routing_cfg=s.pages.get("routing:get").and_then(|r|r.as_ref().ok()).cloned();
         let files = self.files.read(cx).open; row().h(px(52.)).flex_none().px(px(16.)).gap(px(14.)).when(!files, |d| d.child(row().id("show-files").control("Show files").h(px(30.)).px(px(10.)).gap(px(6.)).flex_none().rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).soft(h).child(icon("code", 15., th.text_2)).when(!narrow, |d| d.child(tr("Files"))).tooltip(|_, cx| super::picker::hint("Files, editor and terminal (Ctrl E)", cx)).on_click(cx.listener(|s, _, w, cx| s.show_files(true, w, cx))))).child(title).child(tabs).child(div().flex_1())
-            .child(self.ring(cx))
-            .when(show_routing,|d|{
+            .when(!tiny, |d| d.child(self.ring(cx)))
+            .when(show_routing && !tiny,|d|{
                 let cfg=routing_cfg.as_ref();
                 let label=if !tracking && cfg.is_some_and(|v|v["auto"]==true||v["hints"]==true){"Paused"}else if cfg.is_some_and(|v|v["auto"]==true){"Auto"}else if cfg.is_some_and(|v|v["hints"]==true){"Suggest"}else{"Manual"};
                 d.child(row().id("routing").control("Model routing").relative().child(place("routing")).h(px(30.)).px(px(9.)).gap(px(5.)).flex_none().rounded_full().cursor_pointer().bg(th.raised).soft(h).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(crate::lang::tr(label)).child(icon("chevron-down",13.,th.text_2)).on_click(cx.listener(|s,_,_,cx| s.routing_menu(placed("routing"),cx))))
             })
             .map(|d| d.child(row().id("new-chat").control("New chat").h(px(32.)).px(px(10.)).gap(px(7.)).flex_none().rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).soft(h).child(icon("plus", 14., th.text_2)).when(!narrow, |d| d.child(tr("New chat"))).on_click(cx.listener(|s, _, _, cx| s.new_chat(cx)))))
-            .child({ let on = self.office.read(cx).open; round("office", "cube", if on { "Hide office" } else { "Office view (Ctrl J)" }, cx).when(on, |d| d.bg(th.selected)).on_click(cx.listener(|s, _, w, cx| s.office.update(cx, |o, cx| o.toggle(w, cx)))) })
-            .child(round("side", "panel-right", if side { "Hide side panel" } else { "Show side panel" }, cx).on_click(cx.listener(|s, _, _, cx| { s.side = !s.side; cx.notify(); })))
+            .when(self.live.read(cx).any(), |d| { let l = self.live.read(cx); let (on, mark) = (l.open, l.mark()); let label = if on { "Hide the live view" } else { "Live view beside the chat" }; d.child(row().id("live-toggle").control(label).justify_center().size(px(34.)).rounded_full().flex_none().cursor_pointer().when(on, |d| d.bg(th.selected)).soft(h).child(match mark { Some(m) => img(m).size(px(19.)).into_any_element(), None => icon("cube", 17., th.text_2).into_any_element() }).tooltip(move |_, cx| super::picker::hint(tr(label).to_string(), cx)).on_click(cx.listener(|s, _, w, cx| s.live.update(cx, |l, cx| l.toggle(w, cx))))) })
+            .when(!tiny, |d| d.child({ let on = self.office.read(cx).open; round("office", "cube", if on { "Hide office" } else { "Office view (Ctrl J)" }, cx).when(on, |d| d.bg(th.selected)).on_click(cx.listener(|s, _, w, cx| s.office.update(cx, |o, cx| o.toggle(w, cx)))) }))
+            .child(round("side", "panel-right", if side { "Hide side panel" } else { "Show side panel" }, cx).on_click(cx.listener(|s, _, w, cx| { if s.side && !s.side_fits(w, cx) { s.live.update(cx, |l, cx| l.show(false, w, cx)); } else { s.side = !s.side; } cx.notify(); })))
     }
     pub fn foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let th = t(cx); let me = cx.entity().downgrade(); let servers = self.servers.update(cx, |s, cx| s.bar(move |id, w, cx| { let _ = me.update(cx, |s, cx| { s.go("servers", w, cx); s.servers.update(cx, |s, cx| s.open(id, w, cx)); }); }, cx));

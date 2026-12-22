@@ -59,7 +59,7 @@ const HOST: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>h
 <script>const f=document.getElementById('f');addEventListener('message',e=>{if(e.source===f.contentWindow&&e.data&&e.data.type==='dispatch:tool-status'&&typeof e.data.status==='object')window.ipc.postMessage(JSON.stringify(e.data.status))});
 window.toolCommand=c=>f.contentWindow.postMessage({type:'dispatch:tool-command',command:c},'*');</script></body></html>"##;
 /// The address with Dispatch's language in it, safe inside the page that holds it.
-fn address(url: &str) -> String { let (head, hash) = url.split_once('#').map_or((url, String::new()), |(a, b)| (a, format!("#{b}"))); format!("{head}{}lang={}{hash}", if head.contains('?') { "&" } else { "?" }, crate::lang::code()).replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;") }
+pub fn address(url: &str) -> String { let (head, hash) = url.split_once('#').map_or((url, String::new()), |(a, b)| (a, format!("#{b}"))); format!("{head}{}lang={}{hash}", if head.contains('?') { "&" } else { "?" }, crate::lang::code()).replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;") }
 fn origin(url: &str) -> Option<String> { let (scheme, rest) = url.split_once("://")?; Some(format!("{scheme}://{}", rest.split(['/', '?', '#']).next()?)) }
 fn answers(url: &str) -> bool { ureq::Agent::new_with_config(ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(3))).http_status_as_error(false).tls_config(crate::back::net::tls()).build()).get(url).call().is_ok() }
 /// The page's own icon, the way a browser looks for it.
@@ -120,6 +120,8 @@ impl Tools {
         // Bellyflop is part of Dispatch, and sits with the tools where this build has it.
         ask(&self.store.clone(), "mcp:status", json!([]), window, cx, |s: &mut Self, r, _, _| if r.is_ok_and(|v| v["bellyflop"] == json!(true)) && s.tool("bellyflop").is_none() { s.items.push(json!({ "id": "bellyflop", "name": "Bellyflop", "pageUrl": "builtin:bellyflop" })); });
     }
+    /// Every tool with a page of its own: id, name, address and icon.
+    pub fn pages(&self) -> Vec<(String, String, String, Option<Arc<Image>>)> { self.items.iter().filter(|x| g(x, "pageUrl").starts_with("http")).map(|x| { let id = g(x, "id"); let m = self.marks.get(&id).cloned(); (id, g(x, "name"), g(x, "pageUrl"), m) }).collect() }
     pub fn rows(&self) -> usize { self.items.len() }
     fn tool(&self, id: &str) -> Option<&Value> { self.items.iter().find(|x| g(x, "id") == id) }
     fn find_mark(&self, id: String, page: String, own: String, cx: &mut Context<Self>) {
