@@ -38,16 +38,16 @@ Our own tools, each in its own repository. Bellyflop ships with Dispatch for Win
 
 | | Tool | What it does |
 |---|---|---|
-| <a href="https://github.com/fatihacan1/bellyflop"><img src="https://raw.githubusercontent.com/fatihacan1/bellyflop/main/assets/icon.png" width="48" height="48" alt="Bellyflop"></a> | **[Bellyflop](https://github.com/fatihacan1/bellyflop)** | Computer use for any model. Agents open apps, click, type and read windows on Windows, from a short text list instead of screenshots; a cheap image model looks only when needed, and a helper agent can do the steps for an expensive one. |
+| <a href="https://github.com/fatihacan1/bellyflop"><img src="https://raw.githubusercontent.com/fatihacan1/bellyflop/main/assets/icon.png" width="48" height="48" alt="Bellyflop"></a> | **[Bellyflop](https://github.com/fatihacan1/bellyflop)** | Fast computer use for any model, without paying for screenshots. Windows, OCR and [goggles](https://github.com/fatihacan1/goggles), a small model we trained ourselves, read the screen on your computer, with a graphics card in about 0.2 seconds, even in apps like Blender that hide their buttons. Say what you want and it does it. |
 | <a href="https://github.com/fatihacan1/dispatch-grab"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-grab/master/public/favicon.svg" width="48" height="48" alt="Grab"></a> | **[Grab](https://github.com/fatihacan1/dispatch-grab)** | Paste a link, get the video, pictures or audio: Instagram, X, YouTube, TikTok, Reddit and about 1,800 more sites (yt-dlp + gallery-dl). |
 | <a href="https://github.com/fatihacan1/dispatch-wolf"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-wolf/main/web/public/icon-192.png" width="48" height="48" alt="Wolf"></a> | **[Wolf](https://github.com/fatihacan1/dispatch-wolf)** | Chat, calls and screen share with your friends, peer to peer: no server, no accounts, end-to-end encrypted. |
 | <a href="https://github.com/fatihacan1/dispatch-warden"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-warden/main/public/favicon.svg" width="48" height="48" alt="Warden"></a> | **[Warden](https://github.com/fatihacan1/dispatch-warden)** | The admin panels of your self-hosted [Warden](https://github.com/fatihacan1/Warden) sign-in servers, over SSH tunnels and already signed in. |
 | <a href="https://github.com/fatihacan1/dispatch-yard"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-yard/main/web/favicon.svg" width="48" height="48" alt="Yard"></a> | **[Yard](https://github.com/fatihacan1/dispatch-yard)** | Your Kubernetes clusters on one page: every app from its web address to its disk, what is broken and why, logs, shells and YAML. Clusters stay read-only until you unlock them. |
 | <a href="https://github.com/fatihacan1/dispatch-kiln"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-kiln/main/public/favicon.svg" width="48" height="48" alt="Kiln"></a> | **[Kiln](https://github.com/fatihacan1/dispatch-kiln)** | 3D models that take shape beside the chat, part by part, while an agent builds them. Change any part by hand, watch an open Blender live, export GLB, STL or OBJ. |
 
-**Bellyflop** fills in a form from a text list, without a single screenshot:
+**Bellyflop** listens, fills in a form, then works in Blender, where our own model finds the buttons:
 
-![An agent fills in an order form with Bellyflop](https://raw.githubusercontent.com/fatihacan1/bellyflop/main/assets/demo.gif)
+![Bellyflop fills in an order form and adds a monkey in Blender, from two spoken wishes](https://raw.githubusercontent.com/fatihacan1/bellyflop/main/assets/demo.gif)
 
 **Kiln** builds a steam locomotive beside the chat:
 
