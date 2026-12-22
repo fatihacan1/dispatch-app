@@ -45,6 +45,12 @@ Our own tools, each in its own repository. Bellyflop ships with Dispatch for Win
 | <a href="https://github.com/fatihacan1/dispatch-yard"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-yard/main/web/favicon.svg" width="48" height="48" alt="Yard"></a> | **[Yard](https://github.com/fatihacan1/dispatch-yard)** | Your Kubernetes clusters on one page: every app from its web address to its disk, what is broken and why, logs, shells and YAML. Clusters stay read-only until you unlock them. |
 | <a href="https://github.com/fatihacan1/dispatch-kiln"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-kiln/main/public/favicon.svg" width="48" height="48" alt="Kiln"></a> | **[Kiln](https://github.com/fatihacan1/dispatch-kiln)** | 3D models that take shape beside the chat, part by part, while an agent builds them. Change any part by hand, watch an open Blender live, export GLB, STL or OBJ. |
 
+**Bellyflop** fills in a form from a text list, without a single screenshot:
+
+![An agent fills in an order form with Bellyflop](https://raw.githubusercontent.com/fatihacan1/bellyflop/main/assets/demo.gif)
+
+**Kiln** builds a steam locomotive beside the chat:
+
 ![An agent builds a steam locomotive in Kiln, beside the chat](https://raw.githubusercontent.com/fatihacan1/dispatch-kiln/main/docs/kiln.gif)
 
 ## Install
