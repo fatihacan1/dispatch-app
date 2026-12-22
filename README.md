@@ -45,9 +45,9 @@ Our own tools, each in its own repository. Bellyflop ships with Dispatch for Win
 | <a href="https://github.com/fatihacan1/dispatch-yard"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-yard/main/web/favicon.svg" width="48" height="48" alt="Yard"></a> | **[Yard](https://github.com/fatihacan1/dispatch-yard)** | Your Kubernetes clusters on one page: every app from its web address to its disk, what is broken and why, logs, shells and YAML. Clusters stay read-only until you unlock them. |
 | <a href="https://github.com/fatihacan1/dispatch-kiln"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-kiln/main/public/favicon.svg" width="48" height="48" alt="Kiln"></a> | **[Kiln](https://github.com/fatihacan1/dispatch-kiln)** | 3D models that take shape beside the chat, part by part, while an agent builds them. Change any part by hand, watch an open Blender live, export GLB, STL or OBJ. |
 
-**Bellyflop** listens, fills in a form, then works in Blender, where our own model finds the buttons:
+**Bellyflop** listens, fills in a form, then works in Blender, where our own model finds the buttons ([watch it with sound](https://github.com/fatihacan1/bellyflop/blob/main/assets/demo.mp4)):
 
-![Bellyflop fills in an order form and adds a monkey in Blender, from two spoken wishes](https://raw.githubusercontent.com/fatihacan1/bellyflop/main/assets/demo.gif)
+[![Bellyflop fills in an order form and adds a monkey in Blender, from two spoken wishes](https://raw.githubusercontent.com/fatihacan1/bellyflop/main/assets/demo.gif)](https://github.com/fatihacan1/bellyflop/blob/main/assets/demo.mp4)
 
 **Kiln** builds a steam locomotive beside the chat:
 
