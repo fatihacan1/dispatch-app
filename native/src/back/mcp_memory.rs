@@ -109,7 +109,7 @@ impl Server {
         let done = |r: Result<String>| match r { Ok(t) => json!({ "content": [mcp::text(t)] }), Err(e) => json!({ "content": [mcp::text(e.to_string())], "isError": true }) };
         let r: Result<String> = (|| {
             let Some(tool) = tool else { bail!("Unknown tool {name}") }; let gaps = missing(&tool.takes, a, writes); if !gaps.is_empty() { bail!("{name} needs {}. Nothing was saved or suggested; call it again with {} filled in.", gaps.join(", "), if gaps.len() > 1 { "these fields" } else { "this field" }) }
-            if writes && tool.write != Write::Ask && self.store.quiet_routine() && !self.store.important(name, a) {
+            if writes && tool.write != Write::Ask && !self.store.important(name, a) {
                 let note = if truthy_s(&a["note"]) { text(&a["note"]) } else { detail(name, a) }; if let Some(out) = self.store.write_quiet(name, a, &note, &self.agent)? {
                 let t = match &out { Value::String(s) => s.clone(), v => v.to_string() }; let mut e = base.clone(); e.insert("ok".into(), true.into()); e.insert("tokens".into(), super::memory::tokens(&t).into()); self.store.record(e); return Ok(t) }
             }

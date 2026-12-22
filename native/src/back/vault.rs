@@ -181,7 +181,15 @@ impl Read { pub fn value(&self) -> Value { json!({ "path": self.path, "exists": 
 /// A write on trial met something only the user may decide. Nothing of that file was written.
 #[derive(Debug)] pub struct Ask; impl std::fmt::Display for Ask { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("This change needs the user's approval.") } } impl std::error::Error for Ask {}
 /// While a write is on trial: whether text that disappears needs the user (not where words only move, or a card replaces the last one).
-thread_local! { static TRACE: std::cell::RefCell<Option<Vec<Step>>> = const { std::cell::RefCell::new(None) }; static TRIAL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
+/// A write without asking: the workspace's project, and whether it is a note (else a line of the work log).
+#[derive(Clone)] pub struct Trial { pub project: String, pub notes: bool }
+thread_local! { static TRACE: std::cell::RefCell<Option<Vec<Step>>> = const { std::cell::RefCell::new(None) }; static TRIAL: std::cell::RefCell<Option<Trial>> = const { std::cell::RefCell::new(None) }; }
+/// Whether text was taken out rather than added or reworded: most words of the changed lines are gone and clearly less stands in their place.
+fn loses(before: &str, after: &str) -> bool {
+    fn count(t: &str) -> HashMap<&str, i32> { let mut m = HashMap::new(); for l in t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("updated")) { *m.entry(l).or_insert(0) += 1; } m }
+    let (a, b) = (count(before), count(after)); let words = |x: &HashMap<&str, i32>, y: &HashMap<&str, i32>| { let mut w: HashMap<String, i32> = HashMap::new(); for (l, n) in x { let more = n - y.get(l).unwrap_or(&0); if more > 0 { for s in l.split_whitespace() { *w.entry(s.into()).or_insert(0) += more; } } } w };
+    let (gone, new) = (words(&a, &b), words(&b, &a)); let sum = |m: &HashMap<String, i32>| m.values().sum::<i32>(); let lost: i32 = gone.iter().map(|(w, n)| (n - new.get(w).unwrap_or(&0)).max(0)).sum(); lost * 2 > sum(&gone) && sum(&new) * 10 < sum(&gone) * 7
+}
 static OPENED: LazyLock<Mutex<HashMap<String, Arc<Vault>>>> = LazyLock::new(Default::default);
 /// One open vault per folder and settings.
 pub fn open(o: &Options) -> Result<Arc<Vault>> { let key = format!("{}\n{}\n{}\n{}\n{}", full(&o.root), o.state_dir.display(), o.companion, o.no_secret_filter, o.watch); if let Some(v) = OPENED.lock().unwrap().get(&key) { return Ok(v.clone()) } let v = Arc::new(Vault::open(o)?); OPENED.lock().unwrap().insert(key, v.clone()); Ok(v) }
@@ -196,22 +204,25 @@ impl Vault {
     }
     pub fn real_root(&self) -> String { js::real(&self.root).unwrap_or_else(|| self.root.clone()) }
     fn note_step(&self, f: &str, before: Option<&[u8]>, after: &str) { TRACE.with_borrow_mut(|t| if let Some(l) = t { let (path, after) = (self.rel_of(f), sha256(after.as_bytes())); match l.iter_mut().find(|s| s.path == path) { Some(s) => s.after = after, None => l.push(Step { path, before: before.map(|b| String::from_utf8_lossy(b).into_owned()), after }) } }) }
-    /// What f wrote to the vault on this thread, so it can be put back later. It stops with Ask before the first file that is not the work log of this project.
-    pub fn traced<T>(&self, project: &str, f: impl FnOnce() -> Result<T>) -> (Result<T>, Vec<Step>) { TRACE.set(Some(vec![])); TRIAL.set(Some(project.into())); let r = f(); TRIAL.set(None); (r, TRACE.take().unwrap_or_default()) }
-    /// Right before a file is written, by where it really lies and the text that would really land there. Without asking only the work log is
-    /// written: the session card, threads and journal of this project or the main folder, the day's outcomes and this project's tasks.
+    /// What f wrote to the vault on this thread, so it can be put back later. It stops with Ask before the first file the user decides about.
+    pub fn traced<T>(&self, trial: Trial, f: impl FnOnce() -> Result<T>) -> (Result<T>, Vec<Step>) { TRACE.set(Some(vec![])); TRIAL.set(Some(trial)); let r = f(); TRIAL.set(None); (r, TRACE.take().unwrap_or_default()) }
+    /// Right before a file is written, by where it really lies and the text that would really land there. A line of the work log may go to the
+    /// session card, threads and journal of this project or the main folder, the day's outcomes and this project's tasks. A note may go to this
+    /// project's folder and its lessons, but not to its rules, and only when no text disappears.
     fn may(&self, f: &str, before: Option<&[u8]>, after: &str) -> Result<()> {
-        let Some(project) = TRIAL.with_borrow(Clone::clone) else { return Ok(()) };
+        let Some(Trial { project, notes }) = TRIAL.with_borrow(Clone::clone) else { return Ok(()) };
         // The deepest part that exists, links followed, and the rest as it is written.
         let real = |p: &str| { let p = p.replace('/', "\\"); let mut at = p.as_str(); loop { if let Some(r) = js::real(at) { break format!("{}{}", r.trim_end_matches('\\'), &p[at.len()..]) } match at.rsplit_once('\\') { Some((d, _)) => at = d, None => break p.clone() } }.split('\\').filter(|s| *s != ".").collect::<Vec<_>>().join("\\").to_lowercase() };
         let under = |dir: &str| real(f).strip_prefix(&format!("{}\\", real(&js::join(&self.root, dir)))).map(String::from); let words = self.rel_of(f).to_lowercase(); let words: Vec<&str> = words.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
         let inside = under(&self.companion).or_else(|| (words.len() > 1 && words[0] == self.companion.to_lowercase()).then(|| words[1..].join("\\")));
-        let card = |r: &String| ["last-session.md", "threads.md", "journal.md"].contains(&r.as_str()); if inside.as_ref().is_some_and(|r| !card(r)) { bail!(Ask) }
-        let task = under("gorevler").is_some(); if inside.is_none() && !task && under("daily").is_none() && !(!project.is_empty() && under(&Self::project_dir(&project)).as_ref().is_some_and(card)) { bail!(Ask) }
-        let elsewhere = |t: &str| task && parse_note(t).meta.get("project").map(text).is_some_and(|p| !trim(&p).is_empty() && !trim(&p).eq_ignore_ascii_case(&project)); if elsewhere(after) { bail!(Ask) }
+        let card = |r: &String| ["last-session.md", "threads.md", "journal.md"].contains(&r.as_str()); if inside.as_ref().is_some_and(|r| notes || !card(r)) { bail!(Ask) }
+        let here = if project.is_empty() { None } else { under(&Self::project_dir(&project)) }; let task = under("gorevler").is_some(); let lesson = under("knowledge").is_some(); let of = |t: &str| parse_note(t).meta.get("project").map(text).map(|p| trim(&p).to_lowercase()).unwrap_or_default(); let own = project.to_lowercase();
+        let ok = if notes { here.as_ref().is_some_and(|r| r.rsplit('\\').next() != Some("kurallar.md")) || lesson && !own.is_empty() } else { inside.is_some() || task || under("daily").is_some() || here.as_ref().is_some_and(card) }; if !ok { bail!(Ask) }
+        // Tasks and lessons of every project lie together: the note itself says whose it is.
+        let elsewhere = |t: &str| task && !["", own.as_str()].contains(&of(t).as_str()) || lesson && of(t) != own; if elsewhere(after) { bail!(Ask) }
         let of_user = |t: &str| { let m = parse_note(t).meta; ["inference", "user"].contains(&m.get("kind").map(text).unwrap_or_default().to_lowercase().as_str()) }; if of_user(after) { bail!(Ask) }
         // Text that is not UTF-8 could not be put back as it was.
-        if let Some(b) = before { let Ok(b) = std::str::from_utf8(b) else { bail!(Ask) }; if of_user(b) || self.check_secrets(b).is_err() || elsewhere(b) { bail!(Ask) } } Ok(())
+        if let Some(b) = before { let Ok(b) = std::str::from_utf8(b) else { bail!(Ask) }; if of_user(b) || self.check_secrets(b).is_err() || elsewhere(b) || notes && loses(b, after) { bail!(Ask) } } Ok(())
     }
     /// Undoes a traced write. All or nothing: a note that changed since is a conflict. A note the write made goes to the vault's archive,
     /// or away when the write itself did not go through (never: nobody asked for that note yet).

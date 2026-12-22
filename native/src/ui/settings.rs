@@ -15,14 +15,15 @@ impl EventEmitter<Ask> for Settings {}
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 const DELEGATION: [(&str, &str); 3] = [("balanced", "Balanced: small jobs itself"), ("solo", "Boss works alone"), ("team", "Delegate freely")];
 const LANGS: [(&str, &str); 3] = [("tr", "Turkish"), ("en", "English"), ("auto", "Detect automatically")];
-const MEMORY: [(&str, &str, &str); 8] = [
+const MEMORY: [(&str, &str, &str); 9] = [
     ("projectEnabled", "Project memory", "Facts about this workspace, stored in .dispatch/memory/project.jsonl"),
     ("globalEnabled", "Global memory", "Facts true in every workspace, such as your preferences"),
     ("includeGlobal", "Use global memory in this workspace", "Turn off to keep this workspace separate"),
     ("autoInject", "Give the boss the index at start", "Names and one-line summaries; the boss searches for the rest"),
     ("bossCanWrite", "Boss can write", "Off makes memory read-only for the boss"),
     ("askBeforeSave", "Ask before saving", "The boss suggests each change in a popup; nothing is saved until you press Save"),
-    ("askOnlyImportant", "Ask only about important changes", "With the vault on, only the work log (session card, outcomes, tasks) is saved at once and can be undone on the Memory page. Notes, rules, lessons, facts and removals still ask you"),
+    ("quietLog", "Save the work log without asking", "Session card, outcomes and tasks of this project; each can be undone on the Memory page"),
+    ("quietNotes", "Save project notes without asking", "Notes, lessons and facts of this project, each can be undone. Rules, removals, facts about you and other projects always ask"),
     ("disableProviderMemory", "Turn off Claude's own memory", "For the boss and every Claude agent it starts: no hidden notes, facts are kept in one place you can see"),
 ];
 const KEYS: [(&str, &str); 13] = [("Search agents and views", "Ctrl K"), ("Switch chat and terminal", "Ctrl T"), ("Overview", "Ctrl O"), ("Toggle side panel", "Ctrl B"), ("Files and editor", "Ctrl E"), ("Quick open file (editor open)", "Ctrl P"), ("Search in files (editor open)", "Ctrl Shift F"), ("Zoom in, out, back to 100%", "Ctrl + / Ctrl - / Ctrl 0"), ("New chat", "Ctrl N"), ("Terminal in this folder", "Ctrl `"), ("Jump to agent 1-9", "Ctrl 1-9"), ("New line in a message", "Shift Enter"), ("Close Dispatch", "Ctrl Q")];
@@ -290,7 +291,7 @@ impl Render for Settings {
         let m = self.page("memory:get", cx)["settings"].clone();
         if !m.is_null() {
             let mut rows = vec![div().pt(px(16.)).text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("Only the boss uses memory. Other agents get the facts they need inside their task.")).into_any_element()];
-            for (k, name, note) in MEMORY { let on = m[k] == json!(true); let c = switch(k, name, on, cx).on_click(cx.listener(move |s, _, _, cx| s.memory(json!({ k: !on }), cx))).into_any_element(); rows.push(self.line(name, note, c, cx)); }
+            for (k, name, note) in MEMORY { if k.starts_with("quiet") && (m["vaultEnabled"] != json!(true) || m["askBeforeSave"] != json!(true)) { continue } let on = m[k] == json!(true); let c = switch(k, name, on, cx).on_click(cx.listener(move |s, _, _, cx| s.memory(json!({ k: !on }), cx))).into_any_element(); rows.push(self.line(name, note, c, cx)); }
             let b = row().gap(px(8.)).child(self.text(&self.budget, 96., cx)).child(div().text_size(px(13.)).text_color(th.text_2).child(tr("tokens"))).into_any_element();
             rows.push(self.line("Index budget", "Most tokens the start index may use. Pinned entries come first.", b, cx));
             let d = self.page("memory:get", cx); let o = &d["overview"]; let many = |k: &str| d["scopes"][k]["entities"].as_array().map_or(0, |a| a.len()); let num = |k: &str| o[k].as_u64().unwrap_or(0);
