@@ -22,8 +22,8 @@ const MEMORY: [(&str, &str, &str); 8] = [
     ("autoInject", "Give the boss the index at start", "Names and one-line summaries; the boss searches for the rest"),
     ("bossCanWrite", "Boss can write", "Off makes memory read-only for the boss"),
     ("askBeforeSave", "Ask before saving", "The boss suggests each change in a popup; nothing is saved until you press Save"),
-    ("askOnlyImportant", "Ask only about important changes", "With the vault on, routine notes are saved at once and can be undone on the Memory page. Main rules, removals and readings of you still wait for you"),
-    ("disableProviderMemory", "Turn off Claude's own memory for the boss", "So facts are kept in one place you can see"),
+    ("askOnlyImportant", "Ask only about important changes", "With the vault on, only the work log (session card, outcomes, tasks) is saved at once and can be undone on the Memory page. Notes, rules, lessons, facts and removals still ask you"),
+    ("disableProviderMemory", "Turn off Claude's own memory", "For the boss and every Claude agent it starts: no hidden notes, facts are kept in one place you can see"),
 ];
 const KEYS: [(&str, &str); 13] = [("Search agents and views", "Ctrl K"), ("Switch chat and terminal", "Ctrl T"), ("Overview", "Ctrl O"), ("Toggle side panel", "Ctrl B"), ("Files and editor", "Ctrl E"), ("Quick open file (editor open)", "Ctrl P"), ("Search in files (editor open)", "Ctrl Shift F"), ("Zoom in, out, back to 100%", "Ctrl + / Ctrl - / Ctrl 0"), ("New chat", "Ctrl N"), ("Terminal in this folder", "Ctrl `"), ("Jump to agent 1-9", "Ctrl 1-9"), ("New line in a message", "Shift Enter"), ("Close Dispatch", "Ctrl Q")];
 

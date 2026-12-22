@@ -253,7 +253,7 @@ impl Engine {
             let mut env: Vec<(String, String)> = account_env.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
             for (k, v) in mcp["env"].as_object().into_iter().flatten() { env.push((k.clone(), js::lit(Some(v)))); }
             env.extend(gemini_env.clone());
-            if memory_on && provider == "claude" && mem.as_ref().is_some_and(|m| js::truthy(&m.settings()["disableProviderMemory"])) { env.push(("CLAUDE_CODE_DISABLE_AUTO_MEMORY".into(), "1".into())); }
+            if provider == "claude" && (name != "boss" || memory_on) && self.memory_store("").is_some_and(|m| !m.active().is_empty() && js::truthy(&m.settings()["disableProviderMemory"])) { env.push(("CLAUDE_CODE_DISABLE_AUTO_MEMORY".into(), "1".into())); }
             if provider == "claude" { env.push(("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY".into(), "1".into())); }
             env.extend([("DISPATCH_INDEX_INFO".into(), self.code_index.as_ref().map(|c| c.info.to_string_lossy().into_owned()).unwrap_or_default()), ("DISPATCH_AGENT".into(), name.into()), ("MYARMY_AGENT".into(), name.into())]); env.extend(self.browser_env(name, &provider));
             if via_codex { let k = self.local.api_key(&s(&local_config.as_ref().unwrap()["model"])); env.push((super::local_ai::PROVIDER_ENV.into(), if k.is_empty() { "none".into() } else { k })); }

@@ -62,7 +62,32 @@ impl Store {
         let mut lock = self.candidates_file.as_os_str().to_owned(); lock.push(".lock"); let _held = Lock::normal(Path::new(&lock))?; let mut items = self.read_candidates(); let out = f(&mut items)?;
         let tmp = PathBuf::from(format!("{}.{}.tmp", self.candidates_file.display(), std::process::id())); if let Some(d) = tmp.parent() { fs::create_dir_all(d)?; } fs::write(&tmp, serde_json::to_string_pretty(&json!({ "items": items }))?)?; fs::rename(&tmp, &self.candidates_file)?; Ok(out)
     }
-    pub fn candidates(&self) -> Vec<Value> { self.read_candidates().into_iter().filter(|c| c["status"] == "pending").collect() }
+    pub fn candidates(&self) -> Vec<Value> { self.read_candidates().into_iter().filter(|c| c["status"] == "pending").map(|mut c| { c["place"] = self.place(&c); c }).collect() }
+    /// What a suggestion is and where it would be saved, for the head of its card. kind picks the colour; path is the note in the vault, or the
+    /// entry when there is no vault; reach says who sees it: all, project, or other with its name.
+    fn place(&self, c: &Value) -> Value {
+        let (tool, a) = (text(&c["tool"]), &c["args"]); let own = c["pin"]["project"].as_str().map_or_else(|| self.vault_project(), String::from); let global = c["scope"] == json!("global") || a["where"] == json!("global");
+        let out = |kind: &str, what: &str, path: String, reach: &str, other: &str| json!({ "kind": kind, "what": what, "path": path, "reach": reach, "other": other, "vault": self.vault.is_some() });
+        let reach = if global { "all" } else { "project" }; let named = |k: &str| { let p = text(&a[k]); if trim(&p).is_empty() || trim(&p).eq_ignore_ascii_case(&own) { ("project", String::new()) } else { ("other", trim(&p).to_string()) } };
+        if Self::entity_write(&tool) {
+            let mut names: Vec<String> = vec![]; let mut user = false; let mut see = |x: &Value, k: &str| { let n = if x.is_string() { text(x) } else { text(&x[k]) }; user |= trim(&n).eq_ignore_ascii_case("user") || text(&x["entityType"]).eq_ignore_ascii_case("user"); if !n.is_empty() && !names.contains(&n) { names.push(n); } };
+            for (k, n) in [("entities", "name"), ("observations", "entityName"), ("deletions", "entityName"), ("entityNames", ""), ("relations", "from")] { for x in a[k].as_array().into_iter().flatten() { see(x, n); } } if tool == "update_entity" { see(&a["name"], ""); }
+            let path = match &self.vault { Some(v) => { let d = if global { v.companion.clone() } else { Vault::project_dir(&own) }; names.iter().map(|n| format!("{d}/hafiza/{n}.md")).collect::<Vec<_>>().join(", ") } None => names.join(", ") };
+            let (kind, what) = if tool.starts_with("delete") { ("gone", "Removal") } else if user { ("user", "Something about you") } else { match tool.as_str() { "create_entities" => ("fact", "New entry"), "create_relations" => ("fact", "Link"), _ => ("fact", "Fact") } }; return out(kind, what, path, reach, "")
+        }
+        let main = self.vault.as_ref().map_or_else(|| "Ana".into(), |v| v.companion.clone()); let folder = if global { main.clone() } else { Vault::project_dir(&own) };
+        match tool.as_str() {
+            "memory_session_card" => out("log", "Session card", format!("{folder}/Last-Session.md"), reach, ""), "memory_compact" => out("log", "Move to the archive", format!("{folder}/Arsiv/"), reach, ""),
+            "memory_receipt" => { let (r, o) = named("project"); out("log", "Outcome", format!("daily/{}.md", vt::today()), r, &o) } "memory_task" => { let (r, o) = named("project"); out("log", "Task", if text(&a["id"]).is_empty() { "gorevler/".into() } else { format!("gorevler/{}.md", text(&a["id"])) }, r, &o) }
+            "memory_learn" => { let p = a["kind"] == json!("pattern"); out("lesson", if p { "Pattern" } else { "Lesson" }, format!("knowledge/{}/{}.md", if p { "kaliplar" } else { "dersler" }, vt::slug(&text(&a["title"]))), "all", "") } "memory_observation" => out("user", "Something about you", "gozlemler/".into(), "all", ""),
+            _ => {
+                let given = text(&a["path"]).replace('\\', "/"); let parts: Vec<&str> = given.split('/').map(str::trim).filter(|p| !p.is_empty() && *p != ".").collect(); let path = parts.join("/"); let low = |i: usize| parts.get(i).map(|p| p.to_lowercase()).unwrap_or_default();
+                let rules = parts.last().is_some_and(|p| p.eq_ignore_ascii_case("kurallar.md")); let (reach, other) = if low(0) == "projeler" && parts.len() > 2 { if low(1) == own.to_lowercase() { ("project", "") } else { ("other", parts[1]) } } else { ("all", "") };
+                let of_user = low(0) == "gozlemler" || ["inference", "user"].contains(&vault::parse_note(&text(&a["content"])).meta.get("kind").map(text).unwrap_or_default().to_lowercase().as_str()); let edits = a["edits"].as_array().map_or(&[][..], |l| l); let gone = !edits.is_empty() && edits.iter().all(|e| trim(&text(&e["new"])).is_empty());
+                let (kind, what) = if gone { ("gone", "Removal") } else if of_user { ("user", "Something about you") } else if rules { ("rule", if reach == "all" { "Main rule" } else { "Project rule" }) } else if low(0) == "knowledge" { ("lesson", "Lesson") } else if low(0) == main.to_lowercase() { ("note", "Main note") } else { ("note", "Note") }; out(kind, what, path, reach, other)
+            }
+        }
+    }
     fn ctx(&self, c: Option<&Value>) -> Ctx { Ctx { project: self.vault_project(), session: c.map(|c| text(&c["session"])).filter(|s| !s.is_empty()).unwrap_or_else(|| self.session.clone()), expect: c.and_then(|c| c["pre"].as_object().cloned()) } }
     fn vault_write(tool: &str) -> bool { ["memory_note_create", "memory_note_edit", "memory_session_card", "memory_receipt", "memory_task", "memory_learn", "memory_observation", "memory_compact"].contains(&tool) }
     fn entity_write(tool: &str) -> bool { ["create_entities", "add_observations", "update_entity", "create_relations", "delete_observations", "delete_entities", "delete_relations"].contains(&tool) }
@@ -105,19 +130,13 @@ impl Store {
     }
 
     // ── Reads ──
-    // ── askOnlyImportant (vault mode, off by default): routine writes are made at once and can be undone, the rest still waits ──
+    // ── askOnlyImportant (vault mode, off by default): the work log is kept at once and can be undone, everything else still waits ──
     pub fn quiet_routine(&self) -> bool { let s = self.settings(); self.vault.is_some() && truthy(&s["askBeforeSave"]) && truthy(&s["askOnlyImportant"]) }
-    /// Asked whatever it would write: removals, readings of the user, global facts. The rest is judged where each file is written (Vault::may),
-    /// by its real place and text, not by what the call says about itself.
+    /// Asked whatever it would write: everything but the work log of this project. Where the log is really written is judged again at each
+    /// file (Vault::may), not by what the call says about itself.
     pub fn important(&self, tool: &str, a: &Value) -> bool {
-        match tool {
-            "memory_session_card" | "memory_receipt" | "memory_task" | "memory_learn" | "memory_compact" | "memory_note_create" | "memory_note_edit" => false,
-            "create_entities" | "add_observations" | "update_entity" | "create_relations" => {
-                let user = |x: &Value| ["name", "entityName", "entityType"].iter().any(|k| trim(&text(&x[*k])).eq_ignore_ascii_case("user"));
-                a["scope"] == json!("global") || user(a) || ["entities", "observations"].iter().any(|k| a[*k].as_array().into_iter().flatten().any(&user))
-            }
-            _ => true,
-        }
+        let own = self.vault_project(); let elsewhere = |x: &Value| { let p = text(x); !trim(&p).is_empty() && !trim(&p).eq_ignore_ascii_case(&own) };
+        !["memory_session_card", "memory_receipt", "memory_task"].contains(&tool) || elsewhere(&a["project"]) || elsewhere(&a["changes"]["project"])
     }
     fn undo_file(&self) -> PathBuf { self.project_dir.join("memory-undo.json") }
     fn with_undo<T>(&self, f: impl FnOnce(&mut Vec<Value>) -> Result<T>) -> Result<T> {
@@ -126,10 +145,10 @@ impl Store {
     }
     /// What was written without asking, newest first, without the kept texts.
     pub fn quiet_writes(&self) -> Vec<Value> { js::read_json(&self.undo_file()).and_then(|v| v["items"].as_array().cloned()).unwrap_or_default().into_iter().rev().map(|x| json!({ "id": x["id"], "t": x["t"], "by": x["by"], "tool": x["tool"], "scope": x["scope"], "note": x["note"], "undone": x["undone"], "paths": x["steps"].as_array().into_iter().flatten().map(|s| s["path"].clone()).collect::<Vec<_>>() })).collect() }
-    /// A routine write: made now, with what is needed to undo it. None: it touches something the user decides, and nothing of it stays.
+    /// A line of the work log: written now, with what is needed to undo it. None: it touches something the user decides, and nothing of it stays.
     pub fn write_quiet(&self, tool: &str, a: &Value, note: &str, by: &str) -> Result<Option<Value>> {
         let v = self.vault.as_ref().ok_or_else(|| anyhow!("No vault"))?; v.check_secrets(note)?; let mut a = a.clone(); if let Some(o) = a.as_object_mut() { o.shift_remove("note"); }
-        let losses = !["memory_session_card", "memory_receipt", "memory_task", "memory_compact"].contains(&tool); let (r, steps) = v.traced(vault::Trial { losses }, || self.apply(tool, &a, None));
+        let (r, steps) = v.traced(&self.vault_project(), || self.apply(tool, &a, None));
         let ask = r.as_ref().is_err_and(|e| e.is::<vault::Ask>());
         // Another program changed one of them meanwhile: what was written is listed below, so the user sees it.
         if ask && v.put_back(&steps, true).is_ok() { return Ok(None) } if steps.is_empty() { return r.map(Some) }
@@ -196,7 +215,7 @@ impl Store {
     }
     /// The memory part of the boss prompt. provider claude: the vault files CLAUDE.md already @imports are not repeated.
     pub fn prompt_text(&self, provider: &str, home: &str) -> Result<String> {
-        let s = self.settings(); let ask = if self.quiet_routine() { " Before a memory write ask three things: will this still help in a month, can it not be found in the code, the files or git, and would later work go wrong without it? If any answer is no, do not write it. Routine writes (session card, outcome, tasks, lessons, notes of this project) are saved at once and the user can undo them; changes to the main rules, removals and readings of the user wait for the user's approval. Give every write a short note in the language the user writes in." } else if truthy(&s["askBeforeSave"]) { " Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about." } else { "" }; let ro = if truthy(&s["bossCanWrite"]) { "" } else { ", read-only" };
+        let s = self.settings(); let ask = if self.quiet_routine() { " Before a memory write ask three things: will this still help in a month, can it not be found in the code, the files or git, and would later work go wrong without it? If any answer is no, do not write it. Only the work log of this project (session card, outcome, tasks) is saved at once, and the user can undo it. Every other write is a suggestion: the user sees what it is and where it goes in a popup and approves or skips it. Give every write a short note in the language the user writes in." } else if truthy(&s["askBeforeSave"]) { " Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about." } else { "" }; let ro = if truthy(&s["bossCanWrite"]) { "" } else { ", read-only" };
         let Some(v) = &self.vault else { return Ok(format!("{}\nDispatch memory is on ({}{ro}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files.{ask}", if truthy(&s["autoInject"]) { text(&self.overview(None, &HashSet::new())?["text"]) } else { String::new() }, self.active().join(" + "))) };
         let loaded = if provider == "claude" { vault_context::claude_imports(&[js::join(home, ".claude\\CLAUDE.md"), js::join(&self.here.to_string_lossy(), "CLAUDE.md"), js::join(&self.here.to_string_lossy(), "CLAUDE.local.md")], home) } else { HashSet::new() }; let p = self.vault_project();
         Ok(format!("{}\nDispatch memory is on: one Markdown vault for every project ({}; {}{ro}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. memory_search searches the whole vault (scope project for this project only), memory_open reads notes by path with their sha256, memory_note_edit changes a note against that sha256. Rules for one project go in that project's Kurallar.md, tagged [kapsam: <project>] if they sit in {}/Kurallar.md. Record a lesson learned or a setup worth reusing with memory_learn: every other project sees it. At the end of meaningful work, update your Last-Session card with memory_session_card, then record the outcome with memory_receipt. Never write passwords, tokens or keys into memory.{ask}",
@@ -218,21 +237,22 @@ mod tests {
     fn edit(s: &Server, path: &str, old: &str, new: &str) -> Value { let sha = s.store.vault.as_ref().unwrap().read(path).unwrap().sha256; s.call("memory_note_edit", &json!({ "path": path, "expected_sha256": sha, "edits": [{ "old": old, "new": new }], "note": "not" })) }
     fn waiting(s: &Server) -> usize { s.store.candidates().len() }
 
+    fn card(s: &Server, body: &str) -> Value { s.call("memory_session_card", &json!({ "label": "iş", "body": body, "note": "not" })) }
+    const CARD: &str = "kasa/projeler/P/Last-Session.md";
+
     #[test]
-    fn routine_writes_are_made_at_once_and_can_be_undone() {
-        let (d, s) = world(true); let f = d.join("kasa/projeler/P/Kararlar.md"); let first = fs::read_to_string(&f).unwrap();
-        edit(&s, "projeler/P/Kararlar.md", "- Birinci karar burada", "- Birinci karar burada\n- İkinci karar"); let second = fs::read_to_string(&f).unwrap(); assert!(second.contains("İkinci karar")); assert_eq!(waiting(&s), 0);
-        edit(&s, "projeler/P/Kararlar.md", "- İkinci karar", "- İkinci karar, ayrıntısıyla"); let q = s.store.quiet_writes(); assert_eq!(q.len(), 2); assert_eq!(q[0]["paths"], json!(["projeler/P/Kararlar.md"]));
+    fn the_work_log_is_kept_at_once_and_can_be_undone() {
+        let (d, s) = world(true); let f = d.join(CARD); card(&s, "ilk"); let first = fs::read_to_string(&f).unwrap(); assert!(first.contains("ilk")); card(&s, "ikinci"); let second = fs::read_to_string(&f).unwrap(); assert!(second.contains("ikinci"));
+        assert_eq!(waiting(&s), 0); let q = s.store.quiet_writes(); assert_eq!(q.len(), 2); assert_eq!(q[0]["paths"], json!(["projeler/P/Last-Session.md"]));
         // the older one cannot go first: a later change stands on it
-        assert!(s.store.undo(q[1]["id"].as_str().unwrap()).unwrap_err().to_string().contains("changed after this")); assert!(fs::read_to_string(&f).unwrap().contains("ayrıntısıyla"));
-        s.store.undo(q[0]["id"].as_str().unwrap()).unwrap(); assert_eq!(fs::read_to_string(&f).unwrap(), second); s.store.undo(q[1]["id"].as_str().unwrap()).unwrap(); assert_eq!(fs::read_to_string(&f).unwrap(), first);
-        assert!(s.store.undo(q[1]["id"].as_str().unwrap()).is_err()); let _ = fs::remove_dir_all(d);
+        assert!(s.store.undo(q[1]["id"].as_str().unwrap()).unwrap_err().to_string().contains("changed after this")); assert_eq!(fs::read_to_string(&f).unwrap(), second);
+        s.store.undo(q[0]["id"].as_str().unwrap()).unwrap(); assert_eq!(fs::read_to_string(&f).unwrap(), first); s.store.undo(q[1]["id"].as_str().unwrap()).unwrap(); assert!(!f.exists()); assert!(s.store.undo(q[1]["id"].as_str().unwrap()).is_err());
+        s.call("memory_receipt", &json!({ "summary": "bitti", "note": "not" })); s.call("memory_session_card", &json!({ "where": "global", "label": "iş", "body": "genel", "note": "not" })); assert_eq!((waiting(&s), s.store.quiet_writes().len()), (0, 4)); let _ = fs::remove_dir_all(d);
     }
     #[test]
-    fn undoing_a_new_note_archives_it() {
-        let (d, s) = world(true); s.call("create_entities", &json!({ "entities": [{ "name": "yapi", "entityType": "gotcha", "summary": "x", "observations": ["bir"] }], "note": "not" }));
-        s.call("memory_session_card", &json!({ "label": "iş", "body": "yapıldı", "note": "not" })); assert_eq!(waiting(&s), 0); let q = s.store.quiet_writes(); assert_eq!(q.len(), 2);
-        let f = d.join("kasa/projeler/P/hafiza/yapi.md"); assert!(f.exists()); s.store.undo(q[1]["id"].as_str().unwrap()).unwrap(); assert!(!f.exists()); assert_eq!(fs::read_dir(d.join("kasa/Arsiv/silinen")).unwrap().count(), 1); let _ = fs::remove_dir_all(d);
+    fn undoing_a_new_task_archives_it() {
+        let (d, s) = world(true); let r = s.call("memory_task", &json!({ "action": "create", "title": "Yapılacak", "note": "not" })); assert_eq!(waiting(&s), 0, "{r}"); let q = s.store.quiet_writes(); let f = d.join("kasa").join(q[0]["paths"][0].as_str().unwrap()); assert!(f.exists());
+        s.store.undo(q[0]["id"].as_str().unwrap()).unwrap(); assert!(!f.exists()); assert_eq!(fs::read_dir(d.join("kasa/Arsiv/silinen")).unwrap().count(), 1); let _ = fs::remove_dir_all(d);
     }
     /// Every file of the vault with its text.
     fn all(d: &Path) -> Vec<(PathBuf, String)> { let mut out = vec![]; let mut dirs = vec![d.join("kasa")]; while let Some(x) = dirs.pop() { for e in fs::read_dir(x).unwrap().flatten() { let p = e.path(); if p.is_dir() { if e.file_name() != ".dispatch" { dirs.push(p) } } else { let t = fs::read_to_string(&p).unwrap(); out.push((p, t)) } } } out.sort(); out }
@@ -248,46 +268,55 @@ mod tests {
         asks("memory_note_create", &|_, _| json!({ "path": "Ana/Yeni.md", "content": "# Yeni\n" })); asks("memory_note_create", &|_, _| json!({ "path": "Ana/yeni/Derin.md", "content": "# Yeni\n" }));
         asks("memory_note_create", &|_, _| json!({ "path": "projeler/P/tercih.md", "content": "---\nkind: inference\n---\n# Sabırsız\n" })); asks("memory_note_create", &|_, _| json!({ "path": "gozlemler/tercih.md", "content": "# Sabırsız\n" }));
         let k = "projeler/P/Kararlar.md"; asks("memory_note_edit", &|s, _| json!({ "path": k, "expected_sha256": sha(s, k), "edits": [{ "old": "- Birinci karar burada", "new": "" }] })); asks("memory_note_edit", &|s, _| json!({ "path": k, "expected_sha256": sha(s, k), "content": "# K\n" }));
-        let made = |s: &Server| { s.call("create_entities", &json!({ "entities": [{ "name": "yapi", "entityType": "gotcha", "summary": "x", "observations": ["birinci bilgi burada durur", "ikinci bilgi burada durur"] }], "note": "not" })); fs::remove_file(s.store.undo_file()).unwrap(); };
+        let made = |s: &Server| { s.store.apply("create_entities", &json!({ "entities": [{ "name": "yapi", "entityType": "gotcha", "summary": "x", "observations": ["birinci bilgi burada durur", "ikinci bilgi burada durur"] }] }), None).unwrap(); };
         asks("update_entity", &|s, _| { made(s); json!({ "name": "yapi", "observations": [] }) }); asks("delete_entities", &|s, _| { made(s); json!({ "entityNames": ["yapi"] }) });
         asks("create_entities", &|_, _| json!({ "entities": [{ "name": "user", "entityType": "user", "summary": "x", "observations": ["sabırsız"] }] })); asks("create_entities", &|_, _| json!({ "scope": "global", "entities": [{ "name": "x", "entityType": "y", "summary": "x", "observations": ["bir"] }] }));
         // the scope the call names is not where it lands: with project memory off, "all" is the main folder
         asks("create_entities", &|s, _| { s.store.save_settings(&json!({ "projectEnabled": false })).unwrap(); json!({ "scope": "all", "entities": [{ "name": "x", "entityType": "y", "summary": "x", "observations": ["bir"] }] }) });
+        // notes, lessons and facts ask wherever they are: this project, its rules, another project, the root of the vault
+        asks("memory_note_edit", &|s, _| json!({ "path": k, "expected_sha256": sha(s, k), "edits": [{ "old": "- Birinci karar burada", "new": "- Birinci karar burada\n- İkinci" }] })); for p in ["projeler/P/Not.md", "projeler/P/Kurallar.md", "projeler/BASKA/Kurallar.md", "Kok.md"] { asks("memory_note_create", &|_, _| json!({ "path": p, "content": "# Yeni\n" })); }
+        asks("memory_learn", &|_, _| json!({ "title": "Ders", "summary": "x", "basis": "judgment" })); asks("create_entities", &|_, _| json!({ "entities": [{ "name": "x", "entityType": "y", "summary": "x", "observations": ["bir"] }] })); asks("add_observations", &|s, _| { made(s); json!({ "observations": [{ "entityName": "yapi", "contents": ["yeni"] }] }) });
+        // the log of another project
+        asks("memory_receipt", &|_, _| json!({ "summary": "bitti", "project": "BASKA" })); asks("memory_task", &|_, _| json!({ "action": "create", "title": "iş", "project": "BASKA" }));
+        asks("memory_task", &|_, d| { let f = d.join("kasa/gorevler/is-1.md"); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(f, "---\nid: is-1\ntitle: iş\nkind: task\nrevision: 1\nstatus: inbox\nproject: BASKA\n---\n# iş\n").unwrap(); json!({ "action": "update", "id": "is-1", "expected_revision": 1, "changes": { "status": "done" } }) });
         // undo would keep a second copy of a secret that is already there
-        asks("memory_note_edit", &|s, d| { let f = d.join("kasa/projeler/P/Kararlar.md"); fs::write(&f, "# Kararlar\n\npassword: uydurma-Deger-12345\n\n- Birinci karar burada\n").unwrap(); json!({ "path": k, "expected_sha256": sha(s, k), "edits": [{ "old": "- Birinci karar burada", "new": "- Birinci karar burada\n- İkinci" }] }) });
+        asks("memory_session_card", &|_, d| { fs::write(d.join(CARD), "# Last-Session\n\npassword: uydurma-Deger-12345\n").unwrap(); json!({ "label": "iş", "body": "yapıldı" }) });
     }
     #[test]
     fn a_link_into_the_main_folder_is_the_main_folder() {
-        let (d, s) = world(true); let link = d.join("kasa/projeler/P/kisa"); let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link.to_string_lossy().replace('/', "\\")).arg(d.join("kasa/Ana").to_string_lossy().replace('/', "\\")).output().unwrap(); assert!(ok.status.success(), "{ok:?}");
-        for p in ["projeler/P/kisa/Yeni.md", "projeler/P/kisa/yeni/Derin.md"] { s.call("memory_note_create", &json!({ "path": p, "content": "# Yeni\n", "note": "not" })); } assert!(s.store.quiet_writes().is_empty()); assert!(!d.join("kasa/Ana/Yeni.md").exists() && !d.join("kasa/Ana/yeni").exists());
+        let (d, s) = world(true); let link = d.join("kasa/daily"); let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link.to_string_lossy().replace('/', "\\")).arg(d.join("kasa/Ana").to_string_lossy().replace('/', "\\")).output().unwrap(); assert!(ok.status.success(), "{ok:?}");
+        s.call("memory_receipt", &json!({ "summary": "bitti", "note": "not" })); assert_eq!(waiting(&s), 1); assert!(s.store.quiet_writes().is_empty()); assert_eq!(fs::read_dir(d.join("kasa/Ana")).unwrap().count(), 1);
         fs::remove_dir(&link).unwrap(); let _ = fs::remove_dir_all(d);
     }
     #[test]
     fn half_a_write_that_must_ask_leaves_nothing() {
-        // the first note is routine, the second one is the main folder: neither stays, and the first is not in the archive either
-        let (d, s) = world(true); let v = s.store.vault.as_ref().unwrap(); let (r, steps) = v.traced(vault::Trial { losses: true }, || { v.create_now("projeler/P/ilk.md", "# İlk\n")?; v.create_now("Ana/ikinci.md", "# İkinci\n") });
-        assert!(r.unwrap_err().is::<vault::Ask>()); assert_eq!(steps.len(), 1); v.put_back(&steps, true).unwrap(); assert!(!d.join("kasa/projeler/P/ilk.md").exists() && !d.join("kasa/Arsiv").exists() && !d.join("kasa/Ana/ikinci.md").exists()); let _ = fs::remove_dir_all(d);
+        // the first note is a task, the second one is the main folder: neither stays, and the first is not in the archive either
+        let (d, s) = world(true); let v = s.store.vault.as_ref().unwrap(); let (r, steps) = v.traced("P", || { v.create_now("gorevler/ilk.md", "# İlk\n")?; v.create_now("Ana/ikinci.md", "# İkinci\n") });
+        assert!(r.unwrap_err().is::<vault::Ask>()); assert_eq!(steps.len(), 1); v.put_back(&steps, true).unwrap(); assert!(!d.join("kasa/gorevler/ilk.md").exists() && !d.join("kasa/Arsiv").exists() && !d.join("kasa/Ana/ikinci.md").exists()); let _ = fs::remove_dir_all(d);
     }
     #[test]
     fn a_note_that_is_not_utf8_waits() {
-        let (d, s) = world(true); let f = d.join("kasa/projeler/P/Kararlar.md"); let was = b"# Kararlar\n\n- Birinci karar burada\n- \xfe\xe7\n".to_vec(); fs::write(&f, &was).unwrap();
-        edit(&s, "projeler/P/Kararlar.md", "- Birinci karar burada", "- Birinci karar burada\n- İkinci"); assert!(s.store.quiet_writes().is_empty()); assert_eq!(fs::read(&f).unwrap(), was); let _ = fs::remove_dir_all(d);
+        let (d, s) = world(true); let f = d.join(CARD); let was = b"# Last-Session\n\n- \xfe\xe7\n".to_vec(); fs::write(&f, &was).unwrap(); card(&s, "yeni"); assert!(s.store.quiet_writes().is_empty()); assert_eq!(fs::read(&f).unwrap(), was); let _ = fs::remove_dir_all(d);
     }
     #[test]
-    fn a_reworded_line_is_routine() {
-        let (d, s) = world(true); edit(&s, "projeler/P/Kararlar.md", "- Birinci karar burada", "- Birinci karar artık orada"); assert_eq!((waiting(&s), s.store.quiet_writes().len()), (0, 1)); let _ = fs::remove_dir_all(d);
+    fn a_suggestion_says_what_it_is_and_where_it_goes() {
+        let (d, s) = world(true); let is = |tool: &str, a: Value| { let p = s.store.place(&json!({ "tool": tool, "scope": a["scope"], "args": a })); ["what", "path", "reach", "other"].map(|k| text(&p[k])).join("|") };
+        let note = |p: &str| is("memory_note_edit", json!({ "path": p, "edits": [{ "old": "a", "new": "b" }] })); assert_eq!(note(".\\ana//KURALLAR.md"), "Main rule|ana/KURALLAR.md|all|"); assert_eq!(note("projeler/P/Kurallar.md"), "Project rule|projeler/P/Kurallar.md|project|");
+        assert_eq!(note("projeler/BASKA/Kurallar.md"), "Project rule|projeler/BASKA/Kurallar.md|other|BASKA"); assert_eq!(note("projeler/P/Kararlar.md"), "Note|projeler/P/Kararlar.md|project|"); assert_eq!(note("Ana/Hedef.md"), "Main note|Ana/Hedef.md|all|");
+        assert_eq!(is("memory_note_edit", json!({ "path": "projeler/P/K.md", "edits": [{ "old": "a", "new": "" }] })), "Removal|projeler/P/K.md|project|"); assert_eq!(is("memory_learn", json!({ "title": "Yeni Ders" })), "Lesson|knowledge/dersler/yeni-ders.md|all|");
+        assert_eq!(is("add_observations", json!({ "scope": "global", "observations": [{ "entityName": "user", "contents": ["x"] }] })), "Something about you|Ana/hafiza/user.md|all|"); assert_eq!(is("delete_entities", json!({ "entityNames": ["yapi"] })), "Removal|projeler/P/hafiza/yapi.md|project|");
+        edit(&s, "projeler/P/Kararlar.md", "- Birinci karar burada", "- Birinci karar artık orada"); assert_eq!(s.store.candidates()[0]["place"]["what"], "Note"); let _ = fs::remove_dir_all(d);
     }
     #[test]
     fn a_write_that_cannot_be_listed_does_not_stay() {
-        let (d, s) = world(true); let f = d.join("kasa/projeler/P/Kararlar.md"); let was = fs::read_to_string(&f).unwrap(); fs::create_dir_all(d.join("ws/.dispatch/memory-undo.json/dolu")).unwrap();
-        let r = edit(&s, "projeler/P/Kararlar.md", "- Birinci karar burada", "- Birinci karar burada\n- İkinci"); assert_eq!(r["isError"], json!(true)); assert_eq!(fs::read_to_string(&f).unwrap(), was); let _ = fs::remove_dir_all(d);
+        let (d, s) = world(true); fs::create_dir_all(d.join("ws/.dispatch/memory-undo.json/dolu")).unwrap(); let r = card(&s, "yeni"); assert_eq!(r["isError"], json!(true)); assert!(!d.join(CARD).exists()); let _ = fs::remove_dir_all(d);
     }
     #[test]
     fn an_undo_that_fails_half_way_changes_nothing() {
-        let (d, s) = world(true); s.call("create_entities", &json!({ "entities": [{ "name": "bir", "entityType": "g", "summary": "x", "observations": ["a"] }, { "name": "iki", "entityType": "g", "summary": "x", "observations": ["b"] }], "note": "not" })); let q = s.store.quiet_writes(); assert_eq!(q[0]["paths"].as_array().unwrap().len(), 2);
+        let (d, s) = world(true); let v = s.store.vault.as_ref().unwrap(); let (r, steps) = v.traced("P", || { v.create_now("gorevler/bir.md", "# Bir\n")?; v.create_now("gorevler/iki.md", "# İki\n") }); r.unwrap(); let files = [d.join("kasa/gorevler/bir.md"), d.join("kasa/gorevler/iki.md")];
         // the note that is put away last is held open by another program
-        let held = d.join("kasa").join(q[0]["paths"][0].as_str().unwrap()); use std::os::windows::fs::OpenOptionsExt; let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&held).unwrap(); let id = q[0]["id"].as_str().unwrap();
-        assert!(s.store.undo(id).is_err()); for p in q[0]["paths"].as_array().unwrap() { assert!(d.join("kasa").join(p.as_str().unwrap()).exists(), "{p}"); } drop(lock); s.store.undo(id).unwrap(); for p in q[0]["paths"].as_array().unwrap() { assert!(!d.join("kasa").join(p.as_str().unwrap()).exists()); } let _ = fs::remove_dir_all(d);
+        use std::os::windows::fs::OpenOptionsExt; let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&files[0]).unwrap();
+        assert!(v.put_back(&steps, false).is_err()); assert!(files.iter().all(|f| f.exists())); drop(lock); v.put_back(&steps, false).unwrap(); assert!(files.iter().all(|f| !f.exists())); let _ = fs::remove_dir_all(d);
     }
     #[test]
     fn off_changes_nothing() {
