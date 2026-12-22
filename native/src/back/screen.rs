@@ -64,12 +64,13 @@ pub fn parse_menu(raw: &[String]) -> Option<Menu> {
     let mut below = 0; for i in last + 1..=end { if rule!().is_match(at(&lines, i)) || re!(r"^ *[>❯›] *$").is_match(at(&lines, i)) { return None } if !trim(at(&lines, i)).is_empty() { below += 1 } } if below > 5 { return None }
     // Codex shows a long command over its approval menu, pushing the question out of reach, and draws no key hints under it: its options carry their own keys.
     let hinted = (last + 1..=end).any(|i| hint!().is_match(at(&lines, i))) || (numbered && options.iter().any(|o| re!(r"(?i)\((?:esc|y|n|a|p)\)$").is_match(o)));
-    if !numbered && !hinted { return None }
+    // Without key hints only Claude's account questions count (decided at the end, by their words): "Copy this session to ...? Continue / Go Back" has none.
+    let bare = !numbered && !hinted;
     // Above: the question right over the options, the details before it, up to a rule or the top of the block.
     let mut q = first - 1; while q >= 0 && trim(at(&lines, q)).is_empty() { q -= 1 } if q < 0 { return None }
     let (mut question, mut top) = (String::new(), q); let mut i = q;
     while i >= 0 && q - i < 8 { if rule!().is_match(at(&lines, i)) { break } if re!(r"\?<s>*$").is_match(at(&lines, i)) { question = trim(at(&lines, i)).to_string(); top = i - 1; break } i -= 1 }
-    if question.is_empty() && !hinted { return None }
+    if question.is_empty() && !hinted && !bare { return None }
     let (mut body, mut between): (Vec<String>, Vec<String>) = (vec![], vec![]);
     if !question.is_empty() { let mut i = q; while i > top + 1 { if !trim(at(&lines, i)).is_empty() { between.insert(0, trim(at(&lines, i)).to_string()) } i -= 1 } }
     let (mut title, mut blanks) = (String::new(), 0); let mut i = top; let mut thin: Vec<isize> = vec![];
@@ -86,7 +87,8 @@ pub fn parse_menu(raw: &[String]) -> Option<Menu> {
         about = said(i + 1, high); note = said(low + 1, top + 1); let width = lines.iter().map(|l| js::len(l)).max().unwrap_or(0);
         code = inner(&lines[(high + 1) as usize..low as usize], if about.lines().next().is_some_and(|l| l.ends_with("command")) { width } else { 0 });
     }
-    body.extend(between); Some(Menu { title, body: body.join("\n"), question, options, selected, numbered, about, code, note })
+    body.extend(between); let menu = Menu { title, body: body.join("\n"), question, options, selected, numbered, about, code, note };
+    if bare && !is_account_menu(Some(&menu)) { return None } Some(menu)
 }
 /// A line that changes by itself while the menu stands: a spinner, a clock, "Running…".
 pub fn live(l: &str) -> bool { re!(r"…|\(<d>+<s>?[hms]|<d>+s(?-u:\b)|^<s>*[·✢✳✱✶✻✽*⠁-⣿]<s>").is_match(l) }
@@ -203,5 +205,12 @@ impl Screen {
                   "  Copy this conversation to the new account?\n\n    Continue\n  ❯ Go back"] {
             let m = menu(t); assert!(m.is_some(), "{t}"); assert_eq!(super::menu_kind(m.as_ref()), Some("Account"), "{t}");
         }
+    }
+    fn bare(text: &str) -> Option<super::Menu> { super::parse_menu(&text.lines().map(String::from).collect::<Vec<_>>()) }
+    #[test] fn the_copy_question_is_seen_without_key_hints() {
+        let t = "Copy this session to someone@example.com?\n\n  Continuing this conversation in a new account shares its history, including the files that Claude read, with that account.\n\n    Continue\n  > Go Back";
+        let m = bare(t).expect("no menu"); assert_eq!(super::menu_kind(Some(&m)), Some("Account")); assert_eq!(m.question, "Copy this session to someone@example.com?"); assert_eq!((m.options.clone(), m.selected), (vec!["Continue".to_string(), "Go Back".into()], 1)); assert_eq!(super::menu_keys(&m, 0), "\x1b[A\r");
+        // Quoted in a chat it has the prompt box under it, and any other list without hints is still no menu.
+        assert!(bare(&format!("{t}\n\n{b}\n> \n{b}", b = "─".repeat(60))).is_none()); assert!(bare("Which one?\n\n    Tea\n  > Coffee").is_none());
     }
 }

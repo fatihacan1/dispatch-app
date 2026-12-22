@@ -48,6 +48,8 @@ pub fn claude_review(lines: &[String]) -> bool { claude_asks(lines) && lines.ite
 pub fn from(text: &str, provider: &str, had_turn: bool) -> Option<&'static str> {
     // Antigravity greets with this and then signs in by itself; a real logout makes it quit.
     let t = normalize(text).replace("you are currently not signed in", "");
+    // Claude is signed in and works: it only says days ahead that its login will end.
+    let t = re(r"your login expires (?:in|today|tomorrow|soon)[^·]{0,30}· run /login").replace_all(&t, "").into_owned();
     if has(&t, r"trust (?:the files in )?this (?:folder|workspace|directory|project)\?|yes, i trust this folder|accessing\s*workspace.*safety\s*check") { return Some("Trust folder") }
     if (t.contains("chat about this") && t.contains("enter to select") && t.contains("arrow keys to navigate")) || has(&t, r"ready to submit your answers\?|review your answers(?s:.*)submit answers") { return Some("Question") }
     if plugin_question(&t) { return Some("Plugin question") } if sign_in(&t, provider, had_turn) { return Some("Sign in") } if approval_prompt(&t) { return Some("Approve command") }
@@ -121,5 +123,9 @@ pub fn plugin_question_keys(q: &Value, answer: &Value) -> String {
         assert!(super::claude_asks(&l("  Ask  Renk ✔   Boy   Submit\n  Hangi boy?\n    1. Kucuk\n  ❯ 2. Mor\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Notepad · esc to cancel"))); assert!(!super::claude_review(&l(ONE)));
     }
     #[test] fn the_last_step_is_seen() { let t = "  Ask  Renk ✔   Boy ✔   Submit\n  Renk:  Mavi\n  ❯ 1. Submit answers\n    2. Cancel\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"; assert!(super::claude_review(&l(t))); }
+    #[test] fn a_login_that_ends_soon_is_no_sign_in() {
+        assert_eq!(super::from("Claude Code v2.1.355\n Opus 5.6 with medium effort · Claude Pro\n⚠ Your login expires in 2 days · run /login to renew\n❯ ", "claude", false), None);
+        assert_eq!(super::from("Your login has expired · Please run /login", "claude", false), Some("Sign in")); assert_eq!(super::from("Not logged in · Run /login", "claude", false), Some("Sign in"));
+    }
     #[test] fn talk_about_one_is_not_one() { assert!(!super::claude_asks(&l(&format!("{ONE}\n● Düzelttim.\n────\n❯ \n────\n  ⏵⏵ bypass permissions on")))); }
 }
