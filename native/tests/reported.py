@@ -113,6 +113,9 @@ def remember():
     f=B+'/.dispatch/memory-candidates.json'; st('away'); st('move 1398 784'); time.sleep(.6); put(f,open(f,encoding='utf8').read().replace('"pending"','"saved"'))
     if a.bounds('id:mb-no'): a.cmd('click id:mb-no')
     st('away'); st('gone id:mb-no'); time.sleep(.5); st('move 1398 784'); time.sleep(.8); check('one that was answered elsewhere does not get stuck',a.bounds('id:mb-no') is None)
+    # The agent suggests this project; the user picks Global, and it goes there and nowhere else.
+    st('away'); tab('elma'); time.sleep(1); st('move 1398 784'); st('see id:mb-yes'); time.sleep(.7); drive.grab(a.hwnd()).save(H+'/card-1.png'); st('click label:"Global"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/card-2.png'); st('click id:mb-yes'); time.sleep(1.8)
+    read=lambda f:open(f,encoding='utf8').read() if os.path.exists(f) else ''; check('it is saved where the user picked',answers(A)==['rejected','saved'] and 'Elma 2' in read(H+'/.dispatch/memory/global.jsonl') and 'Elma 2' not in read(A+'/.dispatch/memory/project.jsonl'),answers(A))
 def question():
     say('ask permission'); st('key enter'); st('see label:"Answer in terminal"'); st('away'); time.sleep(1.5); b=a.bounds('label:"Answer in terminal"'); area=lambda:pic(184,b[1]-120,700,b[3]+125); p=area(); worst=0
     for _ in range(16): time.sleep(.25); worst=max(worst,far(p,area()))
@@ -125,7 +128,7 @@ def tools():
         time.sleep(.5)
     time.sleep(1); w=json.load(open(H+'/.dispatch/custom-tools.json',encoding='utf8'))[0]
     check('a tool from the Market gets its newest version at the start',git('-C',T+'/warden','rev-parse','HEAD')==newest); check('and keeps its name and stays off',(w['name'],w['autostart'],w['page'])==('My Warden',False,'http://127.0.0.1:3250'),w)
-    check('one without news starts as always',os.path.exists(T+'/plain/ran.txt')); st('click label:"Extensions"'); st('click label:"Market"'); st('see id:tool-updates'); time.sleep(2); st('shot tools-market'); st('click id:tool-updates'); time.sleep(1)
+    check('one without news starts as always',os.path.exists(T+'/plain/ran.txt')); st('click label:"Extensions"'); st('see id:tool-updates'); time.sleep(1); drive.grab(a.hwnd()).save(H+'/tools.png'); st('click label:"Market"'); st('see id:tool-updates'); time.sleep(2); st('shot tools-market'); st('click id:tool-updates'); time.sleep(1)
     check('the switch turns it off',json.load(open(H+'/.dispatch/ui.json',encoding='utf8')).get('toolUpdates') is False)
 try:
     st('see '+BOX); time.sleep(2.5); st('shot rep-'+name); globals()[name.replace('-','_')]()

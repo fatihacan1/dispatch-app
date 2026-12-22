@@ -1,4 +1,5 @@
-0.2.30
-- **New tool: Kiln.** Ask for a 3D model and watch it take shape, block by block. Move, recolor or resize any part, then export GLB, STL or OBJ. Install it from Tools > Market.
-- **Watch it beside the chat.** While a model is being made, the chat offers Show live, and the model opens in a panel on the right. It works for Blender too: what an agent models there shows in the same panel.
-- **Show in folder.** Pictures and videos opened from the chat have a new button that shows the file in its folder.
+0.2.31
+- **Choose where a memory goes.** When the boss wants to remember something, you pick This project or Global before saving. Its own suggestion is marked.
+- **A color for each place.** Memories for this project are mint, global ones are pink, so you can tell them apart at a glance. Vault notes keep their own colors.
+- **Saving works again.** Some suggestions about you failed with "Entity with name user not found". They are saved now.
+- **Tool updates, also on the Tools page.** The switch "Update tools when Dispatch opens" is no longer only in the Market.

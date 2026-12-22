@@ -61,7 +61,7 @@ impl Engine {
             // ── Memory ──
             "memory:get" => self.memory_snapshot()?,
             "memory:candidates" => self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.candidates().into(),
-            "memory:resolve" => self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.resolve(&s(&arg(a, 0)), js::truthy(&arg(a, 1)))?,
+            "memory:resolve" => self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.resolve(&s(&arg(a, 0)), js::truthy(&arg(a, 1)), arg(a, 2).as_str())?,
             "memory:quiet" => self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.quiet_writes().into(),
             "memory:undo" => self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.undo(&s(&arg(a, 0)))?,
             "memory:settings" => {

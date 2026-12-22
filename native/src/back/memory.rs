@@ -62,7 +62,11 @@ impl Store {
         let mut lock = self.candidates_file.as_os_str().to_owned(); lock.push(".lock"); let _held = Lock::normal(Path::new(&lock))?; let mut items = self.read_candidates(); let out = f(&mut items)?;
         let tmp = PathBuf::from(format!("{}.{}.tmp", self.candidates_file.display(), std::process::id())); if let Some(d) = tmp.parent() { fs::create_dir_all(d)?; } fs::write(&tmp, serde_json::to_string_pretty(&json!({ "items": items }))?)?; fs::rename(&tmp, &self.candidates_file)?; Ok(out)
     }
-    pub fn candidates(&self) -> Vec<Value> { self.read_candidates().into_iter().filter(|c| c["status"] == "pending").map(|mut c| { c["place"] = self.place(&c); c }).collect() }
+    pub fn candidates(&self) -> Vec<Value> { self.read_candidates().into_iter().filter(|c| c["status"] == "pending").map(|mut c| {
+        c["place"] = self.place(&c); if self.movable(&text(&c["tool"])) { let at = |s: &str| { let mut x = c.clone(); x["scope"] = s.into(); self.place(&x) }; let both = json!({ "project": at("project"), "global": at("global") }); c["places"] = both; } c
+    }).collect() }
+    /// New entries and facts can be saved for this project or for every project, as the user picks on the card.
+    fn movable(&self, tool: &str) -> bool { ["create_entities", "add_observations"].contains(&tool) && SCOPES.iter().all(|s| self.enabled(s)) }
     /// What a suggestion is and where it would be saved, for the head of its card. kind picks the colour; path is the note in the vault, or the
     /// entry when there is no vault; reach says who sees it: all, project, or other with its name.
     fn place(&self, c: &Value) -> Value {
@@ -93,6 +97,26 @@ impl Store {
     fn entity_write(tool: &str) -> bool { ["create_entities", "add_observations", "update_entity", "create_relations", "delete_observations", "delete_entities", "delete_relations"].contains(&tool) }
     /// Which vault and project a suggestion was made in; approving it anywhere else is refused.
     fn pin(&self) -> Option<Value> { self.vault.as_ref().map(|v| json!({ "vault": v.real_root().to_lowercase(), "project": self.vault_project() })) }
+    /// The entries a write adds to must exist in its scope. One that only the other scope has (mostly "user") is returned, to be opened here
+    /// with the same type; one that exists nowhere is refused. soon: entries a waiting suggestion would create.
+    fn missing_entries(&self, tool: &str, a: &Value, soon: &[String]) -> Result<Vec<Value>> {
+        let names: Vec<String> = match tool {
+            "add_observations" => a["observations"].as_array().into_iter().flatten().map(|o| text(&o["entityName"])).collect(), "update_entity" => vec![text(&a["name"])],
+            "create_relations" => a["relations"].as_array().into_iter().flatten().flat_map(|r| [text(&r["from"]), text(&r["to"])]).collect(), _ => return Ok(vec![]),
+        };
+        let scope = self.scopes_for(&if a["scope"].is_null() { "project".into() } else { a["scope"].clone() })?[0]; let other = if scope == "global" { "project" } else { "global" };
+        let here = self.graph_of(scope)?.load()?.entities; let mut there = None; let mut open: Vec<Value> = vec![];
+        for n in names {
+            if here.iter().any(|e| e.name == n) || soon.contains(&n) || open.iter().any(|e| e["name"] == json!(n)) { continue }
+            let there = there.get_or_insert_with(|| if self.enabled(other) { self.graph_of(other).and_then(|g| g.load()).map(|d| d.entities).unwrap_or_default() } else { vec![] });
+            match there.iter().find(|e| e.name == n) {
+                Some(e) if tool == "add_observations" => open.push(json!({ "name": n, "entityType": e.kind, "observations": [] })),
+                Some(_) => bail!("\"{n}\" is in {other} memory, not in {scope} memory. Use scope \"{other}\", or create it in {scope} memory first."),
+                None => bail!("There is no \"{n}\" in {scope} memory. Create it with create_entities, or check the name with memory_search."),
+            }
+        }
+        Ok(open)
+    }
     /// c: the suggestion being approved, None for a direct write.
     pub fn apply(&self, tool: &str, a: &Value, c: Option<&Value>) -> Result<Value> {
         if let Some(c) = c.filter(|c| self.vault.is_some() || truthy(&c["pin"])) { let now = self.pin(); if !truthy(&c["pin"]) || now.as_ref().is_none_or(|n| n["vault"] != c["pin"]["vault"] || n["project"] != c["pin"]["project"]) { bail!("The vault folder or this workspace's vault project changed after this suggestion; nothing was written. Skip it.") } if tool == "memory_compact" && !truthy(&c["pre"]) { bail!("This compaction suggestion does not say which file it was made for; nothing was moved. Skip it.") } }
@@ -100,11 +124,15 @@ impl Store {
             self.can_write()?; let x = self.ctx(c);
             return match tool { "memory_note_create" => vt::note_create(v, a), "memory_note_edit" => vt::note_edit(v, a), "memory_session_card" => vt::session_card(v, a, &x), "memory_receipt" => vt::receipt(v, a, &x), "memory_task" => vt::task(v, a, &x), "memory_learn" => vt::learn(v, a, &x), "memory_observation" => vt::observation(v, a), _ => { let mut a = a.clone(); a["dry_run"] = false.into(); vt::compact(v, &a, &x) } };
         }
-        if !Self::entity_write(tool) { bail!("Unknown memory write {tool}") } let g = self.writable(&a["scope"])?; let list = |k: &str| a[k].as_array().cloned().unwrap_or_default();
+        if !Self::entity_write(tool) { bail!("Unknown memory write {tool}") } let g = self.writable(&a["scope"])?; let open = self.missing_entries(tool, a, &[])?; if !open.is_empty() { g.create_entities(&open)?; } let list = |k: &str| a[k].as_array().cloned().unwrap_or_default();
         match tool { "create_entities" => g.create_entities(&list("entities")), "add_observations" => g.add_observations(&list("observations")), "update_entity" => g.update_entity(&text(&a["name"]), a), "create_relations" => g.create_relations(&list("relations")), "delete_observations" => g.delete_observations(&list("deletions")), "delete_entities" => g.delete_entities(&list("entityNames").iter().map(|x| lit(Some(x))).collect::<Vec<_>>()), _ => g.delete_relations(&list("relations")) }
     }
     pub fn propose(&self, tool: &str, args: &Value, note: &str, by: &str) -> Result<Value> {
-        let vw = self.vault.is_some() && Self::vault_write(tool); if !vw && !Self::entity_write(tool) { bail!("Unknown memory write {tool}") } if vw { self.can_write()?; } else { self.writable(&args["scope"])?; }
+        let vw = self.vault.is_some() && Self::vault_write(tool); if !vw && !Self::entity_write(tool) { bail!("Unknown memory write {tool}") } if vw { self.can_write()?; } else {
+            self.writable(&args["scope"])?; let of = |v: &Value| if v.is_null() { "project".to_string() } else { text(v) };
+            let soon: Vec<String> = self.read_candidates().iter().filter(|c| c["status"] == "pending" && c["tool"] == "create_entities" && of(&c["scope"]) == of(&args["scope"])).flat_map(|c| c["args"]["entities"].as_array().cloned().unwrap_or_default()).map(|e| text(&e["name"])).collect();
+            self.missing_entries(tool, args, &soon)?;
+        }
         if let Some(v) = &self.vault { v.check_secrets(&args.to_string())?; v.check_secrets(note)?; } let mut clean = args.clone(); if let Some(o) = clean.as_object_mut() { o.shift_remove("note"); } let key = json!([tool, clean]);
         // computed outside the lock: compaction must archive exactly the text the user was shown
         let pre = if tool == "memory_compact" && let Some(v) = &self.vault { let r = v.read(&vt::compact_target(v, &clean, &self.ctx(None))?)?; Some(json!({ r.path: r.sha256 })) } else { None };
@@ -120,9 +148,20 @@ impl Store {
         })
     }
     /// approve: the write is made, then marked; a failed write stays pending and the error goes to the caller.
-    pub fn resolve(&self, id: &str, approve: bool) -> Result<Value> {
+    /// scope: where the user wants it, when that is not where the agent suggested.
+    pub fn resolve(&self, id: &str, approve: bool, scope: Option<&str>) -> Result<Value> {
         self.with_candidates(|items| {
             let c = items.iter_mut().find(|x| x["id"] == json!(id) && x["status"] == "pending").ok_or_else(|| anyhow!("This suggestion was already handled."))?; let note = js::cut(&text(&c["note"]), 400);
+            
+            if let Some(to) = scope.filter(|to| approve && c["scope"] != json!(to)) {
+                let tool = text(&c["tool"]); if !SCOPES.contains(&to) || !self.movable(&tool) { bail!("This suggestion cannot be saved somewhere else.") }
+                c["suggested"] = c["scope"].clone(); c["scope"] = to.into(); c["args"]["scope"] = to.into();
+                // An entry of that name may already be there: its facts are added to it instead of being skipped.
+                if tool == "create_entities" {
+                    let there = self.graph_of(to)?.load()?.entities; let more: Vec<Value> = c["args"]["entities"].as_array().into_iter().flatten().filter(|e| there.iter().any(|x| json!(x.name) == e["name"])).map(|e| json!({ "entityName": e["name"], "contents": js::or(&e["observations"], &json!([])) })).collect();
+                    if !more.is_empty() { self.writable(&to.into())?.add_observations(&more)?; }
+                }
+            }
             let mut e = Map::new(); if approve { self.apply(&text(&c["tool"]), &c["args"].clone(), Some(&c.clone()))?; e.insert("by".into(), format!("{} (you approved)", text(&c["by"])).into()); e.insert("tool".into(), c["tool"].clone()); } else { e.insert("by".into(), "you".into()); e.insert("tool".into(), "rejected".into()); }
             e.insert("scope".into(), c["scope"].clone()); e.insert("detail".into(), note.into()); e.insert("ok".into(), true.into()); self.record(e);
             c["status"] = if approve { "saved" } else { "rejected" }.into(); c["decidedAt"] = js::iso(js::now()).into(); Ok(c.clone())
@@ -320,6 +359,24 @@ mod tests {
     #[test]
     fn a_note_that_is_not_utf8_waits() {
         let (d, s) = world(true); let f = d.join(CARD); let was = b"# Last-Session\n\n- \xfe\xe7\n".to_vec(); fs::write(&f, &was).unwrap(); card(&s, "yeni"); assert!(s.store.quiet_writes().is_empty()); assert_eq!(fs::read(&f).unwrap(), was); let _ = fs::remove_dir_all(d);
+    }
+    /// "user" lives in global memory; a fact about the user for this project must still be saved, in this project.
+    #[test]
+    fn a_fact_for_an_entry_of_the_other_scope_opens_it_here() {
+        let d = std::env::temp_dir().join(format!("dispatch-scope-{}", js::hex(6))); fs::create_dir_all(d.join("home")).unwrap(); fs::write(d.join("home/memory-global.json"), "{\"askBeforeSave\":true}").unwrap();
+        let store = Store::new(Options { global_dir: d.join("home"), project_dir: d.join("ws/.dispatch"), log: None, watch_vault: false, session: "s1".into() }).unwrap(); let s = Server::new(store, "boss"); let m = &s.store; assert!(m.vault.is_none());
+        m.apply("create_entities", &json!({ "scope": "global", "entities": [{ "name": "user", "entityType": "user", "observations": ["genel"] }] }), None).unwrap();
+        let add = |n: &str, t: &str| s.call("add_observations", &json!({ "scope": "project", "observations": [{ "entityName": n, "contents": [t] }], "note": "not" })); let bad = |v: &Value| v["isError"] == json!(true);
+        assert!(!bad(&add("user", "bu proje"))); let id = text(&m.candidates()[0]["id"]); assert!(m.graph_of("project").unwrap().load().unwrap().entities.is_empty()); m.resolve(&id, true, None).unwrap(); assert_eq!(waiting(&s), 0);
+        let facts = |scope: &str| m.graph_of(scope).unwrap().load().unwrap().entities.iter().map(|e| (e.name.clone(), e.kind.clone(), e.facts.clone())).collect::<Vec<_>>();
+        assert_eq!(facts("project"), [("user".to_string(), "user".to_string(), vec!["bu proje".to_string()])]); assert_eq!(facts("global")[0].2, ["genel"]);
+        // a name nobody knows goes back to the agent, not to the user; one that waits to be created is fine
+        assert!(bad(&add("yok", "x"))); assert_eq!(waiting(&s), 0); assert!(bad(&s.call("update_entity", &json!({ "scope": "project", "name": "yok", "summary": "x", "note": "not" }))));
+        assert!(!bad(&s.call("create_entities", &json!({ "scope": "project", "entities": [{ "name": "yeni", "entityType": "x", "observations": ["a"] }], "note": "not" })))); assert!(!bad(&add("yeni", "b"))); assert_eq!(waiting(&s), 2);
+        // the user may pick the other place: it goes there and nowhere else, also when the entry is already there
+        let l = m.candidates(); assert_eq!((&l[0]["places"]["project"]["reach"], &l[0]["places"]["global"]["reach"]), (&json!("project"), &json!("all"))); let ids: Vec<String> = l.iter().map(|c| text(&c["id"])).collect();
+        m.apply("create_entities", &json!({ "scope": "global", "entities": [{ "name": "yeni", "entityType": "x", "observations": ["eski"] }] }), None).unwrap(); assert!(m.resolve(&ids[0], true, Some("başka")).is_err());
+        for id in &ids { assert_eq!(m.resolve(id, true, Some("global")).unwrap()["suggested"], json!("project")); } assert_eq!(facts("global")[1].2, ["eski", "a", "b"]); assert_eq!(facts("project").len(), 1); let _ = fs::remove_dir_all(d);
     }
     #[test]
     fn a_suggestion_says_what_it_is_and_where_it_goes() {

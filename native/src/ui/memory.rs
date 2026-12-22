@@ -42,7 +42,9 @@ fn change_lines(c: &Value, cx: &App) -> Div { let th = t(cx); col().gap(px(6.)).
 
 /// The head of a suggestion: what it is and where it would be saved, on the solid colour of its kind.
 fn place_head(c: &Value, big: bool, cx: &App) -> Div {
-    let th = t(cx); let p = &c["place"]; let ink = th.card_ink; let kind = g(p, "kind"); let bg = match kind.as_str() { "gone" => th.danger, "rule" => th.waiting, "user" => th.cards[3], "lesson" => th.cards[1], "fact" => th.cards[5], "log" => th.cards[4], _ => th.cards[0] };
+    let th = t(cx); let p = &c["place"]; let ink = th.card_ink; let kind = g(p, "kind"); let entry = !g(c, "tool").starts_with("memory_");
+    // Memory has two colours of its own, by who sees it: mint for this project, pink for every project. The others belong to the vault's notes.
+    let bg = match kind.as_str() { "gone" => th.danger, _ if entry => if g(p, "reach") == "all" { th.agents[4] } else { th.agents[3] }, "rule" => th.waiting, "user" => th.cards[3], "lesson" => th.cards[1], "log" => th.cards[4], _ => th.cards[0] };
     let all = g(p, "reach") == "all"; let path = g(p, "path"); let at = if p["vault"] == json!(true) { path } else { let store = tr(if all { "Global memory" } else { "Project memory" }); if path.is_empty() { store.to_string() } else { format!("{store} › {path}") } };
     let reach = match g(p, "reach").as_str() { "all" => tr("Every project sees it").to_string(), "other" => format!("{}: {}", tr("Another project"), g(p, "other")), _ => tr("Only this project").to_string() };
     col().gap(px(if big { 7. } else { 5. })).px(px(14.)).py(px(if big { 12. } else { 10. })).rounded(px(13.)).bg(bg).text_color(ink)
@@ -51,14 +53,22 @@ fn place_head(c: &Value, big: bool, cx: &App) -> Div {
         .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(reach))
 }
 
+/// Where the card stands now: the suggestion's own place, or the one the user picked.
+fn placed(c: &Value, to: Option<&String>) -> (Value, String) { let own = if g(c, "scope") == "global" { "global" } else { "project" }.to_string(); let at = to.cloned().unwrap_or(own); let mut c = c.clone(); if c["places"][&at].is_object() { c["place"] = c["places"][&at].clone(); } (c, at) }
+/// This project or every project, with the agent's own suggestion marked. Nothing for what can only go to one place.
+fn place_pick(id: &'static str, c: &Value, at: &str, pick: impl Fn(&'static str, &mut Window, &mut App) + 'static, cx: &App) -> Option<Div> {
+    if !c["places"].is_object() { return None } let own = usize::from(g(c, "scope") == "global"); let name = |i: usize| { let n = tr(["This project", "Global"][i]); if i == own { format!("{n} ({})", tr("suggested")) } else { n.to_string() } }; let (a, b) = (name(0), name(1));
+    Some(row().gap(px(10.)).child(div().flex_none().text_size(px(12.5)).text_color(t(cx).text_3).child(tr("Save to"))).child(segment(id, &[(&a, None), (&b, None)], usize::from(at == "global"), false, move |i, w, cx| pick(SCOPES[i], w, cx), cx)))
+}
+
 struct Draft { new: bool, pinned: bool, name: String }
-pub struct Memory { store: Entity<Store>, data: Value, pending: Vec<Value>, quiet: Vec<Value>, error: String, scope: usize, tab: usize, turn: u64, query: Entity<InputState>, draft: Option<Draft>, name: Entity<InputState>, kind: Entity<InputState>, summary: Entity<InputState>, facts: Entity<TextareaState>, word: Entity<InputState>, to: String, _subs: Vec<Subscription> }
+pub struct Memory { store: Entity<Store>, data: Value, pending: Vec<Value>, picks: std::collections::HashMap<String, String>, quiet: Vec<Value>, error: String, scope: usize, tab: usize, turn: u64, query: Entity<InputState>, draft: Option<Draft>, name: Entity<InputState>, kind: Entity<InputState>, summary: Entity<InputState>, facts: Entity<TextareaState>, word: Entity<InputState>, to: String, _subs: Vec<Subscription> }
 impl EventEmitter<Ask> for Memory {}
 impl Memory {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut line = |h: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(h)); let (query, name, kind, summary, word) = (line("Filter"), line("build-system"), line("decision, preference, gotcha…"), line(""), line("depends on")); let facts = cx.new(|cx| TextareaState::new(window, cx).auto_grow(10, 24));
         let mut subs = vec![cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, _) = e && (c == "memory-changed" || c == "memory-candidates" || c == "opened") { s.load(w, cx); })]; for e in [&query, &name, &word] { subs.push(cx.observe(e, |_, _, cx| cx.notify())); }
-        Self { store, data: Value::Null, pending: vec![], quiet: vec![], error: String::new(), scope: 0, tab: 0, turn: 0, query, draft: None, name, kind, summary, facts, word, to: String::new(), _subs: subs }
+        Self { store, data: Value::Null, pending: vec![], picks: Default::default(), quiet: vec![], error: String::new(), scope: 0, tab: 0, turn: 0, query, draft: None, name, kind, summary, facts, word, to: String::new(), _subs: subs }
     }
     pub fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         ask(&self.store, "memory:get", json!([]), window, cx, |s: &mut Self, r, _, _| match r { Ok(v) => s.data = v, Err(e) => s.error = e.to_string() });
@@ -100,9 +110,10 @@ impl Memory {
     }
     fn suggestions(&self, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let ask_first = self.data["settings"]["askBeforeSave"] == json!(true);
-        col().gap(px(10.)).child(div().text_size(px(12.5)).text_color(th.text_3).child(tr(if ask_first && self.data["settings"]["vaultEnabled"] == json!(true) && ["quietLog", "quietNotes"].iter().any(|k| self.data["settings"][*k] == json!(true)) { "Suggestions wait here until you press Save. What you let through in Settings is saved at once and listed below." } else if ask_first { "What the boss wants to remember or forget. Nothing here is saved until you press Save." } else { "Ask before saving is off, so the boss writes to memory directly." }))).children(self.pending.iter().enumerate().map(|(i, c)| { let id = c["id"].clone(); let id2 = id.clone();
-            motion::rise(col().gap(px(8.)).px(px(16.)).py(px(14.)).rounded(px(18.)).bg(th.raised).child(place_head(c, false, cx)).child(div().flex().gap(px(10.)).child(div().flex_1().min_w_0().text_size(px(14.)).line_height(relative(1.5)).child(g(c, "note"))).child(div().flex_none().text_size(px(11.5)).text_color(th.text_3).child(when(&g(c, "t"))))).child(change_lines(c, cx))
-                .child(row().id(("cand", i)).justify_end().gap(px(6.)).child(button("cand-no", "Not now", false, false, cx).on_click(cx.listener(move |s, _, w, cx| s.run("memory:resolve", json!([id, false]), |_, _, _| {}, w, cx)))).child(button("cand-yes", "Save", true, false, cx).on_click(cx.listener(move |s, _, w, cx| s.run("memory:resolve", json!([id2, true]), |_, _, _| {}, w, cx))))), ("cand-in", i), 8., 40 * i as u64, cx) }).collect::<Vec<_>>())
+        col().gap(px(10.)).child(div().text_size(px(12.5)).text_color(th.text_3).child(tr(if ask_first && self.data["settings"]["vaultEnabled"] == json!(true) && ["quietLog", "quietNotes"].iter().any(|k| self.data["settings"][*k] == json!(true)) { "Suggestions wait here until you press Save. What you let through in Settings is saved at once and listed below." } else if ask_first { "What the boss wants to remember or forget. Nothing here is saved until you press Save." } else { "Ask before saving is off, so the boss writes to memory directly." }))).children(self.pending.iter().enumerate().map(|(i, c)| { let id = c["id"].clone(); let id2 = id.clone(); let key = g(c, "id"); let (c, at) = placed(c, self.picks.get(&key)); let c = &c; let me = cx.entity().downgrade(); let to = at.clone();
+            let pick = place_pick("cand-to", c, &at, move |v, _, cx| { let _ = me.update(cx, |s, cx| { s.picks.insert(key.clone(), v.into()); cx.notify(); }); }, cx).map(|d| div().id(("cand-pick", i)).child(d));
+            motion::rise(col().gap(px(8.)).px(px(16.)).py(px(14.)).rounded(px(18.)).bg(th.raised).child(place_head(c, false, cx)).child(div().flex().gap(px(10.)).child(div().flex_1().min_w_0().text_size(px(14.)).line_height(relative(1.5)).child(g(c, "note"))).child(div().flex_none().text_size(px(11.5)).text_color(th.text_3).child(when(&g(c, "t"))))).child(change_lines(c, cx)).children(pick)
+                .child(row().id(("cand", i)).justify_end().gap(px(6.)).child(button("cand-no", "Not now", false, false, cx).on_click(cx.listener(move |s, _, w, cx| s.run("memory:resolve", json!([id, false]), |_, _, _| {}, w, cx)))).child(button("cand-yes", "Save", true, false, cx).on_click(cx.listener(move |s, _, w, cx| s.run("memory:resolve", json!([id2, true, to]), |_, _, _| {}, w, cx))))), ("cand-in", i), 8., 40 * i as u64, cx) }).collect::<Vec<_>>())
             .when(self.pending.is_empty(), |d| d.child(div().py(px(12.)).text_size(px(13.)).text_color(th.text_3).child(tr("No suggestions waiting."))))
             .when(!self.quiet.is_empty(), |d| d.child(display("Saved without asking", 17., cx).mt(px(14.))).child(col().children(self.quiet.iter().enumerate().map(|(i, c)| { let id = c["id"].clone(); let undone = c["undone"] == json!(true); let paths = list(c, "paths").iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ");
                 row().id(("quiet", i)).gap(px(12.)).py(px(8.)).border_b_1().border_color(th.line).child(div().w(px(96.)).flex_none().text_size(px(12.)).text_color(th.text_3).child(when(&g(c, "t")))).child(col().flex_1().min_w_0().child(div().text_size(px(13.)).line_height(relative(1.45)).when(undone, |d| d.line_through().text_color(th.text_3)).child(g(c, "note"))).child(div().text_size(px(11.5)).text_color(th.text_3).child(format!("{} · {paths}", tr(act(&g(c, "tool")).to_string())))))
@@ -139,7 +150,7 @@ impl Render for Memory {
 
 /// The scroll at the bottom right: one suggestion at a time, Save or Not now. Folded to the brain until the pointer comes.
 #[derive(Clone, Copy, PartialEq)] enum Phase { In, Saved, Out }
-pub struct Bubble { place: std::path::PathBuf, store: Entity<Store>, items: Vec<Value>, shown: Option<Value>, phase: Phase, open: bool, over: bool, approved: bool, exact: bool, error: String, ready: bool, turn: usize, nudge: usize, _subs: Vec<Subscription> }
+pub struct Bubble { place: std::path::PathBuf, store: Entity<Store>, items: Vec<Value>, shown: Option<Value>, phase: Phase, open: bool, over: bool, approved: bool, exact: bool, to: Option<String>, error: String, ready: bool, turn: usize, nudge: usize, _subs: Vec<Subscription> }
 impl Bubble {
     pub fn waits(&self) -> bool { self.shown.is_some() }
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -149,17 +160,17 @@ impl Bubble {
             else if s.ready && s.place != st.read(cx).project { s.place = st.read(cx).project.clone(); s.items.clear(); s.shown = None; s.phase = Phase::In; s.open = false; s.approved = false; s.error.clear(); s.load(w, cx); cx.notify(); }
         }), cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, _) = e && (c == "memory-changed" || c == "memory-candidates") { s.load(w, cx); })];
         cx.spawn(async move |this, cx| loop { cx.background_executor().timer(Duration::from_millis(2700)).await; if this.update(cx, |s: &mut Self, cx| if s.open || s.shown.is_none() { s.nudge = 0; } else { s.nudge += 1; cx.notify(); }).is_err() { break } }).detach();
-        Self { place: Default::default(), store, items: vec![], shown: None, phase: Phase::In, open: false, over: false, approved: false, exact: false, error: String::new(), ready: false, turn: 0, nudge: 0, _subs: subs }
+        Self { place: Default::default(), store, items: vec![], shown: None, phase: Phase::In, open: false, over: false, approved: false, exact: false, to: None, error: String::new(), ready: false, turn: 0, nudge: 0, _subs: subs }
     }
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) { let place = self.place.clone(); ask(&self.store, "memory:candidates", json!([]), window, cx, move |s: &mut Self, r, _, _| if let Ok(Value::Array(l)) = r && s.place == place { s.items = l; if s.phase == Phase::In { s.settle(); } }); }
     /// Shows the oldest one that waits; keeps the one on screen while it is still there.
-    fn settle(&mut self) { if let Some(x) = &self.shown && self.items.iter().any(|c| c["id"] == x["id"]) { return } self.shown = self.items.first().cloned(); self.phase = Phase::In; self.error.clear(); self.exact = false; self.turn += 1; }
+    fn settle(&mut self) { if let Some(x) = &self.shown && self.items.iter().any(|c| c["id"] == x["id"]) { return } self.shown = self.items.first().cloned(); self.phase = Phase::In; self.error.clear(); self.exact = false; self.to = None; self.turn += 1; }
     fn hover(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.over = on; if on { if !self.open { self.open = true; self.turn += 1; } cx.notify(); return }
         cx.spawn_in(window, async move |this, cx| { cx.background_executor().timer(Duration::from_millis(450)).await; let _ = this.update(cx, |s, cx| if !s.over && s.phase == Phase::In { s.open = false; cx.notify(); }); }).detach();
     }
     fn decide(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.phase != Phase::In { return } let Some(c) = self.shown.clone() else { return }; let Some(core) = self.store.read(cx).core.clone() else { return }; self.error.clear(); self.approved = yes; let id = c["id"].clone(); let job = cx.background_spawn({ let id = id.clone(); async move { core.invoke("memory:resolve", json!([id, yes])) } });
+        if self.phase != Phase::In { return } let Some(c) = self.shown.clone() else { return }; let Some(core) = self.store.read(cx).core.clone() else { return }; self.error.clear(); self.approved = yes; let id = c["id"].clone(); let to = placed(&c, self.to.as_ref()).1; let job = cx.background_spawn({ let id = id.clone(); async move { core.invoke("memory:resolve", json!([id, yes, to])) } });
         cx.spawn_in(window, async move |this, cx| { let exec = cx.background_executor().clone(); let wait = move |ms| exec.timer(Duration::from_millis(ms)); if let Err(e) = job.await { let _ = this.update_in(cx, |s, w, cx| { if s.shown.as_ref().is_some_and(|c| c["id"] == id) { s.error = e.to_string(); } s.load(w, cx); cx.notify(); }); return }
             if yes { let _ = this.update(cx, |s, cx| { s.phase = Phase::Saved; cx.notify(); }); wait(650).await; } let _ = this.update(cx, |s, cx| { s.phase = Phase::Out; cx.notify(); }); wait(320).await;
             let _ = this.update_in(cx, |s, w, cx| { if s.shown.as_ref().is_some_and(|c| c["id"] != id) { return } s.items.retain(|x| x["id"] != id); s.phase = Phase::In; s.approved = false; s.settle(); if !s.over { s.open = false; } s.load(w, cx); cx.notify(); }); }).detach();
@@ -167,7 +178,7 @@ impl Bubble {
 }
 impl Render for Bubble {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = t(cx); let Some(c) = self.shown.clone() else { return div().into_any_element() }; let n = self.items.len().max(1); let forget = c["place"]["kind"] == json!("gone"); let art = |s: f32| img("rail/brain.png").size(px(s));
+        let th = t(cx); let Some(c) = self.shown.clone() else { return div().into_any_element() }; let (c, to) = placed(&c, self.to.as_ref()); let n = self.items.len().max(1); let forget = c["place"]["kind"] == json!("gone"); let art = |s: f32| img("rail/brain.png").size(px(s));
         if !self.open {
             // It comes in rolling from the right, then fidgets now and then while it waits.
             let turn = self.nudge; let scroll = div().relative().size(px(56.)); let scroll = if turn == 0 { scroll.with_animation("mb-tuck", Animation::new(Duration::from_millis(520)).with_easing(motion::bezier([0.16, 1., 0.3, 1.])), |e, v| e.left(px(70. * (1. - v))).opacity(v).child(motion::turned_scroll(30. * (1. - v), 56.))).into_any_element() } else { scroll.with_animation(("mb-nudge", turn), Animation::new(Duration::from_millis(918)), |e, v| { let (x, y, d) = motion::nudge(v * 918.); e.left(px(x)).top(px(y)).child(motion::turned_scroll(d, 56.)) }).into_any_element() };
@@ -181,6 +192,7 @@ impl Render for Bubble {
             .child(row().gap(px(10.)).child(display(if forget { "Forget this?" } else { "Remember this?" }, 16., cx).flex_1()).when(n > 1, |d| d.child(div().flex_none().text_size(px(12.)).text_color(th.text_3).child(format!("{at}/{n}"))))).child(div().pr(px(18.)).text_size(px(15.5)).line_height(relative(1.5)).child(note))
             .child(div().id("mb-exact").control("Exact wording").cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(if exact { th.text_2 } else { th.text_3 }).underline().child(tr(if exact { "Hide exact wording" } else { "Exact wording" })).on_click(cx.listener(|s, _, _, cx| { s.exact = !s.exact; cx.notify(); })))
             .when(exact, |d| d.child(motion::rise(div().id("mb-lines").max_h(px(190.)).overflow_y_scroll().child(change_lines(&c, cx)), "mb-more", -6., 0, cx))).when(!self.error.is_empty(), |d| d.child(div().text_size(px(12.5)).text_color(th.danger).child(self.error.clone())))
+            .children({ let me = cx.entity().downgrade(); place_pick("mb-to", &c, &to, move |v, _, cx| { let _ = me.update(cx, |s, cx| if s.phase == Phase::In { s.to = Some(v.into()); cx.notify(); }); }, cx) })
             .child(row().justify_end().gap(px(4.)).when(off, |d| d.opacity(0.35)).child(button("mb-no", "Not now", false, false, cx).on_click(cx.listener(|s, _, w, cx| s.decide(false, w, cx)))).child(button("mb-yes", if forget { "Forget" } else { "Save" }, true, false, cx).on_click(cx.listener(|s, _, w, cx| s.decide(true, w, cx))))).children(seal);
         let out = self.phase == Phase::Out; let sheet = div().relative().child(sheet).child(div().absolute().right(px(-16.)).top(px(-30.)).child(art(76.)));
         deferred(div().id("mb").absolute().right(px(18.)).bottom(px(70.)).occlude().on_hover(cx.listener(|s, h: &bool, w, cx| s.hover(*h, w, cx))).child(sheet.with_spring(("mb-roll", self.turn), SpringAnimation::new(SpringConfig::new(260., 30., 1.)).to(if out { 0f32 } else { 1f32 }).from(0f32), |e, v| e.left(px(90. * (1. - v))).opacity(v.clamp(0., 1.))))).with_priority(2).into_any_element()
