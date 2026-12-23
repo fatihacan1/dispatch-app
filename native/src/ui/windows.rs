@@ -118,9 +118,11 @@ impl Render for Trust {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.seen.is_empty() || self.later.is_some() { return div().into_any_element() } let th = t(cx); let by_hand = !self.manual.is_empty(); let who = if by_hand { &self.manual } else { &self.seen }; let path = self.store.read(cx).project.to_string_lossy().into_owned(); let n = path.chars().count(); let path = if n > 50 { format!("…{}", path.chars().skip(n - 49).collect::<String>()) } else { path };
         let text = if by_hand { "These agents did not take the answer automatically. Open their terminal and pick the trust option there." } else { "Agents can read and edit files in this folder and run commands in it. They cannot start until you trust it." };
-        let body = col().w_full().gap(px(14.)).child(note(text, cx)).child(row().gap(px(8.)).px(px(12.)).py(px(10.)).rounded(px(th.shape.sm)).border_1().border_color(th.line).bg(th.raised).child(icon("folder", 16., th.text_2)).child(mono(path, 12.5, cx).min_w_0().truncate())).child(note(format!("{} {} waiting.", who.join(", "), if who.len() == 1 { "is" } else { "are" }), cx));
+        // The window is the frame: the folder and the words stand in it plainly.
+        let body = col().w_full().gap(px(12.)).child(row().gap(px(9.)).child(icon("folder", 16., th.text_2)).child(mono(path, 13., cx).min_w_0().truncate().text_color(th.text))).child(div().text_size(px(13.5)).line_height(relative(1.55)).text_color(th.text_2).child(crate::lang::tr(text)));
+        let who = div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(th.text_3).child(format!("{} {} waiting", who.join(", "), if who.len() == 1 { "is" } else { "are" }));
         let first = self.manual.first().cloned(); let go = if let Some(n) = first { button("trust-open", "Open terminal", true, false, cx).on_click(cx.listener(move |s, _, _, cx| { s.later = Some(n.clone()); cx.emit(Open(n.clone())); cx.notify(); })) } else { button("trust-go", if self.busy { "Trusting…" } else { "Trust this folder" }, true, self.busy, cx).when(!self.busy, |b| b.on_click(cx.listener(|s, _, w, cx| s.all(w, cx)))) };
-        modal("trust", "Trust this folder?".into(), 460., body.into_any_element(), row().justify_end().child(go).into_any_element(), Rc::new(|_, _| {}), window, cx)
+        modal("trust", "Trust this folder?".into(), 460., body.into_any_element(), row().gap(px(12.)).child(who).child(go).into_any_element(), Rc::new(|_, _| {}), window, cx)
     }
 }
 #[cfg(test)]

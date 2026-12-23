@@ -2,7 +2,7 @@
 Off screen, with two made-up projects and stand-in agents; `sh tools/check.sh` runs all of them."""
 import sys,os,time,json,shutil,subprocess
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0,os.path.join(root,'tools'))
-names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','model','new-chat','first-look','moving','late-step','leave-new-chat','live-card']
+names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','model','new-chat','first-look','moving','late-step','leave-new-chat','live-card','account-question','trust']
 if len(sys.argv)!=2:
     todo=sys.argv[1:] or names; bad=0; runs={}
     while todo or runs:
@@ -19,9 +19,10 @@ boss={'name':'boss','description':'Leads','provider':'claude','model':'claude-ha
 for i,(d,n) in enumerate(((A,'Elma'),(B,'Armut'))):
     if name!='model' or d==A: put(f'{d}/.dispatch/operations/{str(i+1)*8}-1111-4111-8111-111111111111.json',{'id':f'{str(i+1)*8}-1111-4111-8111-111111111111','name':n,'created':'2026-12-19T10:00:00.000Z','agents':[{'name':'boss','template':boss,'provider':'claude','model':'claude-haiku-5-5'}],'segments':[{'start':0,'end':None}]})
     if name in('scroll-up','live-card') and d==A: put(f'{d}/.dispatch/log.jsonl',''.join(json.dumps({'id':f'm{k}','from':'boss' if k%2 else 'you','to':'you' if k%2 else 'boss','text':f'Message {k}. '+'Some words to fill the line. '*(3+k%4),'kind':'send','time':'2026-12-19T12:00:00.000Z'})+'\n' for k in range(24)))
-    put(f'{d}/.dispatch/trust.json',{'trusted':True}); put(f'{d}/.dispatch/memory-candidates.json',{'items':[{'id':f'{n}{k}','t':'2026-12-19T12:00:00Z','by':'boss','tool':'create_entities','scope':'project','status':'pending','note':f'{n} {k}','args':{'entities':[{'name':n,'entityType':'decision','summary':'x','observations':[f'{n} {k}']}]}} for k in (1,2)]} if name=='remember' else {'items':[]})
+    put(f'{d}/.dispatch/trust.json',{'trusted':name!='trust'}); put(f'{d}/.dispatch/memory-candidates.json',{'items':[{'id':f'{n}{k}','t':'2026-12-19T12:00:00Z','by':'boss','tool':'create_entities','scope':'project','status':'pending','note':f'{n} {k}','args':{'entities':[{'name':n,'entityType':'decision','summary':'x','observations':[f'{n} {k}']}]}} for k in (1,2)]} if name=='remember' else {'items':[]})
 put(H+'/.dispatch/tabs.json',{'tabs':[A,B],'active':A})
 os.environ.update(DISPATCH_NATIVE_HOME=H,TEMP=H+'\\tmp',TMP=H+'\\tmp',DISPATCH_TEST_TABS='1'); os.environ.pop('DISPATCH_NATIVE_REHEARSAL',None)
+if name=='trust': os.environ['DISPATCH_DEMO_ATTENTION']='1'
 def play(*lines):
     put(H+'/lines.jsonl','\n'.join(json.dumps({'after':a,'channel':c,'value':v},ensure_ascii=False) for a,c,v in lines)); os.environ['DISPATCH_NATIVE_REHEARSAL']=H+'/lines.jsonl'
 step=lambda i:{'kind':'tool','id':f's{i}','tool':'Bash','act':'run','target':f'cargo check {i}','detail':{'text':'x'}} if i%3 else {'kind':'text','id':f't{i}','text':f'Step {i}: reading the code and checking the lines.'}
@@ -112,6 +113,15 @@ def scroll_up():
     say('basla'); st('key enter'); time.sleep(2); area=lambda:pic(180,115,700,260); end=area(); st('scroll 540 400 0 500'); st('away'); time.sleep(1); p=area(); check('it scrolls up',far(p,end)>200); worst=0
     for _ in range(16): time.sleep(.5); worst=max(worst,far(p,area()))
     check('new steps do not pull it down',worst<60,worst)
+def trust():
+    st('see id:trust-go'); st('gone id:question-terminal'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/trust.png'); st('click id:trust-go'); st('gone id:trust-go'); say('sonra'); st('key enter'); st('see label:"Received: sonra"')
+def account_question():
+    # Claude asks twice after its account was switched. The second question stayed in the terminal, where Enter goes back and then closes Claude.
+    say('switch account'); st('key enter'); st('see label:"Copy to b@example.com and continue"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/first.png'); st('click label:"Copy to b@example.com and continue" nth=0'); st('see label:"Go Back"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/second.png'); st('click label:"Continue" nth=0'); st('gone label:"Go Back"'); time.sleep(1)
+    say('sonra'); st('key enter'); st('see label:"Received: sonra"')
+    # And a boss that had stopped comes back with a new chat.
+    say('leave now'); st('key enter'); time.sleep(3); op=lambda:[x for x in map(lambda f:json.load(open(f,encoding='utf8')),sorted((os.path.join(A,'.dispatch/operations',f) for f in os.listdir(A+'/.dispatch/operations') if f.endswith('.json')),key=os.path.getmtime))][-1]['agents'][0]
+    check('it has stopped',op().get('stopped') is True,op().get('stopped')); st('click id:new-chat'); st('see id:confirm-yes'); st('click id:confirm-yes'); time.sleep(4); check('a new chat starts it',not op().get('stopped')); say('geri'); st('key enter'); st('see label:"Received: geri"')
 def live_card():
     # The button to the latest message stands over the card of a tool, not on its "Dismiss", and comes down when the card is gone.
     st('see id:live-dismiss'); st('scroll 540 400 0 900'); st('see id:jump'); st('away'); time.sleep(1); j,x=(a.bounds('id:'+k) for k in ('jump','live-dismiss')); drive.grab(a.hwnd()).save(H+'/card.png')

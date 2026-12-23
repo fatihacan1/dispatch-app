@@ -429,8 +429,10 @@ impl Engine {
         } else if detected.is_none() && menu.as_deref() == Some("Approve command") { detected = menu.clone(); }
         else if cli == "claude" && menu.as_deref() == Some("Account") { detected = Some("Question".into()); self.agent_mut(name).unwrap().account_asked_at = t; }
         else if detected.as_deref() == Some("Approve command") && !demo && !lines.iter().any(|l| re!(r"^[ │|]*[❯›>●] *[0-9][.)] ").is_match(l)) { detected = None; }
-        if agy && menu.is_some() { let a = self.agent_mut(name).unwrap(); if a.awaiting_answer && (menu_sig(a.menu.as_ref()) != a.answered_sig || t - a.answered_at > 4000) && !a.answering { a.awaiting_answer = false; } }
-        if agy && menu.is_some() && self.agent(name).unwrap().awaiting_answer { self.scan_soon(name, serial, 1500); }
+        // Claude asks twice after its account was switched, the second question right behind the first: other words than the answered ones are a new question.
+        let follows = menu.is_some() && (agy || (cli == "claude" && menu.as_deref() == Some("Account")));
+        if follows { let a = self.agent_mut(name).unwrap(); if a.awaiting_answer && (menu_sig(a.menu.as_ref()) != a.answered_sig || t - a.answered_at > 4000) && !a.answering { a.awaiting_answer = false; } }
+        if follows && self.agent(name).unwrap().awaiting_answer { self.scan_soon(name, serial, if agy { 1500 } else { 500 }); }
         let enlisted = self.agent(name).unwrap().enlisted_by.clone();
         if detected.as_deref() == Some("Limit reached") && !self.agent(name).unwrap().limit_told {
             self.agent_mut(name).unwrap().limit_told = true;

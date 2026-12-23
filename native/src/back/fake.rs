@@ -23,7 +23,7 @@ pub fn answer() -> bool {
     let waiting = Arc::new(Mutex::new(first.to_string()));
     if mode == "trust-late" && name == "coder" { let w = waiting.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(4)); *w.lock().unwrap() = "trust".into(); line("Do you trust this folder? Yes, I trust this folder"); }); }
     match first {
-        "trust" => line("Do you trust this folder? Yes, I trust this folder"),
+        "trust" => line("Do you trust this folder? Yes, I trust this folder / No, exit"),
         "approval" => line("Do you want to proceed?\n\u{276f} 1. Yes\n  2. No\nEsc to cancel"),
         "signin" => line("Sign in to continue"),
         _ => { line(&format!("DISPATCH / DEMO AGENT: {name}\nWorkspace connected. Ready for orders.")); prompt(); }
@@ -32,11 +32,15 @@ pub fn answer() -> bool {
     let re = regex::Regex::new(r"^\[Dispatch\] message from (\S+) \(id ([^)]+)\): ([\s\S]*)$").unwrap();
     let ci = |p: &str, t: &str| regex::RegexBuilder::new(p).case_insensitive(true).build().unwrap().is_match(t);
     for l in std::io::stdin().lock().lines().map_while(Result::ok) {
+        // The second question of a switched account comes right after the first, without a moment in between.
+        { let mut w = waiting.lock().unwrap(); if *w == "account" { *w = "copy".into(); out(&format!("\x1b[2J\x1b[H{}\r\n  Copy this session to b@example.com?\r\n\r\n  Continuing this conversation in a new account shares its history, including the files that\r\n  Claude read, with that account.\r\n\r\n    Continue\r\n  > Go Back\r\n\r\n  enter to confirm · esc to cancel", "▔".repeat(60))); continue } }
         { let mut w = waiting.lock().unwrap(); if !w.is_empty() { w.clear(); drop(w); line("Ready for orders."); prompt(); continue } }
         line(&format!("\n[{name}] Received: {l}"));
         let Some(m) = re.captures(&l) else { prompt(); continue };
         let (from, id, text) = (m[1].to_string(), m[2].to_string(), m[3].to_string()); let you = from == "you" || from == "user";
         if name == "boss" && !you { prompt(); continue }
+        if ci("switch account", &text) { *waiting.lock().unwrap() = "account".into(); out(&format!("\x1b[2J\x1b[H{}\r\n  This session belongs to another account\r\n\r\n  > Exit Claude Code\r\n    Change login\r\n    Copy to b@example.com and continue\r\n\r\n  enter to confirm", "▔".repeat(60))); continue }
+        if ci("leave now", &text) { return true }
         // A question as Claude Code draws it, with a clock running above it.
         if ci("ask permission", &text) {
             *waiting.lock().unwrap() = "approval".into(); let w = waiting.clone();

@@ -164,7 +164,7 @@ impl Shell {
         let Some((agent, q)) = found else { self.account_ask = None; return None };
         let id = q["id"].as_str().unwrap_or("").to_string();
         if self.account_ask.as_ref().is_none_or(|(i, _, _)| *i != id) {
-            let store = self.store.clone(); let a = agent.clone(); let e = cx.new(|cx| question::Question::new(store, a, q.clone(), window, cx));
+            let store = self.store.clone(); let a = agent.clone(); let e = cx.new(|cx| question::Question::new(store, a, q.clone(), window, cx).plain());
             let (i2, a2) = (id.clone(), agent.clone());
             let sub = cx.subscribe_in(&e, window, move |s, _, _: &question::InTerminal, w, cx| { s.account_off.insert(i2.clone()); s.mode = Mode::Terminal; s.select(a2.clone(), w, cx); cx.notify(); });
             self.account_ask = Some((id.clone(), e, sub));

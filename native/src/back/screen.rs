@@ -75,7 +75,7 @@ pub fn parse_menu(raw: &[String]) -> Option<Menu> {
     if !question.is_empty() { let mut i = q; while i > top + 1 { if !trim(at(&lines, i)).is_empty() { between.insert(0, trim(at(&lines, i)).to_string()) } i -= 1 } }
     let (mut title, mut blanks) = (String::new(), 0); let mut i = top; let mut thin: Vec<isize> = vec![];
     while i >= 0 && body.len() < if thin.is_empty() { 18 } else { 300 } {
-        let l = at(&lines, i);
+        let l = at(&lines, i); if re!(r"^<s>*▔{10,}<s>*$").is_match(l) { break } // the edge of Claude's own panel: above it is the chat
         if rule!().is_match(l) { if !thin.is_empty() { break } let mut t = i - 1; while t >= 0 && trim(at(&lines, t)).is_empty() { t -= 1 } if t >= 0 && !rule!().is_match(at(&lines, t)) && js::len(trim(at(&lines, t))) < 60 && !re!(r"^[●○•>❯⎿]").is_match(trim(at(&lines, t))) && !live(at(&lines, t)) { title = trim(at(&lines, t)).to_string(); } break }
         if trim(l).is_empty() { blanks += 1; if blanks > 2 && thin.len() != 1 { break } i -= 1; continue }
         if re!(r"^<s>*[╌┄-]{10,}<s>*$").is_match(l) { thin.push(i); i -= 1; continue } // Claude's thin rules around a command
@@ -210,6 +210,7 @@ impl Screen {
     #[test] fn the_copy_question_is_seen_without_key_hints() {
         let t = "Copy this session to someone@example.com?\n\n  Continuing this conversation in a new account shares its history, including the files that Claude read, with that account.\n\n    Continue\n  > Go Back";
         let m = bare(t).expect("no menu"); assert_eq!(super::menu_kind(Some(&m)), Some("Account")); assert_eq!(m.question, "Copy this session to someone@example.com?"); assert_eq!((m.options.clone(), m.selected), (vec!["Continue".to_string(), "Go Back".into()], 1)); assert_eq!(super::menu_keys(&m, 0), "\x1b[A\r");
+        let m = bare(&format!("Said before.\n{}\n  {t}", "▔".repeat(60))).expect("no menu"); assert!(m.body.starts_with("Continuing"), "{}", m.body);
         // Quoted in a chat it has the prompt box under it, and any other list without hints is still no menu.
         assert!(bare(&format!("{t}\n\n{b}\n> \n{b}", b = "─".repeat(60))).is_none()); assert!(bare("Which one?\n\n    Tea\n  > Coffee").is_none());
     }

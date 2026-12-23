@@ -210,7 +210,8 @@ impl Engine {
     }
     fn reset(&mut self) -> Result<Value> {
         if self.roster().is_empty() { bail!("No operation is open.") }
-        let roster: Vec<Value> = self.roster().iter().map(|x| { let mut r = json!({ "name": x["name"], "template": x["template"], "stopped": js::truthy(&x["stopped"]) }); if !x["enlistedBy"].is_null() { r["enlistedBy"] = x["enlistedBy"].clone(); } r }).collect();
+        // A chat without its boss is no chat: it starts again even when it had stopped (closed at a question, crashed).
+        let roster: Vec<Value> = self.roster().iter().map(|x| { let mut r = json!({ "name": x["name"], "template": x["template"], "stopped": js::truthy(&x["stopped"]) && x["name"] != "boss" }); if !x["enlistedBy"].is_null() { r["enlistedBy"] = x["enlistedBy"].clone(); } r }).collect();
         self.stop_agents();
         for x in &roster { if let Ok(rd) = fs::read_dir(self.dot().join("inbox").join(s(&x["name"]))) { for f in rd.flatten() { let _ = fs::remove_file(f.path()); } } }
         self.new_operation(); let o = self.operation.as_ref().map_or(Value::Null, |o| json!({ "id": o["id"], "title": o["name"] })); self.notify("operation-reset", o); self.roster_hint = roster.iter().filter(|x| !js::truthy(&x["stopped"])).map(|x| s(&x["name"])).collect();
