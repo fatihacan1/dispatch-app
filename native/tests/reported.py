@@ -2,7 +2,7 @@
 Off screen, with two made-up projects and stand-in agents; `sh tools/check.sh` runs all of them."""
 import sys,os,time,json,shutil,subprocess
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0,os.path.join(root,'tools'))
-names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','model','new-chat','first-look','moving','late-step','leave-new-chat']
+names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','model','new-chat','first-look','moving','late-step','leave-new-chat','live-card']
 if len(sys.argv)!=2:
     todo=sys.argv[1:] or names; bad=0; runs={}
     while todo or runs:
@@ -18,13 +18,21 @@ def put(f,v): os.makedirs(os.path.dirname(f),exist_ok=True); open(f,'w',encoding
 boss={'name':'boss','description':'Leads','provider':'claude','model':'claude-haiku-5-5','body':'Lead.','extra':{}}
 for i,(d,n) in enumerate(((A,'Elma'),(B,'Armut'))):
     if name!='model' or d==A: put(f'{d}/.dispatch/operations/{str(i+1)*8}-1111-4111-8111-111111111111.json',{'id':f'{str(i+1)*8}-1111-4111-8111-111111111111','name':n,'created':'2026-12-19T10:00:00.000Z','agents':[{'name':'boss','template':boss,'provider':'claude','model':'claude-haiku-5-5'}],'segments':[{'start':0,'end':None}]})
-    if name=='scroll-up' and d==A: put(f'{d}/.dispatch/log.jsonl',''.join(json.dumps({'id':f'm{k}','from':'boss' if k%2 else 'you','to':'you' if k%2 else 'boss','text':f'Message {k}. '+'Some words to fill the line. '*(3+k%4),'kind':'send','time':'2026-12-19T12:00:00.000Z'})+'\n' for k in range(24)))
+    if name in('scroll-up','live-card') and d==A: put(f'{d}/.dispatch/log.jsonl',''.join(json.dumps({'id':f'm{k}','from':'boss' if k%2 else 'you','to':'you' if k%2 else 'boss','text':f'Message {k}. '+'Some words to fill the line. '*(3+k%4),'kind':'send','time':'2026-12-19T12:00:00.000Z'})+'\n' for k in range(24)))
     put(f'{d}/.dispatch/trust.json',{'trusted':True}); put(f'{d}/.dispatch/memory-candidates.json',{'items':[{'id':f'{n}{k}','t':'2026-12-19T12:00:00Z','by':'boss','tool':'create_entities','scope':'project','status':'pending','note':f'{n} {k}','args':{'entities':[{'name':n,'entityType':'decision','summary':'x','observations':[f'{n} {k}']}]}} for k in (1,2)]} if name=='remember' else {'items':[]})
 put(H+'/.dispatch/tabs.json',{'tabs':[A,B],'active':A})
 os.environ.update(DISPATCH_NATIVE_HOME=H,TEMP=H+'\\tmp',TMP=H+'\\tmp',DISPATCH_TEST_TABS='1'); os.environ.pop('DISPATCH_NATIVE_REHEARSAL',None)
 def play(*lines):
     put(H+'/lines.jsonl','\n'.join(json.dumps({'after':a,'channel':c,'value':v},ensure_ascii=False) for a,c,v in lines)); os.environ['DISPATCH_NATIVE_REHEARSAL']=H+'/lines.jsonl'
 step=lambda i:{'kind':'tool','id':f's{i}','tool':'Bash','act':'run','target':f'cargo check {i}','detail':{'text':'x'}} if i%3 else {'kind':'text','id':f't{i}','text':f'Step {i}: reading the code and checking the lines.'}
+if name=='live-card':
+    import http.server,threading
+    says={'name':'Kiln','panel':'/?panel=1','live':{'id':'a','title':'Steam train','step':'Boiler'}}
+    class Tool(http.server.BaseHTTPRequestHandler):
+        def do_GET(s): b=json.dumps(says).encode(); s.send_response(200); s.send_header('content-length',str(len(b))); s.end_headers(); s.wfile.write(b)
+        def log_message(s,*a): pass
+    web=http.server.ThreadingHTTPServer(('127.0.0.1',0),Tool); threading.Thread(target=web.serve_forever,daemon=True).start()
+    put(H+'/.dispatch/custom-tools.json',[{'id':'kiln','name':'Kiln','command':'x','cwd':H,'note':'','page':f'http://127.0.0.1:{web.server_port}','autostart':False,'agents':False}])
 work=[(200,'activity',{'turn':True,'steps':[step(i) for i in range(12)]}),(50,'status-line',{'word':'Thundering','tokens':'↓ 7 tokens'})]
 if name in('scroll-up','frames'): play(*work,*[(400,'activity',{'steps':[step(i)]}) for i in range(12,60)])
 if name in('switch','new-chat','moving'): play(*work)
@@ -104,6 +112,11 @@ def scroll_up():
     say('basla'); st('key enter'); time.sleep(2); area=lambda:pic(180,115,700,260); end=area(); st('scroll 540 400 0 500'); st('away'); time.sleep(1); p=area(); check('it scrolls up',far(p,end)>200); worst=0
     for _ in range(16): time.sleep(.5); worst=max(worst,far(p,area()))
     check('new steps do not pull it down',worst<60,worst)
+def live_card():
+    # The button to the latest message stands over the card of a tool, not on its "Dismiss", and comes down when the card is gone.
+    st('see id:live-dismiss'); st('scroll 540 400 0 900'); st('see id:jump'); st('away'); time.sleep(1); j,x=(a.bounds('id:'+k) for k in ('jump','live-dismiss')); drive.grab(a.hwnd()).save(H+'/card.png')
+    check('it stands over the card',j[1]+j[3]<=x[1],(j,x)); st('click id:live-dismiss'); st('away'); time.sleep(1.2); k=a.bounds('id:jump'); drive.grab(a.hwnd()).save(H+'/no-card.png'); check('and comes down without it',k is not None and 45<k[1]-j[1]<65,(j,k))
+    st('click id:jump'); st('gone id:jump')
 def frames():
     say('basla'); st('key enter'); st('away'); time.sleep(2); n=lambda:len(open(a.frames).read().split('\n')); f=n(); time.sleep(5); r=(n()-f)/5; check('a working agent does not redraw the window faster than it must',5<r<80,f'{r:.0f} a second')
 def answers(d): return [x['status'] for x in json.load(open(d+'/.dispatch/memory-candidates.json',encoding='utf8'))['items']]
