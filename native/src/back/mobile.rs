@@ -394,6 +394,13 @@ impl Mobile {
             "chat:send" => { let t = js::trim(&s(&a(0))).to_string(); if t.is_empty() { bail!("Empty message") } self.on(&a(1), "send", json!(["boss", format!("[via Mobile] {t}")]))?; self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into() }
             "overview:agents" => self.agents(&a(1))?,
             "overview:agentSetting" => { let c = match s(&a(1)).as_str() { "model" => "agent:set-model", "effort" => "agent:set-effort", "permission" => "agent:set-permission", _ => bail!("Unknown setting") }; self.on(&a(3), c, json!([js::lit(Some(&a(0))), js::lit(Some(&a(2))), "phone"]))?; self.agents(&a(3))? }
+            // (provider, project): the boss goes on with another provider, in a new conversation. The one it has already is left alone: no restart for a second tap.
+            "boss:switch" => {
+                let next = js::trim(&s(&a(0))).to_string(); if next.is_empty() { bail!("Choose a provider") }
+                if !call("providers:list", json!([]))?.as_array().is_some_and(|l| l.iter().any(|p| p["id"] == next.as_str())) { bail!("Unknown provider: {next}") }
+                let now = self.agents(&a(1))?; if now.as_array().is_some_and(|l| l.iter().any(|x| x["name"] == "boss" && x["provider"] == next.as_str())) { return Ok(now) }
+                self.on(&a(1), "boss:switch", json!([{ "provider": next }]))?; self.agents(&a(1))?
+            }
             "overview:agentAction" => { let act = s(&a(1)); if act != "stop" && act != "restart" { bail!("Unknown action") } self.on(&a(2), "agent:action", json!([js::lit(Some(&a(0))), act]))?; self.agents(&a(2))? }
             "overview:tasks" => self.on(&a(1), "tasks:list", json!([]))?.as_array().into_iter().flatten().enumerate().map(|(i, t)| { let owner = [&t["owner"], &t["agent"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_else(|| "boss".into()); let st = s(&t["status"]); json!({ "id": str_or(&t["id"], &format!("t-{i}")), "title": ([&t["subject"], &t["title"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_else(|| "Task".into())), "agentId": owner, "agentName": owner, "status": if st == "done" || st == "completed" { "done" } else if st == "waiting" || st == "blocked" { "waiting" } else { "working" }, "age": if js::truthy(&t["updatedAt"]) { Self::ago(&t["updatedAt"]) } else { "now".into() } }) }).collect::<Vec<_>>().into(),
             "overview:messages" => { let l = self.on(&a(1), "chat:recent", json!([200]))?.as_array().cloned().unwrap_or_default(); l[l.len().saturating_sub(50)..].iter().rev().map(|m| json!({ "id": s(&m["id"]), "from": s(&m["from"]), "to": s(&m["to"]), "time": Self::hhmm(&m["time"]), "text": s(&m["text"]) })).collect::<Vec<_>>().into() }
@@ -454,4 +461,19 @@ fn qr_png(text: &str) -> Option<String> {
     let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M).ok()?; let w = code.width(); let colors = code.to_colors(); let modules = w + 2; let scale = (320 / modules as u32).max(1); let size = modules as u32 * scale;
     let img = image::GrayImage::from_fn(size, size, |x, y| { let (mx, my) = ((x / scale) as i64 - 1, (y / scale) as i64 - 1); let dark = mx >= 0 && my >= 0 && (mx as usize) < w && (my as usize) < w && colors[my as usize * w + mx as usize] == qrcode::Color::Dark; image::Luma([if dark { 0 } else { 255 }]) });
     let mut out = std::io::Cursor::new(vec![]); image::DynamicImage::ImageLuma8(img).write_to(&mut out, image::ImageFormat::Png).ok()?; use base64::Engine as _; Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref())))
+}
+
+#[test]
+fn a_phone_switches_the_provider_of_the_boss() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (now, count) = (Arc::new(Mutex::new("claude".to_string())), Arc::new(AtomicUsize::new(0))); let (n, c) = (now.clone(), count.clone());
+    let m = Mobile::new(&std::env::temp_dir().join("dispatch-no-mobile"), Box::new(move |ch, args| Ok(match ch.rsplit('|').next().unwrap() {
+        "providers:list" => json!([{ "id": "claude" }, { "id": "codex" }]),
+        "info" => json!({ "operations": [{ "agents": [{ "name": "boss", "template": { "provider": *n.lock().unwrap() }, "provider": *n.lock().unwrap() }] }] }),
+        "boss:switch" => { c.fetch_add(1, Ordering::SeqCst); *n.lock().unwrap() = s(&args[0]["provider"]); json!({}) }
+        _ => Value::Null })));
+    let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
+    assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
+    assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert_eq!(PROTOCOL["api"], 3); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }

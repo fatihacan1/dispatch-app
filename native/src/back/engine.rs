@@ -135,7 +135,7 @@ pub struct Engine {
     pub roster_hint: Vec<String>, pub sent_files: HashSet<String>, pub tg_waiting: i64, /// Whole answers of which the phone got a short form: (button, text).
     pub tg_whole: Vec<(String, String)>, pub tg_told_boss: bool,
     pub board: tasks::Board, term_batch: Vec<(String, String)>, term_timer: Option<TimerId>,
-    installed: HashMap<String, (bool, i64)>, watcher: Option<notify::RecommendedWatcher>, pub era_no: u64, added: HashSet<String>,
+    pub(super) installed: HashMap<String, (bool, i64)>, watcher: Option<notify::RecommendedWatcher>, pub era_no: u64, added: HashSet<String>,
     pub intervals: Vec<TimerId>, pub serial: u64, pub servers_bridge: super::engine_servers::Bridge, pub connector_hub: Option<(Arc<super::connectors::Hub>, u64)>, pub local: Arc<super::local_ai::LocalAi>, pub shells: indexmap_lite::Map<super::engine_ipc2::Shell>, pub shell_seq: u64, pub side: Option<Arc<super::side_chat::SideChat>>, pub lsp: Option<Arc<super::lsp::Lsp>>, pub media_stop: Option<Box<dyn FnOnce() + Send>>, pub outputs_offset: usize, pub outputs_seen: Option<((std::time::SystemTime, u64), Value)>, pub code_index: Option<super::code_index::CodeIndex>, pub gallery: super::engine_ipc4::Gallery, pub index_timer: Option<TimerId>, pub account_moves: HashMap<String, TimerId>, pub mock_previous: Option<String>,
 }
 

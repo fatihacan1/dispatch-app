@@ -268,6 +268,11 @@ impl Engine {
     fn boss_switch(&mut self, o: &Value) -> Result<Value> {
         let Some(sv) = self.saved("boss").cloned() else { bail!("Boss not found") };
         let next = if js::truthy(&o["provider"]) { s(&o["provider"]) } else { s(&sv["provider"]) }; let same = next == s(&sv["provider"]);
+        // Said before the running boss is stopped: a provider that cannot start must not cost the one that works.
+        if !same {
+            let local = next == "local" || next.starts_with("local:"); if !local && !super::providers::ALL.iter().any(|p| p.id == next) { bail!("Unknown provider: {next}") }
+            if !self.provider_installed(&next) { bail!("{next} is not installed on this computer.") }
+        }
         self.kill_agent("boss");
         if same {
             let acc = s(&o["accountId"]);
@@ -407,4 +412,16 @@ impl Engine {
         x.terminal.write("\x1b[Z");
         self.later(500, move |e| e.mode_step(name, serial, provider, target, i + 1, done));
     }
+}
+
+#[test]
+fn a_boss_is_not_stopped_for_a_provider_that_cannot_start() {
+    let root = std::env::temp_dir().join(format!("dispatch-switch-{}", js::hex(6))); fs::create_dir_all(&root).unwrap();
+    let (mut e, _) = super::engine::isolated_test_engine(&root, Default::default()); e.new_operation();
+    e.operation.as_mut().unwrap()["agents"] = json!([{ "name": "boss", "provider": "claude", "sessionId": "keep", "template": { "provider": "claude" } }]);
+    e.installed.insert("gemini".into(), (false, now()));
+    for (p, why) in [("nobody", "Unknown provider"), ("gemini", "not installed")] {
+        assert!(e.boss_switch(&json!({ "provider": p })).unwrap_err().to_string().contains(why)); let b = e.saved("boss").unwrap(); assert_eq!((s(&b["provider"]), s(&b["sessionId"])), ("claude".into(), "keep".into()));
+    }
+    let _ = fs::remove_dir_all(root);
 }
