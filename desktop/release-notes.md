@@ -1,5 +1,5 @@
-0.2.31
-- **Choose where a memory goes.** When the boss wants to remember something, you pick This project or Global before saving. Its own suggestion is marked.
-- **A color for each place.** Memories for this project are mint, global ones are pink, so you can tell them apart at a glance. Vault notes keep their own colors.
-- **Saving works again.** Some suggestions about you failed with "Entity with name user not found". They are saved now.
-- **Tool updates, also on the Tools page.** The switch "Update tools when Dispatch opens" is no longer only in the Market.
+0.2.32
+- **See which account an agent uses.** An agent on another account shows that account's name and how full it is on its Team card. Rest the pointer on it for the e-mail and all limits.
+- **Codex limits of the right account.** With more than one Codex account, the limits always came from the first one. They now belong to the account in use.
+- **Switching the boss is safer.** If the new provider is not installed, the running boss keeps working instead of being stopped.
+- **Telegram mark in the chat.** The plane is white again.

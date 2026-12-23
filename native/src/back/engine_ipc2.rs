@@ -17,6 +17,8 @@ fn enc(t: &str) -> String { t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"
 /// A terminal of the user's (Terminal tab, an ssh session) or a provider's sign-in run; never an agent.
 pub struct Shell { pub terminal: Arc<pty::Term>, pub output: String, pub cwd: String, pub title: String, pub exited: bool, pub server: Option<String>, pub listed: bool }
 
+/// The readings every tab shares.
+fn live_usage() -> &'static usage::Usage { USAGE.get_or_init(|| { let u = usage::Usage::new("https://api.anthropic.com/api/oauth/usage"); u.set_cache_file(Some(&js::dispatch_home().join("usage.json"))); u }) }
 impl Engine {
     pub fn seal(&self) -> Arc<Seal> { Arc::new(Seal::new(&self.global_dir())) }
     pub fn local_vault(&self) { let a = self.seal(); let b = a.clone(); self.local.set_vault(local_ai::Vault { seal: Box::new(move |t| a.seal(t)), open: Box::new(move |t| b.open(t)) }); }
@@ -164,6 +166,17 @@ impl Engine {
             "providers:check" => self.provider_check(s(&arg(&a, 0)), reply),
             "providers:models" => { let id = s(&arg(&a, 0)); let o = self.provider_opts(&id, None); go(reply, Box::new(move || Ok(json!(providers::Ctx::real().refresh_models(&|c| providers::resolve_command(c), &id, None, &o)?)))) }
             "servers:test" => { let x = arg(&a, 0); let seal = self.seal(); let file = self.global_dir().join("servers.json"); go(reply, Box::new(move || { let st = servers::Servers::new(&file, Some(&seal)); let saved = if js::truthy(&x["id"]) { st.get(&s(&x["id"])).map(|v| st.secrets(&v)) } else { None }.unwrap_or(servers::Secrets { password: String::new(), passphrase: String::new() }); let sec = servers::Secrets { password: x["password"].as_str().map(String::from).unwrap_or(saved.password), passphrase: x["passphrase"].as_str().map(String::from).unwrap_or(saved.passphrase) }; let way = match super::vpns::Vpns::new(&file.with_file_name("vpns.json"), &seal, file.parent().unwrap()).prepare(&x, &st.list()) { Ok(w) => w, Err(e) => return Ok(json!({ "ok": false, "message": e.to_string() })) }; let (ok, msg) = servers::test(&x, &sec, &way); Ok(json!({ "ok": ok, "message": msg })) })) } // later (vpns): a server behind a VPN
+            // The limits of one account, for an agent that is not on the account in use: [provider, account, ask again]. Only the caller gets them.
+            "usage:account" => {
+                let (p, id, force) = (s(&arg(&a, 0)), s(&arg(&a, 1)), js::truthy(&arg(&a, 2)));
+                if self.demo { reply(Ok(usage::demo()[p.as_str()].clone())); return None }
+                if !self.usage_tracking() { reply(Ok(json!({ "provider": p, "windows": [], "error": "Live usage is off. Turn it on from Home.", "errorCode": "off" }))); return None }
+                let Some(acc) = self.accounts().get(&p, &id) else { reply(Err(anyhow!("This account is not there any more."))); return None };
+                go(reply, Box::new(move || {
+                    let resolve = |c: &str| -> Result<usage::Spec> { let r = providers::resolve_command(c)?; Ok(usage::Spec { file: r.file, args: r.args }) };
+                    Ok(live_usage().get_usage(&p, &usage::Opts { resolve: Some(&resolve), force, account_dir: Some(s(&acc["dir"])), account_id: Some(id), ..Default::default() }))
+                }))
+            }
             "usage:get" | "usage:refresh" => {
                 if self.demo { let all = usage::demo(); if channel == "usage:refresh" { self.notify("usage:update", all.clone()); } reply(Ok(all)); return None }
                 let ids: Vec<String> = usage::SUPPORTED.iter().filter(|p| self.provider_enabled(p)).map(|p| p.to_string()).collect();
@@ -171,7 +184,7 @@ impl Engine {
                 let accts: std::collections::HashMap<String, (Option<String>, Option<String>)> = ids.iter().map(|i| (i.clone(), self.usage_account(i))).collect();
                 let one = arg(&a, 0).as_str().map(String::from).filter(|x| !x.is_empty() && channel == "usage:refresh"); let force = channel == "usage:refresh"; let me = self.me.clone(); let refresh = channel == "usage:refresh";
                 go(reply, Box::new(move || {
-                    let u = USAGE.get_or_init(|| { let u = usage::Usage::new("https://api.anthropic.com/api/oauth/usage"); u.set_cache_file(Some(&js::dispatch_home().join("usage.json"))); u });
+                    let u = live_usage();
                     let resolve = |c: &str| -> Result<usage::Spec> { let r = providers::resolve_command(c)?; Ok(usage::Spec { file: r.file, args: r.args }) };
                     let o = usage::Opts { resolve: Some(&resolve), force, ..Default::default() }; let fp = |id: &str| accts.get(id).cloned().unwrap_or((None, None));
                     let auto: Vec<String> = match &one { Some(x) => vec![x.clone()], None => ids.iter().filter(|i| usage::AUTO.contains(&i.as_str())).cloned().collect() };

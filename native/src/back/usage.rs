@@ -145,7 +145,9 @@ impl Usage {
     }
     fn fetch_codex(&self, o: &Opts) -> Value {
         let Some(spec) = o.resolve.and_then(|r| r("codex").ok()) else { return json!({ "error": "Codex is not installed.", "errorCode": "not-installed" }) };
-        let live = match codex_app_server(&spec, 15, &o.env) { Ok(r) => { let out = parse_codex_limits(&r, &Value::Null); if out["windows"].as_array().is_some_and(|w| !w.is_empty()) { return out } "no limits reported".to_string() } Err(e) => e };
+        // Codex answers for the account of its settings folder; without one it would always be the first account.
+        let mut env = o.env.clone(); if let Some(d) = o.account_dir.as_ref().filter(|d| !d.is_empty()) && !env.iter().any(|e| e.0 == "CODEX_HOME") { env.push(("CODEX_HOME".into(), d.clone())); }
+        let live = match codex_app_server(&spec, 15, &env) { Ok(r) => { let out = parse_codex_limits(&r, &Value::Null); if out["windows"].as_array().is_some_and(|w| !w.is_empty()) { return out } "no limits reported".to_string() } Err(e) => e };
         if let Some(f) = newest_rollout(o.account_dir.as_deref(), &self.home()) && let Some(mut p) = js::read_text(Path::new(&f)).and_then(|t| parse_codex_rollout(&t)) && p["windows"].as_array().is_some_and(|w| !w.is_empty()) { p["stale"] = true.into(); return p }
         json!({ "error": format!("Codex limits are unavailable ({live}). Sign in with a ChatGPT plan; API-key use has no session limits."), "errorCode": "unavailable" })
     }

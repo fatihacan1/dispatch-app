@@ -9,9 +9,10 @@ use std::{collections::{HashMap, HashSet}, path::PathBuf, time::{Duration, Insta
 #[derive(Deserialize, Clone, Debug)]
 pub struct Message { pub id: String, pub from: String, pub to: String, pub text: String, #[serde(default)] pub time: String, #[serde(default)] pub via: Option<String>, #[serde(default)] pub kind: Option<String> }
 #[derive(Clone, Debug, PartialEq)]
-pub struct Agent { pub name: String, pub provider: String, pub model: String, pub effort: String, pub permission: String, pub stopped: bool, pub lead: String }
+pub struct Agent { pub name: String, pub provider: String, pub model: String, pub effort: String, pub permission: String, pub stopped: bool, pub lead: String, /// The account it was put on when it was made; empty when it follows the account in use, as the boss always does.
+    pub account: String }
 impl Agent {
-    pub fn new(name: &str, t: &Value, stopped: bool) -> Self { let g = |k: &str| t[k].as_str().unwrap_or("").to_string(); Self { name: name.into(), provider: g("provider"), model: if g("model").is_empty() { "default".into() } else { g("model") }, effort: g("effort"), permission: g("permission"), stopped, lead: String::new() } }
+    pub fn new(name: &str, t: &Value, stopped: bool) -> Self { let g = |k: &str| t[k].as_str().unwrap_or("").to_string(); Self { name: name.into(), provider: g("provider"), model: if g("model").is_empty() { "default".into() } else { g("model") }, effort: g("effort"), permission: g("permission"), stopped, lead: String::new(), account: t["extra"]["dispatch_account"].as_str().filter(|_| name != "boss").unwrap_or("").into() } }
 }
 #[derive(Clone, Debug, Default)]
 pub struct Step { pub kind: String, pub id: String, pub tool: String, pub text: String, pub ok: Option<bool>, pub act: String, pub target: String, pub detail: Value, pub output: Option<String> }
@@ -39,7 +40,8 @@ pub struct Store {
     /// What Claude's terminal says it is doing, in its own words, and its token count.
     pub words: HashMap<String, (String, String)>,
     pub questions: HashMap<String, Value>, pub contexts: HashMap<String, Value>,
-    pub usage: Value, pub changes: Value, pub outputs: Vec<Value>, pub shells: Value, pub prefs: Value, pub pages: HashMap<String, Result<Value, String>>, pub error: Option<String>, pub toast: Option<(u64, String)>, pub templates: Value, pub tabs: Value, pub side: Value, pub recent: Vec<String>, loading: HashSet<String>, pending: u64, /// The size of each program's screen, when it last said something, whether this tab still needs a folder, and what is being opened.
+    pub usage: Value, pub changes: Value, pub outputs: Vec<Value>, pub shells: Value, pub prefs: Value, pub pages: HashMap<String, Result<Value, String>>, pub error: Option<String>, pub toast: Option<(u64, String)>, pub templates: Value, /// The accounts of the providers, and the limits of those that agents of their own use ("provider:account").
+    pub accounts: Value, pub account_usage: HashMap<String, Value>, account_read: HashMap<String, Instant>, pub tabs: Value, pub side: Value, pub recent: Vec<String>, loading: HashSet<String>, pending: u64, /// The size of each program's screen, when it last said something, whether this tab still needs a folder, and what is being opened.
     pub dims: HashMap<String, (usize, usize)>, heard: HashMap<String, Instant>, pub needs_folder: bool, pub update: Value, pub remote: Value, turn: u64, pub starting: HashSet<String>, pub opening: Option<&'static str>,
 }
 impl EventEmitter<Feed> for Store {}
@@ -52,7 +54,7 @@ pub fn steps_of(v: &Value) -> Vec<Step> { v.as_array().into_iter().flatten().map
 impl Store {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let home = home(); let tabs: Value = std::fs::read(home.join(".dispatch/tabs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); let project = tabs["active"].as_str().or(tabs["tabs"][0].as_str()).map(String::from).filter(|_| crate::core::live()).map_or_else(|| std::fs::read_to_string(home.join("last-project")), Ok).map(PathBuf::from).ok().filter(|p| p.is_dir()).unwrap_or_else(|| home.join("project"));
-        let mut s = Self { tab: 0, shelves: HashMap::new(), behind: false, core: None, link: Link::Starting, workspace: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), project: project.clone(), operation: None, title: String::new(), agents: vec![], selected: "boss".into(), messages: vec![], trails: HashMap::new(), attention: HashMap::new(), words: HashMap::new(), questions: HashMap::new(), providers: HashMap::new(), contexts: HashMap::new(), usage: Value::Null, changes: Value::Null, outputs: vec![], shells: Value::Null, prefs: Value::Null, pages: HashMap::new(), error: None, toast: None, templates: Value::Null, tabs: Value::Null, side: Value::Null, recent: vec![], loading: HashSet::new(), pending: 0, dims: HashMap::new(), heard: HashMap::new(), needs_folder: false, update: Value::Null, remote: Value::Null, turn: 0, unwoken: HashSet::new(), starting: HashSet::new(), opening: None };
+        let mut s = Self { tab: 0, shelves: HashMap::new(), behind: false, core: None, link: Link::Starting, workspace: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), project: project.clone(), operation: None, title: String::new(), agents: vec![], selected: "boss".into(), messages: vec![], trails: HashMap::new(), attention: HashMap::new(), words: HashMap::new(), questions: HashMap::new(), providers: HashMap::new(), contexts: HashMap::new(), usage: Value::Null, changes: Value::Null, outputs: vec![], shells: Value::Null, prefs: Value::Null, pages: HashMap::new(), error: None, toast: None, templates: Value::Null, accounts: Value::Null, account_usage: HashMap::new(), account_read: HashMap::new(), tabs: Value::Null, side: Value::Null, recent: vec![], loading: HashSet::new(), pending: 0, dims: HashMap::new(), heard: HashMap::new(), needs_folder: false, update: Value::Null, remote: Value::Null, turn: 0, unwoken: HashSet::new(), starting: HashSet::new(), opening: None };
         if let Some((op, messages)) = crate::native::last_operation(&project) { s.take_operation(&op); s.messages = messages; }
         s.boot(home, project, cx); s
     }
@@ -108,6 +110,7 @@ impl Store {
         if !self.pages.contains_key("routing:get"){ self.load_page("routing:get",cx); }
         self.limits(cx);
         if self.templates.is_null() { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); }
+        if self.accounts.is_null() { self.load_accounts(cx); } self.account_limits(cx);
         self.fetch("tabs:list", json!([]), cx, |s, v| { let v = std::env::var("DISPATCH_NATIVE_TABS").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(v); let new = s.tabs != v; s.tabs = v; new });
         if self.remote.is_null() { self.fetch("remote:state", json!([]), cx, |s, v| { s.remote = v; true }); }
         if self.update.is_null() { self.fetch("update:status", json!([]), cx, |s, v| { s.update = std::env::var("DISPATCH_NATIVE_UPDATE").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(v); true }); }
@@ -121,6 +124,15 @@ impl Store {
         self.fetch("context:list", json!([]), cx, |s, v| { let v: HashMap<String, Value> = serde_json::from_value(v).unwrap_or_default(); let new = s.contexts != v; s.contexts = v; new });
         self.fetch("attention:list", json!([]), cx, |s, v| { let v: HashMap<String, String> = serde_json::from_value(v).unwrap_or_default(); let new = s.attention != v; s.attention = v; new });
         self.who_works(cx);
+    }
+    fn load_accounts(&mut self, cx: &mut Context<Self>) { self.fetch("accounts:list", json!([]), cx, |s, v| { let new = s.accounts != v; s.accounts = v; new }); }
+    /// The account an agent has of its own; None when it is on the one in use, whose limits the top bar shows.
+    pub fn other_account(&self, a: &Agent) -> Option<&Value> { other_account(&self.accounts, &a.provider, &a.account) }
+    /// The limits of the accounts that agents have of their own, every three minutes: their cards show how full they are.
+    fn account_limits(&mut self, cx: &mut Context<Self>) {
+        let due: HashSet<(String, String)> = self.agents.iter().filter(|a| self.other_account(a).is_some() && self.account_read.get(&format!("{}:{}", a.provider, a.account)).is_none_or(|t| t.elapsed() > Duration::from_secs(180))).map(|a| (a.provider.clone(), a.account.clone())).collect();
+        for (p, id) in due { let Some(core) = self.core.clone() else { return }; let key = format!("{p}:{id}"); self.account_read.insert(key.clone(), Instant::now()); let job = cx.background_spawn(async move { core.invoke("usage:account", json!([p, id, false])) });
+            cx.spawn(async move |this, cx| { if let Ok(v) = job.await { let _ = this.update(cx, |s, cx| { if s.account_usage.get(&key) != Some(&v) { s.account_usage.insert(key, v); cx.notify(); } }); } }).detach(); }
     }
     /// The limits of the providers. Also read while nobody looks: new workers go where there is room, and numbers older than ten minutes do not count.
     fn limits(&mut self, cx: &mut Context<Self>) { self.fetch("usage:get", json!([]), cx, |s, v| { let v = keep_usage(&s.usage, v, false); let new = s.usage != v; s.usage = v; new }); }
@@ -213,7 +225,7 @@ impl Store {
             "moved-in" => { crate::lang::load(); cx.refresh_windows(); }
             "update" => self.update = v,
             // Another computer is there now, or this one again: everything on screen belongs to it.
-            "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.shelves.clear(); self.unwoken.clear(); self.tab = 0; self.operation = None; self.clear_chat(); self.reopen(cx); } }
+            "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.shelves.clear(); self.unwoken.clear(); self.accounts = Value::Null; self.account_usage.clear(); self.account_read.clear(); self.tab = 0; self.operation = None; self.clear_chat(); self.reopen(cx); } }
             "status-line" => { let new = v["word"].as_str().map(|w| (w.to_string(), v["tokens"].as_str().unwrap_or("").to_string())); if self.words.get(&name) == new.as_ref() { return } match new { Some(x) => { self.words.insert(name, x); } None => { self.words.remove(&name); } } }
             "starting" => { if v["on"] == json!(true) { self.starting.insert(name); } else { self.starting.remove(&name); } }
             "context" => { self.contexts.insert(name, v["context"].clone()); }
@@ -226,7 +238,7 @@ impl Store {
             "templates-changed" | "teams-changed" | "workflows-changed" => { if e.channel == "templates-changed" { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); } cx.emit(Feed::Files(e.channel)); return }
             "schedules" => { self.pages.insert("schedules:list".into(), Ok(v.clone())); cx.emit(Feed::Note(e.channel, v)); }
             "files-changed" | "tool:done" | "custom-tools-changed" | "connectors-changed" | "telegram" | "skills-changed" | "memory-changed" | "servers-changed" | "vpns-changed" | "servers-log" | "memory-candidates" | "move-clone" | "pack-open" | "tray-nav" | "voice-toggle" | "voice-live" | "voice-result" | "media:update" | "mobile:status" | "remote:dialog" => { cx.emit(Feed::Note(e.channel, v)); return }
-            "accounts-changed" => { cx.emit(Feed::Accounts); return }
+            "accounts-changed" => { self.load_accounts(cx); cx.emit(Feed::Accounts); return }
             "routing:update" => { self.pages.insert("routing:get".into(),Ok(v)); },
             "routing:decision" => if let Some(t)=v.as_str(){self.say_toast(t.to_owned(),cx);},
             "usage:update" => self.usage = keep_usage(&self.usage, v, true),
@@ -343,6 +355,12 @@ impl Store {
     pub fn working(&self, name: &str) -> bool { self.trails.get(name).is_some_and(|t| t.live) }
 }
 
+fn other_account<'a>(all: &'a Value, provider: &str, id: &str) -> Option<&'a Value> { if id.is_empty() { return None } all.as_array()?.iter().find(|x| x["provider"] == provider && x["id"] == id && x["active"] != json!(true)) }
+/// What an account is called where there is little room: the name the user gave it, else the part of the e-mail before the @.
+pub fn short_account(a: &Value) -> String {
+    let (name, mail) = (a["label"].as_str().unwrap_or("").trim(), a["email"].as_str().unwrap_or("")); let plain = name.is_empty() || name == "Default" || name.strip_prefix("Account").is_some_and(|r| r.trim().chars().all(|c| c.is_ascii_digit()));
+    let word = if plain && !mail.is_empty() { mail } else { name }; word.split('@').next().filter(|w| !w.is_empty()).unwrap_or(word).to_string()
+}
 /// New usage numbers over the shown ones. An answer without numbers (a refresh that failed or came back empty) keeps the last good
 /// numbers, so a limit does not vanish from the bar while it is being read again; "off" is taken as it is. `add`: only some providers came.
 pub fn keep_usage(old: &Value, new: Value, add: bool) -> Value {
@@ -358,6 +376,16 @@ pub fn keep_usage(old: &Value, new: Value, add: bool) -> Value {
 fn beat(n: u32, shown: bool, back: bool) -> (bool, bool, bool) { let five = n.is_multiple_of(5); (back || shown && five, !shown && five, !shown && n.is_multiple_of(60)) }
 #[cfg(test)] mod usage_kept {
     use serde_json::json;
+    #[test] fn an_account_has_a_short_name() {
+        let n = |l: &str, m: &str| super::short_account(&json!({ "label": l, "email": m }));
+        assert_eq!(n("coclans", "some.long.mail@x.io"), "coclans"); assert_eq!(n("Default", "ada@x.io"), "ada"); assert_eq!(n("Account 2", "ada@x.io"), "ada"); assert_eq!(n("ada@x.io", ""), "ada"); assert_eq!(n("Default", ""), "Default"); assert_eq!(n("", ""), "");
+    }
+    #[test] fn only_an_agent_on_another_account_shows_it() {
+        let all = json!([{ "provider": "claude", "id": "default", "active": true }, { "provider": "claude", "id": "b", "email": "b@x.io", "active": false }, { "provider": "codex", "id": "b", "active": true }]);
+        let at = |p: &str, id: &str| super::other_account(&all, p, id).map(|a| a["email"].clone());
+        assert_eq!(at("claude", "b"), Some(json!("b@x.io"))); assert_eq!(at("claude", "default"), None); assert_eq!(at("claude", ""), None); assert_eq!(at("codex", "b"), None); assert_eq!(at("claude", "gone"), None);
+        let t = json!({ "provider": "claude", "extra": { "dispatch_account": "b" } }); assert_eq!(super::Agent::new("x", &t, false).account, "b"); assert_eq!(super::Agent::new("boss", &t, false).account, "");
+    }
     #[test] fn a_hidden_window_still_reads_the_limits() {
         assert_eq!(super::beat(5, true, false), (true, false, false)); assert_eq!(super::beat(7, true, true), (true, false, false)); assert_eq!(super::beat(7, true, false), (false, false, false));
         let hidden: Vec<_> = (1..=600).map(|n| super::beat(n, false, false)).collect(); assert!(hidden.iter().all(|b| !b.0)); assert_eq!((hidden.iter().filter(|b| b.1).count(), hidden.iter().filter(|b| b.2).count()), (120, 10));

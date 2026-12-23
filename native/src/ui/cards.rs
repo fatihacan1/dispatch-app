@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 #[derive(Clone, PartialEq)]
-pub enum About { Usage(&'static str), Agent(String) }
+pub enum About { Usage(&'static str), Agent(String), /// Provider and account: the limits of an account that is not the one in use.
+    Account(String, String) }
 /// The card on screen, the thing it belongs to, and a number that goes up each time one opens.
 pub struct Card { pub about: About, at: Bounds<Pixels>, id: u64 }
 
@@ -40,7 +41,8 @@ impl Shell {
         self.card_turn += 1; let turn = self.card_turn;
         if here {
             if self.card.as_ref().is_some_and(|c| c.about == about) { return }
-            let wait = if matches!(about, About::Agent(_)) && self.card.is_none() { 320 } else if self.card.is_some() { 170 } else { 0 }; // passing over a neighbour on the way into the card does not swap it
+            if let About::Account(p, id) = &about { self.read_account(p.clone(), id.clone(), false, cx); }
+            let wait = if matches!(about, About::Agent(_) | About::Account(..)) && self.card.is_none() { 320 } else if self.card.is_some() { 170 } else { 0 }; // passing over a neighbour on the way into the card does not swap it
             if wait == 0 { self.card = Some(Card { about, at, id: turn }); cx.notify(); return }
             cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_millis(wait)).await; let _ = this.update(cx, |s, cx| if s.card_turn == turn && !s.card_over { s.card = Some(Card { about, at, id: turn }); cx.notify(); }); }).detach();
         } else { cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_millis(220)).await; let _ = this.update(cx, |s, cx| if s.card_turn == turn && !s.card_over && s.card.take().is_some() { cx.notify(); }); }).detach(); }
@@ -48,29 +50,42 @@ impl Shell {
     /// The pointer is in the card itself. Kept apart from the chips: "into the card" is told before "out of the chip".
     fn over_card(&mut self, here: bool, cx: &mut Context<Self>) { self.card_over = here; if !here && self.card_hot.is_none() && let Some((about, at)) = self.card.as_ref().map(|c| (c.about.clone(), c.at)) { self.hover_card(about, false, at, cx); } }
     pub fn card_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let c = self.card.as_ref()?; let th = t(cx); let usage = matches!(c.about, About::Usage(_)); let wide = if matches!(c.about, About::Usage("copilot")) { 380. } else if usage { 340. } else { 280. };
-        let body = match &c.about { About::Usage(p) => self.usage_card(p, cx)?, About::Agent(n) => { let s = self.store.read(cx); let a = s.agents.iter().find(|a| a.name == *n)?.clone(); self.agent_card(&a, cx) } };
+        let c = self.card.as_ref()?; let th = t(cx); let usage = !matches!(c.about, About::Agent(_)); let wide = if matches!(c.about, About::Usage("copilot")) { 380. } else if usage { 340. } else { 280. };
+        let body = match &c.about { About::Usage(p) => { let u = self.store.read(cx).usage[*p].clone(); u["windows"].as_array().filter(|w| !w.is_empty())?; self.usage_card(c.about.clone(), p, u, None, cx) } About::Account(p, id) => self.account_card(p, id, cx)?, About::Agent(n) => { let s = self.store.read(cx); let a = s.agents.iter().find(|a| a.name == *n)?.clone(); self.agent_card(&a, cx) } };
         let x = c.at.left().min(window.viewport_size().width - px(wide + 8.)).max(px(8.)); 
         let card = col().w(px(wide)).rounded(px(th.shape.lg)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().child(body);
         // The card starts right under its chip, so the pointer never crosses a gap on its way in.
         let hold = div().id("hover-card").absolute().left(x).top(c.at.bottom()).pt(px(if usage { 4. } else { 8. })).when(usage, |d| d.occlude().on_hover(cx.listener(move |s, h: &bool, _, cx| s.over_card(*h, cx))));
         Some(deferred(hold.child(motion::rise(card, ("card-in", c.id), -4., 0, cx))).with_priority(3).into_any_element())
     }
-    fn usage_card(&self, id: &'static str, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let th = t(cx); let u = self.store.read(cx).usage[id].clone(); let windows = u["windows"].as_array().filter(|w| !w.is_empty())?.clone(); let now = jiff::Timestamp::now(); let zone = jiff::tz::TimeZone::system(); let busy = self.reading == Some(id);
+    /// The limits of the account an agent has of its own, with whose they are; while they are read, or when they cannot be, it says so.
+    fn account_card(&self, p: &str, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = self.store.read(cx); let a = s.accounts.as_array()?.iter().find(|a| a["provider"] == p && a["id"] == id)?; let (mail, name) = (g(a, "email"), g(a, "label"));
+        let whose = if mail.is_empty() { name } else if name.is_empty() || name == mail { mail } else { format!("{mail} · {name}") }; let u = s.account_usage.get(&format!("{p}:{id}")).cloned().unwrap_or(Value::Null);
+        Some(self.usage_card(About::Account(p.into(), id.into()), p, u, Some(whose), cx))
+    }
+    fn usage_card(&self, about: About, id: &str, u: Value, whose: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        let th = t(cx); let windows = u["windows"].as_array().cloned().unwrap_or_default(); let empty = windows.is_empty(); let now = jiff::Timestamp::now(); let zone = jiff::tz::TimeZone::system(); let busy = self.reading.as_ref() == Some(&about);
         let rows = windows.iter().enumerate().map(|(i, w)| { let used = used(w, now).clamp(0., 100.); let c = level(used, cx); let reset = g(w, "resetsAt"); let soon = at(&reset).is_some_and(|t| t > now);
             col().gap(px(6.)).child(row().items_baseline().gap(px(12.)).child(div().flex_1().text_size(px(12.5)).child(g(w, "label"))).child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(c).child(format!("{}% used", used.round()))))
-                .child(div().w_full().h(px(10.)).rounded(px(5.)).bg(th.bg).overflow_hidden().child(div().h_full().rounded(px(5.)).bg(c).with_animation((id, 100 + i), Animation::new(th.slow()).with_easing(motion::bezier(th.motion.curve)), move |e, v| e.w(relative(used as f32 / 100. * v)))))
+                .child(div().w_full().h(px(10.)).rounded(px(5.)).bg(th.bg).overflow_hidden().child(div().h_full().rounded(px(5.)).bg(c).with_animation(SharedString::from(format!("{id}-{i}")), Animation::new(th.slow()).with_easing(motion::bezier(th.motion.curve)), move |e, v| e.w(relative(used as f32 / 100. * v)))))
                 .child(row().gap(px(12.)).text_size(px(12.5)).text_color(th.text_2).child(div().flex_1().child(quota_left(w).map(|q|format!("{q} left")).unwrap_or_else(||format!("{}% left", (100. - used).round())))).child(if soon { format!("resets in {} · {}", reset_in(&reset, now), reset_clock(&reset, now, zone.clone())) } else if w["remaining"].is_number() && at(&reset).is_some() { "Refresh for new balance".into() } else { "no reset time".into() }))
         }).collect::<Vec<_>>();
         let again = row().id("usage-refresh").control("Refresh usage").h(px(26.)).px(px(10.)).flex_none().rounded_full().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).map(|d| if busy { d.bg(th.raised).text_color(th.text_3) } else { d.bg(th.raised).cursor_pointer().soft(th.hover).on_click(cx.listener(move |s, _, _, cx| {
-            s.read_usage(id, cx); })) }).child(tr(if busy { "Refreshing…" } else { "Refresh" }));
-        Some(col().px(px(16.)).pt(px(14.)).pb(px(16.)).gap(px(14.)).child(row().gap(px(8.)).child(provider(id, 16.)).child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(provider_name(id))).child(div().text_size(px(12.5)).text_color(th.text_2).child(g(&u, "plan"))).child(again)).children(rows)
-            .when(u["stale"] == json!(true), |d| d.child(div().text_size(px(12.)).text_color(th.text_3).child(format!("Last reading kept: {}", g(&u, "error"))))).into_any_element())
+            match &about { About::Account(p, a) => s.read_account(p.clone(), a.clone(), true, cx), About::Usage(p) => s.read_usage(p, cx), About::Agent(_) => {} } })) }).child(tr(if busy { "Refreshing…" } else { "Refresh" }));
+        col().px(px(16.)).pt(px(14.)).pb(px(16.)).gap(px(14.)).child(col().gap(px(3.)).child(row().gap(px(8.)).child(provider(id, 16.)).child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(provider_name(id))).child(div().text_size(px(12.5)).text_color(th.text_2).child(g(&u, "plan"))).child(again)).children(whose.map(|w| div().truncate().text_size(px(12.5)).text_color(th.text_2).child(w)))).children(rows)
+            .when(empty, |d| d.child(div().text_size(px(12.5)).text_color(th.text_3).child(match g(&u, "error") { e if e.is_empty() => tr("Loading…").to_string(), e => e })))
+            .when(!empty && u["stale"] == json!(true), |d| d.child(div().text_size(px(12.)).text_color(th.text_3).child(format!("Last reading kept: {}", g(&u, "error"))))).into_any_element()
     }
     fn read_usage(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        let Some(core) = self.store.read(cx).core.clone() else { return }; self.reading = Some(id); cx.notify(); let job = cx.background_spawn(async move { core.invoke("usage:refresh", json!([id])) });
+        let Some(core) = self.store.read(cx).core.clone() else { return }; self.reading = Some(About::Usage(id)); cx.notify(); let job = cx.background_spawn(async move { core.invoke("usage:refresh", json!([id])) });
         cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { s.reading = None; s.store.update(cx, |s, cx| { match r { Ok(v) => if let (Some(o), Some(n)) = (s.usage.as_object_mut(), v.as_object()) { for (k, v) in n { o.insert(k.clone(), v.clone()); } }, Err(e) => s.error = Some(e.to_string()) } cx.notify(); }); cx.notify(); }); }).detach();
+    }
+    /// Asked when the card opens (the core keeps an answer for a minute) and by Refresh. The last good numbers stay while it is read.
+    fn read_account(&mut self, p: String, id: String, force: bool, cx: &mut Context<Self>) {
+        let Some(core) = self.store.read(cx).core.clone() else { return }; let me = About::Account(p.clone(), id.clone()); if self.reading.as_ref() == Some(&me) { return } self.reading = Some(me.clone()); cx.notify();
+        let key = format!("{p}:{id}"); let job = cx.background_spawn(async move { core.invoke("usage:account", json!([p, id, force])) });
+        cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { if s.reading.as_ref() == Some(&me) { s.reading = None; } let v = r.unwrap_or_else(|e| json!({ "windows": [], "error": e.to_string() })); s.store.update(cx, |s, cx| { s.account_usage.insert(key, v); cx.notify(); }); cx.notify(); }); }).detach();
     }
     fn agent_card(&self, a: &Agent, cx: &App) -> AnyElement {
         let th = t(cx); let s = self.store.read(cx); let tpl = s.templates["items"].as_array().into_iter().flatten().find(|x| g(x, "name") == a.name).cloned().unwrap_or(Value::Null);
