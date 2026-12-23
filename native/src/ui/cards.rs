@@ -53,7 +53,8 @@ impl Shell {
         let c = self.card.as_ref()?; let th = t(cx); let usage = !matches!(c.about, About::Agent(_)); let wide = if matches!(c.about, About::Usage("copilot")) { 380. } else if usage { 340. } else { 280. };
         let body = match &c.about { About::Usage(p) => { let u = self.store.read(cx).usage[*p].clone(); u["windows"].as_array().filter(|w| !w.is_empty())?; self.usage_card(c.about.clone(), p, u, None, cx) } About::Account(p, id) => self.account_card(p, id, cx)?, About::Agent(n) => { let s = self.store.read(cx); let a = s.agents.iter().find(|a| a.name == *n)?.clone(); self.agent_card(&a, cx) } };
         let x = c.at.left().min(window.viewport_size().width - px(wide + 8.)).max(px(8.)); 
-        let card = col().w(px(wide)).rounded(px(th.shape.lg)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().child(body);
+        // Over the side column the card lies on grey panels, so there it is black to stand apart from them.
+        let card = col().w(px(wide)).rounded(px(th.shape.lg)).bg(if matches!(c.about, About::Account(..)) { th.bg } else { th.overlay }).border_1().border_color(th.line_strong).shadow_lg().child(body);
         // The card starts right under its chip, so the pointer never crosses a gap on its way in.
         let hold = div().id("hover-card").absolute().left(x).top(c.at.bottom()).pt(px(if usage { 4. } else { 8. })).when(usage, |d| d.occlude().on_hover(cx.listener(move |s, h: &bool, _, cx| s.over_card(*h, cx))));
         Some(deferred(hold.child(motion::rise(card, ("card-in", c.id), -4., 0, cx))).with_priority(3).into_any_element())
@@ -65,10 +66,10 @@ impl Shell {
         Some(self.usage_card(About::Account(p.into(), id.into()), p, u, Some(whose), cx))
     }
     fn usage_card(&self, about: About, id: &str, u: Value, whose: Option<String>, cx: &mut Context<Self>) -> AnyElement {
-        let th = t(cx); let windows = u["windows"].as_array().cloned().unwrap_or_default(); let empty = windows.is_empty(); let now = jiff::Timestamp::now(); let zone = jiff::tz::TimeZone::system(); let busy = self.reading.as_ref() == Some(&about);
+        let th = t(cx); let windows = u["windows"].as_array().cloned().unwrap_or_default(); let empty = windows.is_empty(); let now = jiff::Timestamp::now(); let zone = jiff::tz::TimeZone::system(); let busy = self.reading.as_ref() == Some(&about); let track = if whose.is_some() { th.selected } else { th.bg };
         let rows = windows.iter().enumerate().map(|(i, w)| { let used = used(w, now).clamp(0., 100.); let c = level(used, cx); let reset = g(w, "resetsAt"); let soon = at(&reset).is_some_and(|t| t > now);
             col().gap(px(6.)).child(row().items_baseline().gap(px(12.)).child(div().flex_1().text_size(px(12.5)).child(g(w, "label"))).child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(c).child(format!("{}% used", used.round()))))
-                .child(div().w_full().h(px(10.)).rounded(px(5.)).bg(th.bg).overflow_hidden().child(div().h_full().rounded(px(5.)).bg(c).with_animation(SharedString::from(format!("{id}-{i}")), Animation::new(th.slow()).with_easing(motion::bezier(th.motion.curve)), move |e, v| e.w(relative(used as f32 / 100. * v)))))
+                .child(div().w_full().h(px(10.)).rounded(px(5.)).bg(track).overflow_hidden().child(div().h_full().rounded(px(5.)).bg(c).with_animation(SharedString::from(format!("{id}-{i}")), Animation::new(th.slow()).with_easing(motion::bezier(th.motion.curve)), move |e, v| e.w(relative(used as f32 / 100. * v)))))
                 .child(row().gap(px(12.)).text_size(px(12.5)).text_color(th.text_2).child(div().flex_1().child(quota_left(w).map(|q|format!("{q} left")).unwrap_or_else(||format!("{}% left", (100. - used).round())))).child(if soon { format!("resets in {} · {}", reset_in(&reset, now), reset_clock(&reset, now, zone.clone())) } else if w["remaining"].is_number() && at(&reset).is_some() { "Refresh for new balance".into() } else { "no reset time".into() }))
         }).collect::<Vec<_>>();
         let again = row().id("usage-refresh").control("Refresh usage").h(px(26.)).px(px(10.)).flex_none().rounded_full().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).map(|d| if busy { d.bg(th.raised).text_color(th.text_3) } else { d.bg(th.raised).cursor_pointer().soft(th.hover).on_click(cx.listener(move |s, _, _, cx| {
