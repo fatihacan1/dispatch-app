@@ -1,6 +1,6 @@
 // Builds the macOS release (Apple Silicon) in one go: npm run dist:mac -> release-mac/Dispatch-<version>-arm64.dmg, .zip and latest-mac.yml
-// Needs Xcode's command line tools, Rust (https://rustup.rs), Go, CMake and Node.js (only to build). The app carries no Apple developer
-// signature, only an ad-hoc one. --folder stops after Dispatch.app; --whisper only builds the voice engine into resources/bin.
+// Needs Xcode's command line tools, Rust (https://rustup.rs), Go, CMake and Node.js (only to build). The app is not notarized; it is signed
+// with the builder's Apple Development certificate when there is one (see signId), else ad-hoc. --folder stops after Dispatch.app; --whisper only builds the voice engine into resources/bin.
 const { execFileSync } = require('node:child_process'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
 const desktop = path.join(__dirname, '..'), repo = path.join(desktop, '..'), out = path.join(desktop, 'release-mac'), bin = path.join(desktop, 'resources/bin');
 const app = path.join(out, 'Dispatch.app'), contents = path.join(app, 'Contents'), res = path.join(contents, 'Resources');
@@ -46,9 +46,13 @@ copy(path.join(repo, 'LICENSE'), path.join(res, 'LICENSE.txt')); copy(path.join(
 icons();
 fs.writeFileSync(path.join(contents, 'Info.plist'), plist()); run('plutil', ['-lint', '-s', path.join(contents, 'Info.plist')]);
 // Inside first: --deep does not look for programs among the resources.
-for (const h of helpers) run('codesign', ['--force', '-s', '-', path.join(res, 'bin', h)]);
-run('codesign', ['--force', '-s', '-', path.join(res, 'mediaremote/MediaRemoteAdapter.framework')]);
-run('codesign', ['--force', '--deep', '-s', '-', app]);
+// With a certificate of its own the app keeps its name for macOS between versions, so permissions given once (Accessibility, Screen
+// Recording) stay after an update; an ad-hoc signature is new in every build and macOS asks again. DISPATCH_SIGN_ID names one,
+// else the first Apple Development certificate of the keychain is used, else ad-hoc.
+const sign = signId(); console.log(`Signing with ${sign === '-' ? 'an ad-hoc signature' : sign}`);
+for (const h of helpers) run('codesign', ['--force', '-s', sign, path.join(res, 'bin', h)]);
+run('codesign', ['--force', '-s', sign, path.join(res, 'mediaremote/MediaRemoteAdapter.framework')]);
+run('codesign', ['--force', '--deep', '-s', sign, app]);
 run('codesign', ['--verify', '--deep', '--strict', app]);
 if (!process.argv.includes('--folder')) pack();
 
@@ -92,4 +96,10 @@ function pack() {
   const notes = head.replace(/^#\s*/, '').trim() === version ? text.join('\n').trim() : '';
   fs.writeFileSync(path.join(out, 'latest-mac.yml'), `version: ${version}\nfiles:\n  - url: ${zip}\n    sha512: ${sha}\n    size: ${bytes.length}\npath: ${zip}\nsha512: ${sha}\n`
     + (notes ? `releaseNotes: |-\n${notes.split('\n').map(l => l ? `  ${l}` : '').join('\n')}\n` : '') + `releaseDate: '${new Date().toISOString()}'\n`);
+}
+
+function signId() {
+  if (process.env.DISPATCH_SIGN_ID) return process.env.DISPATCH_SIGN_ID;
+  try { const m = execFileSync('security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' }).match(/^\s*\d+\) ([0-9A-F]{40}) "Apple Development:/m); if (m) return m[1]; } catch {}
+  return '-';
 }
