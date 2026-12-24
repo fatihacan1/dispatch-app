@@ -125,7 +125,7 @@ impl Supa {
     /// The signed-in session, refreshed when it is about to run out; None when there is none.
     fn session(&self) -> Result<Option<Value>> {
         let mut v = { let s = self.session.lock().unwrap().clone(); if s.is_object() { s } else { self.read_session() } }; if !v.is_object() || !js::truthy(&v["access_token"]) { return Ok(None) }
-        if v["expires_at"].as_i64().unwrap_or(0) - js::now() / 1000 < 60 { v = self.auth_post("token?grant_type=refresh_token", json!({ "refresh_token": v["refresh_token"] }))?; self.write_session(&v); }
+        if v["expires_at"].as_i64().unwrap_or(0) - js::now() / 1000 < 240 { v = self.auth_post("token?grant_type=refresh_token", json!({ "refresh_token": v["refresh_token"] }))?; self.write_session(&v); }
         *self.session.lock().unwrap() = v.clone(); Ok(Some(v))
     }
     fn token(&self) -> Result<String> { Ok(s(&self.session()?.ok_or_else(|| anyhow!("Not signed in"))?["access_token"])) }
@@ -145,7 +145,7 @@ enum Out { Send(String), Close }
 fn pause(n: u32) -> Duration { Duration::from_secs((2u64 << n.min(4)).min(30)) }
 /// `tick` is when the loop ran last (it runs all the time while the computer is awake), `heard` when the other end said something.
 fn quiet(now: i64, tick: i64, heard: i64) -> bool { now - tick > 20_000 || now - heard > 65_000 }
-struct Chan { key: Vec<u8>, topic: String, decoder: wire::Decoder, seen: HashMap<String, i64>, joined: bool, last_seen: i64 }
+struct Chan { key: Vec<u8>, topic: String, decoder: wire::Decoder, seen: HashMap<String, i64>, joined: bool, last_seen: i64, asked: String, again: bool }
 struct Pairing { device: String, key: String, expires_at: String, link: String, qr: String, started: Instant }
 #[derive(Default)]
 struct MSt { config: Value, state: String, error: String, schema_ok: bool, chans: HashMap<String, Chan>, pairing: Option<Pairing>, out: Option<mpsc::Sender<Out>>, refs: u64, era: u64, tries: u64, pending: HashMap<String, Arc<Mutex<Option<Lazy>>>> }
@@ -261,14 +261,15 @@ impl Mobile {
         let (tx, rx) = mpsc::channel::<Out>(); let era = { let mut st = self.st.lock().unwrap(); if let Some(o) = st.out.take() { let _ = o.send(Out::Close); } st.out = Some(tx); st.era += 1; for c in st.chans.values_mut() { c.joined = false; } st.era };
         let me = self.me.clone();
         std::thread::spawn(move || {
-            let (mut beat, mut token_at) = (Instant::now(), Instant::now()); let (mut heard, mut tick) = (js::now(), js::now()); let mut quick = false;
+            let (mut beat, mut token_at, mut told) = (Instant::now(), Instant::now(), String::new()); let (mut heard, mut tick) = (js::now(), js::now()); let mut quick = false;
             loop {
                 while let Ok(o) = rx.try_recv() { match o { Out::Send(t) => { if sock.send(tungstenite::Message::Text(t.into())).is_err() { break } } Out::Close => { let _ = sock.close(None); return } } }
                 let Some(m) = me.upgrade() else { return };
                 // A line that died quietly gives no error for many minutes: the computer slept, or every heartbeat stays without an answer.
                 let now = js::now(); if quiet(now, tick, heard) { let _ = sock.close(None); m.reopen(era); return } tick = now;
                 if beat.elapsed() > Duration::from_secs(25) { beat = Instant::now(); let r = m.next_ref(); let _ = sock.send(tungstenite::Message::Text(json!({ "topic": "phoenix", "event": "heartbeat", "payload": {}, "ref": r }).to_string().into())); }
-                if token_at.elapsed() > Duration::from_secs(600) { token_at = Instant::now(); if let Some(sp) = m.supa() && let Ok(t) = sp.token() { let topics: Vec<String> = m.st.lock().unwrap().chans.values().map(|c| c.topic.clone()).collect(); for tp in topics { let _ = sock.send(tungstenite::Message::Text(json!({ "topic": format!("realtime:{tp}"), "event": "access_token", "payload": { "access_token": t }, "ref": m.next_ref() }).to_string().into())); } } }
+                // The other end shuts a channel whose token has run out, so a new one is handed over minutes before that.
+                if token_at.elapsed() > Duration::from_secs(60) { token_at = Instant::now(); if let Some(sp) = m.supa() && let Ok(t) = sp.token() && t != told { told = t.clone(); let topics: Vec<String> = m.st.lock().unwrap().chans.values().map(|c| c.topic.clone()).collect(); for tp in topics { let _ = sock.send(tungstenite::Message::Text(json!({ "topic": format!("realtime:{tp}"), "event": "access_token", "payload": { "access_token": t }, "ref": m.next_ref() }).to_string().into())); } } }
                 // While a tool's page is open an answer must not wait for the next look at the line.
                 if m.lines.busy() != quick { quick = !quick; let t = Some(Duration::from_millis(if quick { 12 } else { 200 })); match sock.get_mut() { tungstenite::stream::MaybeTlsStream::Plain(x) => { let _ = x.set_read_timeout(t); } tungstenite::stream::MaybeTlsStream::NativeTls(x) => { let _ = x.get_mut().set_read_timeout(t); } _ => {} } }
                 match sock.read() {
@@ -282,19 +283,31 @@ impl Mobile {
         Ok(())
     }
     fn send_join(&self, id: &str) {
-        let Some(sp) = self.supa() else { return }; let token = sp.token().unwrap_or_default(); let r = self.next_ref();
+        let Some(sp) = self.supa() else { return }; let token = sp.token().unwrap_or_default(); let r = self.next_ref(); if let Some(c) = self.st.lock().unwrap().chans.get_mut(id) { c.asked = r.clone(); }
         self.out(json!({ "topic": format!("realtime:dispatch:{id}"), "event": "phx_join", "payload": { "config": { "broadcast": { "self": false, "ack": false }, "presence": { "key": "" }, "postgres_changes": [], "private": true }, "access_token": token }, "ref": r, "join_ref": r }));
     }
     fn join(&self, id: &str) {
-        { let mut st = self.st.lock().unwrap(); if st.chans.contains_key(id) { return } let key = hex_to(&s(&st.config["devices"][id]["key"])); let topic = format!("dispatch:{id}"); st.chans.insert(id.into(), Chan { decoder: wire::Decoder::new(&key, &topic), key, topic, seen: HashMap::new(), joined: false, last_seen: 0 }); }
+        { let mut st = self.st.lock().unwrap(); if st.chans.contains_key(id) { return } let key = hex_to(&s(&st.config["devices"][id]["key"])); let topic = format!("dispatch:{id}"); st.chans.insert(id.into(), Chan { decoder: wire::Decoder::new(&key, &topic), key, topic, seen: HashMap::new(), joined: false, last_seen: 0, asked: String::new(), again: false }); }
         self.send_join(id);
+    }
+    /// The channel of one phone was shut while the line itself holds: asked for again until it is open.
+    fn join_again(&self, id: &str) {
+        let era = { let mut st = self.st.lock().unwrap(); let era = st.era; let Some(c) = st.chans.get_mut(id) else { return }; if c.again { return } c.again = true; era }; let (me, id) = (self.me.clone(), id.to_string());
+        std::thread::spawn(move || { for n in 0.. {
+            std::thread::sleep(if n == 0 { Duration::from_millis(600) } else { pause(n) }); let Some(m) = me.upgrade() else { return };
+            { let mut st = m.st.lock().unwrap(); let same = st.era == era; let Some(c) = st.chans.get_mut(&id) else { return }; if c.joined || !same { c.again = false; return } } m.send_join(&id);
+        } });
     }
     fn leave(&self, id: &str) { if self.st.lock().unwrap().chans.remove(id).is_some() { let r = self.next_ref(); self.out(json!({ "topic": format!("realtime:dispatch:{id}"), "event": "phx_leave", "payload": {}, "ref": r })); } }
     fn on_socket(&self, v: Value) {
         let topic = s(&v["topic"]); let Some(id) = topic.strip_prefix("realtime:dispatch:").map(String::from) else { return };
         match s(&v["event"]).as_str() {
-            "phx_reply" => { let ok = v["payload"]["status"] == "ok"; if let Some(c) = self.st.lock().unwrap().chans.get_mut(&id) { c.joined = ok; } if !ok { eprintln!("mobile channel error {id}"); } self.set_state(None, None); }
-            "phx_close" | "phx_error" => { if let Some(c) = self.st.lock().unwrap().chans.get_mut(&id) { c.joined = false; } self.set_state(None, None); }
+            // Only what is said about the latest request to join counts: a new one makes the other end close the one before.
+            what @ ("phx_reply" | "phx_close" | "phx_error") => {
+                let r = s(&v["ref"]); let ok = what == "phx_reply" && v["payload"]["status"] == "ok";
+                { let mut st = self.st.lock().unwrap(); let Some(c) = st.chans.get_mut(&id) else { return }; if c.asked != r && !(r.is_empty() && what != "phx_reply") { return } c.joined = ok; }
+                if !ok { eprintln!("mobile channel {what} {id}"); self.join_again(&id); } self.set_state(None, None);
+            }
             "broadcast" if v["payload"]["event"] == "m" => self.on_frame(&id, &v["payload"]["payload"]),
             _ => {}
         }
@@ -632,4 +645,15 @@ fn a_photo_from_the_phone_reaches_the_boss_as_a_file() {
     let l = seen.lock().unwrap(); assert_eq!(l[0].0, "attachments:save"); assert_eq!(l[0].1[0][0]["name"], "photo.jpg");
     assert_eq!(l[1].1[1], "[via Mobile] Bak\n\nAttachments (open these files):\n- /x/attachments/1-photo.jpg"); drop(l);
     assert!(m.api("chat:sendFiles", &json!(["Bak", "", []]), "").is_err());
+}
+
+#[test]
+fn a_shut_channel_is_asked_for_again_and_old_answers_do_not_count() {
+    let dir = std::env::temp_dir().join(format!("dispatch-shut-{}", js::hex(6))); std::fs::create_dir_all(&dir).unwrap(); let m = Mobile::new(&dir, Box::new(|_, _| Ok(json!({}))));
+    let key = vec![7u8; 32]; let topic = "dispatch:d1".to_string();
+    m.st.lock().unwrap().chans.insert("d1".into(), Chan { decoder: wire::Decoder::new(&key, &topic), key, topic, seen: HashMap::new(), joined: false, last_seen: 0, asked: "5".into(), again: false });
+    let say = |event: &str, r: &str| { m.on_socket(json!({ "topic": "realtime:dispatch:d1", "event": event, "ref": r, "payload": { "status": "ok" } })); let st = m.st.lock().unwrap(); (st.chans["d1"].joined, st.chans["d1"].again) };
+    assert_eq!(say("phx_reply", "4"), (false, false)); assert_eq!(say("phx_reply", "5"), (true, false));
+    assert_eq!(say("phx_close", "4"), (true, false)); assert_eq!(say("phx_close", "5"), (false, true));
+    let _ = std::fs::remove_dir_all(dir);
 }

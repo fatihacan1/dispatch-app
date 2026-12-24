@@ -1,3 +1,6 @@
+0.2.41
+- **The phone stays connected.** After about an hour the line to the phone could be shut without being opened again, and the desk stood as "Not reachable" until Dispatch was restarted. It now gets a fresh sign-in in time, and a line that is shut comes back within a second.
+- **Diagrams are drawn to be read on a phone too**: fewer steps side by side and larger words.
 0.2.40
 - **Open a tool of this computer on your phone.** Edit the tool under Extensions and switch on "Open on my phone". It is off for every tool until you do. The page travels over the same end-to-end encrypted line as your chats and opens only after Face ID or the screen lock. Needs the next version of the phone app.
 - **Diagrams in the chat reach the phone** as they are, with the next version of the phone app.
