@@ -51,3 +51,15 @@ mod tests {
     use super::*;
     #[::core::prelude::v1::test] fn steps_like_the_old_app() { assert_eq!(next(100, 1), 110); assert_eq!(next(100, -1), 90); assert_eq!(next(200, 1), 200); assert_eq!(next(70, -1), 70); assert_eq!(next(150, 0), 100); assert_eq!(known(1.1), 110); assert_eq!(known(0.33), 100); }
 }
+
+/// A double click on the empty top of the window: a small window fills the screen, a full one goes back to its size.
+/// Done here rather than left to the system, which does not reliably see the click through the app's own top bar.
+#[cfg(windows)]
+pub fn title_double_click(_: &Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_MAXIMIZE, SW_RESTORE, ShowWindowAsync};
+    let w = BOX.load(Relaxed); if w == 0 { return }
+    unsafe { let w = HWND(w as *mut _); let _ = ShowWindowAsync(w, if IsZoomed(w).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }); }
+}
+/// On the Mac the system's own setting decides (zoom, minimise or nothing), as in every other app.
+#[cfg(not(windows))]
+pub fn title_double_click(window: &Window) { window.titlebar_double_click() }
