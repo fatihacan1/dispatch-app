@@ -70,6 +70,24 @@
         "Local page on port 3290"
       ],
       "note": "3D modeling the user watches live, part by part (Sculta engine), and a live view of the open Blender. Use it when the user asks for a 3D model of a machine, vehicle, furniture, building, product or 3D print; for faces, animals, cloth or image textures use Blender. Local API at http://127.0.0.1:3290, no token. Read GET http://127.0.0.1:3290/help and GET /api/spec first. Send one step per named part as soon as it is written (POST /api/scenes, then /step), look at the picture (/look), /animate what should move, always end with /done, and /save the GLB into your outputs folder. Keep the changes the user made by hand (\"edits\")."
+    },
+    {
+      "id": "simulator",
+      "name": "Simulator",
+      "description": "A phone beside the chat, for you and your agents: an Android phone on Windows and Mac, the iOS Simulator on a Mac. Watch the app live, touch it, and let agents test it.",
+      "icon": "https://raw.githubusercontent.com/fatihacan1/dispatch-sim/main/public/favicon.svg",
+      "repo": "https://github.com/fatihacan1/dispatch-sim",
+      "ref": "main",
+      "install": "npm install",
+      "command": "npm run sim",
+      "page": "http://127.0.0.1:3280",
+      "permissions": [
+        "Starts and controls Android phones, and iOS simulators on a Mac",
+        "On Windows: downloads Android from Google (2.4 GB) once you press Install Android",
+        "On a Mac: needs Xcode and idb-companion for the iPhone",
+        "Local page on port 3280"
+      ],
+      "note": "A phone on this computer that the user watches live beside the chat: an Android phone (Google's emulator), and on a Mac the iOS Simulator too. Use it to run, look at and test mobile apps: install an app, tap by name, type, swipe, read the screen as text, take pictures, film animations, read logs. Local API at http://127.0.0.1:3280, no token. Read GET http://127.0.0.1:3280/help first; every project has a phone of its own under /p/<project folder>. Do not shut it down unless the user asks."
     }
   ]
 }
