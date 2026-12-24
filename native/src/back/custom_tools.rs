@@ -104,7 +104,7 @@ impl Tools {
         let same = old.as_ref().is_some_and(|o| ports_of(o) == ports_of(&json!({ "page": page, "command": command, "note": note }))); let o = old.clone().unwrap_or_default(); let mut t = Map::new(); let mut set = |k: &str, v: Value| { t.insert(k.into(), v); };
         set("id", id.as_str().into()); set("name", name.into()); set("command", command.as_str().into()); set("cwd", cwd.into()); set("note", note.into()); if !page.is_empty() { set("page", page.as_str().into()); }
         if same && page.is_empty() && truthy(&o["detectedPage"]) { set("detectedPage", o["detectedPage"].clone()); if truthy(&o["detectedIcon"]) { set("detectedIcon", o["detectedIcon"].clone()); } } if truthy(&x["hidden"]) { set("hidden", true.into()); } if same && truthy(&o["iconData"]) { set("iconData", o["iconData"].clone()); }
-        set("autostart", (truthy(&x["autostart"]) && !command.is_empty()).into()); set("agents", (x["agents"] != false).into()); if truthy(&o["stopped"]) { set("stopped", true.into()); } if truthy(if x["keepAlive"].is_null() { &o["keepAlive"] } else { &x["keepAlive"] }) { set("keepAlive", true.into()); }
+        set("autostart", (truthy(&x["autostart"]) && !command.is_empty()).into()); set("agents", (x["agents"] != false).into()); if x["phone"] == true { set("phone", true.into()); } if truthy(&o["stopped"]) { set("stopped", true.into()); } if truthy(if x["keepAlive"].is_null() { &o["keepAlive"] } else { &x["keepAlive"] }) { set("keepAlive", true.into()); }
         let t = Value::Object(t); self.change(|l| { match l.iter_mut().find(|y| old.is_some() && y["id"] == id.as_str()) { Some(y) => *y = t.clone(), None => l.push(t.clone()) } true })?; self.look(&id, self.runs(&id)); Ok(t)
     }
 

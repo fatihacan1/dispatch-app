@@ -152,7 +152,7 @@ struct MSt { config: Value, state: String, error: String, schema_ok: bool, chans
 pub type Call = dyn Fn(&str, Value) -> Result<Value> + Send + Sync;
 enum Lazy { Value(Value), Api(String, Value) }
 
-pub struct Mobile { me: Weak<Mobile>, dir: PathBuf, file: PathBuf, st: Mutex<MSt>, supa: Mutex<Option<Arc<Supa>>>, call: Box<Call>, listeners: Mutex<Vec<Arc<dyn Fn(Value) + Send + Sync>>>, pub push: Push, pushed: Mutex<HashMap<String, Vec<String>>> }
+pub struct Mobile { me: Weak<Mobile>, dir: PathBuf, file: PathBuf, st: Mutex<MSt>, supa: Mutex<Option<Arc<Supa>>>, call: Box<Call>, listeners: Mutex<Vec<Arc<dyn Fn(Value) + Send + Sync>>>, pub push: Push, pushed: Mutex<HashMap<String, Vec<String>>>, lines: Arc<super::tool_line::Lines> }
 /// What a waiting agent asks, as a heading and a line below it.
 fn question_words(q: &Value) -> (String, String) {
     let first = &q["questions"][0]; let pick = |l: &[&Value]| l.iter().map(|x| js::trim(&s(x)).to_string()).find(|x| !x.is_empty());
@@ -182,7 +182,7 @@ fn phone_answer(q: &Value, word: &str, picked: &Value) -> Result<Value> {
 impl Mobile {
     pub fn new(dir: &Path, call: Box<Call>) -> Arc<Self> {
         let file = dir.join("mobile.json"); let config = js::read_json(&file).filter(Value::is_object).unwrap_or_else(|| json!({}));
-        Arc::new_cyclic(|me| Self { me: me.clone(), dir: dir.into(), file, st: Mutex::new(MSt { config, state: "off".into(), ..Default::default() }), supa: Mutex::new(None), call, listeners: Default::default(), push: Push::new(dir), pushed: Default::default() })
+        Arc::new_cyclic(|me| Self { me: me.clone(), dir: dir.into(), file, st: Mutex::new(MSt { config, state: "off".into(), ..Default::default() }), supa: Mutex::new(None), call, listeners: Default::default(), push: Push::new(dir), pushed: Default::default(), lines: Default::default() })
     }
     pub fn on_status(&self, f: impl Fn(Value) + Send + Sync + 'static) { self.listeners.lock().unwrap().push(Arc::new(f)); }
     fn save(&self) { let c = self.st.lock().unwrap().config.clone(); let _ = std::fs::create_dir_all(&self.dir); let _ = std::fs::write(&self.file, serde_json::to_string_pretty(&c).unwrap_or_default()); }
@@ -261,7 +261,7 @@ impl Mobile {
         let (tx, rx) = mpsc::channel::<Out>(); let era = { let mut st = self.st.lock().unwrap(); if let Some(o) = st.out.take() { let _ = o.send(Out::Close); } st.out = Some(tx); st.era += 1; for c in st.chans.values_mut() { c.joined = false; } st.era };
         let me = self.me.clone();
         std::thread::spawn(move || {
-            let (mut beat, mut token_at) = (Instant::now(), Instant::now()); let (mut heard, mut tick) = (js::now(), js::now());
+            let (mut beat, mut token_at) = (Instant::now(), Instant::now()); let (mut heard, mut tick) = (js::now(), js::now()); let mut quick = false;
             loop {
                 while let Ok(o) = rx.try_recv() { match o { Out::Send(t) => { if sock.send(tungstenite::Message::Text(t.into())).is_err() { break } } Out::Close => { let _ = sock.close(None); return } } }
                 let Some(m) = me.upgrade() else { return };
@@ -269,6 +269,8 @@ impl Mobile {
                 let now = js::now(); if quiet(now, tick, heard) { let _ = sock.close(None); m.reopen(era); return } tick = now;
                 if beat.elapsed() > Duration::from_secs(25) { beat = Instant::now(); let r = m.next_ref(); let _ = sock.send(tungstenite::Message::Text(json!({ "topic": "phoenix", "event": "heartbeat", "payload": {}, "ref": r }).to_string().into())); }
                 if token_at.elapsed() > Duration::from_secs(600) { token_at = Instant::now(); if let Some(sp) = m.supa() && let Ok(t) = sp.token() { let topics: Vec<String> = m.st.lock().unwrap().chans.values().map(|c| c.topic.clone()).collect(); for tp in topics { let _ = sock.send(tungstenite::Message::Text(json!({ "topic": format!("realtime:{tp}"), "event": "access_token", "payload": { "access_token": t }, "ref": m.next_ref() }).to_string().into())); } } }
+                // While a tool's page is open an answer must not wait for the next look at the line.
+                if m.lines.busy() != quick { quick = !quick; let t = Some(Duration::from_millis(if quick { 12 } else { 200 })); match sock.get_mut() { tungstenite::stream::MaybeTlsStream::Plain(x) => { let _ = x.set_read_timeout(t); } tungstenite::stream::MaybeTlsStream::NativeTls(x) => { let _ = x.get_mut().set_read_timeout(t); } _ => {} } }
                 match sock.read() {
                     Ok(tungstenite::Message::Text(t)) => { heard = js::now(); if let Ok(v) = serde_json::from_str::<Value>(&t) { let m2 = m.clone(); std::thread::spawn(move || m2.on_socket(v)); } }
                     Ok(_) => {}
@@ -382,7 +384,7 @@ impl Mobile {
         self.set_state(None, None); self.status()
     }
     pub fn revoke(&self, id: &str) -> Value {
-        self.leave(id); self.push.forget(id); if let Some(o) = self.st.lock().unwrap().config["devices"].as_object_mut() { o.shift_remove(id); } self.save();
+        self.lines.end(|d, _| d == id); self.leave(id); self.push.forget(id); if let Some(o) = self.st.lock().unwrap().config["devices"].as_object_mut() { o.shift_remove(id); } self.save();
         if let Some(sp) = self.supa() { let _ = sp.rest("DELETE", &format!("dispatch_devices?id=eq.{id}"), None); }
         self.set_state(None, None); self.status()
     }
@@ -459,6 +461,12 @@ impl Mobile {
         for (name, reason) in att.as_object().into_iter().flatten() { if q[name].is_null() { let r = js::lit(Some(reason)); out.push(json!({ "id": format!("att:{name}"), "agentName": name, "command": r, "reason": "Look at its terminal on the computer.", "answerable": false, "dangerous": false, "createdAt": "" })); } }
         out.into()
     }
+    /// The port of a tool's page, when the user lets phones open it.
+    fn door(t: &Value) -> Option<u16> { if t["phone"] == true { super::tool_line::port_of(&s(&t["pageUrl"])) } else { None } }
+    fn phone_tool(&self, id: &str) -> Result<(u16, String)> {
+        let l = (self.call)("custom-tools:list", json!([]))?; let t = l.as_array().and_then(|l| l.iter().find(|t| t["id"] == id).cloned()).ok_or_else(|| anyhow!("This tool is not there any more"))?;
+        if t["phone"] != true { self.lines.end(|_, x| x == id); bail!("Turn on \"Open on my phone\" for this tool in Dispatch on the computer") } let port = Self::door(&t).ok_or_else(|| anyhow!("This tool has no page"))?; Ok((port, url::Url::parse(&s(&t["pageUrl"])).map(|u| u[url::Position::BeforePath..].to_string()).unwrap_or_else(|_| "/".into())))
+    }
     fn api(&self, ch: &str, args: &Value, device: &str) -> Result<Value> {
         if ch == "chat:update" { let p = arg(args, 0); return Ok(json!({ "projectId": s(&p), "messages": self.api("chat:list", &json!([null, p]), device)? })) }
         if ch == "tabs:changed" { return self.api("tabs:list", &json!([]), device) }
@@ -511,7 +519,16 @@ impl Mobile {
             "more:toggleSchedule" => { let id = s(&a(0)); let list = Self::map_schedules(&call("schedules:list", json!([]))?); let x = list.as_array().and_then(|l| l.iter().find(|x| s(&x["id"]) == id).cloned()).ok_or_else(|| anyhow!("Schedule not found"))?; Self::map_schedules(&call("schedules:status", json!([id, if x["paused"] == json!(true) { "active" } else { "paused" }]))?) }
             "more:runSchedule" => { call("schedules:run-now", json!([js::lit(Some(&a(0)))]))?; Self::map_schedules(&call("schedules:list", json!([]))?) }
             "extensions:tools" => { let l = call("custom-tools:list", json!([]))?; let l = l.as_array().cloned().unwrap_or_default();
-                std::thread::scope(|sc| { let looks: Vec<_> = l.iter().map(|t| sc.spawn(move || { let (icon, live) = Self::tool_face(t); json!({ "id": s(&t["id"]), "name": s(&t["name"]), "note": s(&t["note"]), "page": s(&t["page"]), "autostart": js::truthy(&t["autostart"]), "running": js::truthy(&t["running"]), "icon": icon, "live": live }) })).collect(); looks.into_iter().filter_map(|h| h.join().ok()).collect::<Vec<_>>() }).into() }
+                std::thread::scope(|sc| { let looks: Vec<_> = l.iter().map(|t| sc.spawn(move || { let (icon, live) = Self::tool_face(t); json!({ "id": s(&t["id"]), "name": s(&t["name"]), "note": s(&t["note"]), "page": s(&t["page"]), "autostart": js::truthy(&t["autostart"]), "running": js::truthy(&t["running"]), "icon": icon, "live": live, "phone": Self::door(t).is_some() }) })).collect(); looks.into_iter().filter_map(|h| h.join().ok()).collect::<Vec<_>>() }).into() }
+            // A tool's own page (tool_line.rs): a pass first, then its bytes.
+            // The drawing itself, in the colours of the message it stands in; only files the chat may show.
+            "chat:diagram" => { let paper = s(&a(1)); let paper = if paper.len() == 7 && paper.starts_with('#') && paper[1..].bytes().all(|c| c.is_ascii_hexdigit()) { paper } else { "#1c1c1e".into() }; let d = call("chat:diagram", json!([s(&a(0))]))?; match d["text"].as_str().and_then(|t| crate::ui::parts::drawing(t, &paper)) { Some(svg) if svg.len() <= 1 << 20 => json!({ "svg": svg }), _ => Value::Null } }
+            "tools:open" => { let id = js::lit(Some(&a(0))); let (port, path) = self.phone_tool(&id)?; let mut o = self.lines.open(device, &id, port); o["path"] = path.into(); o }
+            "tools:renew" => { let pass = s(&a(0)); self.phone_tool(&self.lines.tool(device, &pass)?)?; self.lines.renew(device, &pass)? }
+            "tools:close" => { self.lines.close(device, &s(&a(0))); Value::Null }
+            "tools:took" => { self.lines.took(device, &s(&a(0)), &s(&a(1)), a(2).as_u64().unwrap_or(0)); Value::Null }
+            "tools:data" => { let (me, d) = (self.me.clone(), device.to_string()); self.lines.data(device, &s(&a(0)), &s(&a(1)), a(2).as_u64().unwrap_or(0), a(3).as_str().unwrap_or(""), a(4) == true, Arc::new(move |v| me.upgrade().is_some_and(|m| m.send_to(&d, &json!({ "t": "evt", "ch": "tools:data", "data": v })).is_ok())))?; Value::Null }
+            "tools:log" => { let id = self.lines.tool(device, &s(&a(0)))?; let l = call("custom-tools:list", json!([]))?; let log = l.as_array().and_then(|l| l.iter().find(|t| t["id"] == id.as_str())).map(|t| s(&t["log"])).unwrap_or_default(); let text = std::fs::read(&log).map(|b| super::custom_tools::strip(&String::from_utf8_lossy(&b[b.len().saturating_sub(24_000)..]))).unwrap_or_default(); let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect(); json!(lines[lines.len().saturating_sub(120)..].join("\n")) }
             "extensions:restartTool" => { call("custom-tools:start", json!([js::lit(Some(&a(0)))]))?; return self.api("extensions:tools", &json!([]), device) }
             "extensions:plugins" => call("connectors:list", json!([]))?["connections"].as_array().into_iter().flatten().map(|c| { let id = s(&c["id"]); let icon = [Self::plugin_icon(&s(&c["icon"])), Self::plugin_icon(&s(&c["catalog"])), Self::plugin_icon(id.split("__").next().unwrap_or(""))].into_iter().find(|x| !x.is_null()).unwrap_or(Value::Null); json!({ "id": id, "name": s(&c["name"]), "url": s(&c["url"]), "auth": s(&c["auth"]), "status": str_or(&c["status"], "connected"), "addedAt": c["addedAt"].as_f64().unwrap_or(0.), "icon": if js::truthy(&c["icon"]) { c["icon"].clone() } else { Value::Null }, "iconUri": icon }) }).collect::<Vec<_>>().into(),
             "extensions:catalog" => { let r = call("connectors:catalog", json!([]))?; json!({ "groups": if r["groups"].is_array() { r["groups"].clone() } else { json!([]) }, "items": r["items"].as_array().into_iter().flatten().map(|i| { let mut o = i.clone(); o["icon"] = Self::small_icon(&i["icon"]); o["iconUri"] = [Self::plugin_icon(&s(&i["icon"])), Self::plugin_icon(&s(&i["id"]))].into_iter().find(|x| !x.is_null()).unwrap_or(Value::Null); o }).collect::<Vec<_>>() }) }
@@ -572,9 +589,24 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 4); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 5); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
+#[test]
+fn a_phone_gets_the_drawing_itself() {
+    let m = Mobile::new(&std::env::temp_dir().join("dispatch-no-mobile-drawing"), Box::new(|_, a| Ok(if a[0] == "/out/flow.html" { json!({ "text": "<style>:root{--color-paper:#fff;--color-ink:#eee}</style><p>x</p><svg viewBox=\"0 0 640 200\"><rect fill=\"var(--color-paper)\"/><text fill=\"var(--color-ink)\">a</text></svg><script>1</script>" }) } else { Value::Null })));
+    let svg = s(&m.api("chat:diagram", &json!(["/out/flow.html", "#101112"]), "phone").unwrap()["svg"]); assert!(svg.starts_with("<svg") && svg.contains("#101112") && svg.contains("#eee") && !svg.contains("var(") && !svg.contains("<script"), "{svg}");
+    assert!(m.api("chat:diagram", &json!(["/etc/other.html"]), "phone").unwrap().is_null());
+}
+#[test]
+fn a_phone_opens_only_tools_meant_for_it() {
+    let on = Arc::new(Mutex::new(true)); let o = on.clone();
+    let m = Mobile::new(&std::env::temp_dir().join("dispatch-no-mobile-tools"), Box::new(move |_, _| Ok(json!([{ "id": "warden", "pageUrl": "http://127.0.0.1:4100/", "phone": *o.lock().unwrap() }, { "id": "bank", "pageUrl": "http://127.0.0.1:4200/" }, { "id": "bare", "phone": true, "pageUrl": "" }]))));
+    let ask = |ch: &str, a: Value| m.api(ch, &a, "phone"); let pass = ask("tools:open", json!(["warden"])).unwrap(); assert_eq!((pass["port"].as_u64(), pass["ms"].as_u64()), (Some(4100), Some(900_000)));
+    for id in ["bank", "bare", "gone"] { assert!(ask("tools:open", json!([id])).is_err(), "{id}"); } assert!(ask("tools:renew", json!([pass["pass"]])).is_ok()); assert!(m.api("tools:renew", &json!([pass["pass"]]), "another").is_err());
+    // Switched off on the computer: the next renewal ends it.
+    *on.lock().unwrap() = false; assert!(ask("tools:renew", json!([pass["pass"]])).is_err()); *on.lock().unwrap() = true; assert!(ask("tools:renew", json!([pass["pass"]])).is_err());
+}
 #[test]
 fn a_dead_line_to_the_phones_is_noticed() {
     assert!(!quiet(100_000, 99_800, 75_000)); assert!(!quiet(100_000, 99_800, 40_000)); // one heartbeat may be late
