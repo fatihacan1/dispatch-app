@@ -1,5 +1,6 @@
-0.2.32
-- **See which account an agent uses.** An agent on another account shows that account's name and how full it is on its Team card. Rest the pointer on it for the e-mail and all limits.
-- **Codex limits of the right account.** With more than one Codex account, the limits always came from the first one. They now belong to the account in use.
-- **Switching the boss is safer.** If the new provider is not installed, the running boss keeps working instead of being stopped.
-- **Telegram mark in the chat.** The plane is white again.
+0.2.33
+- **Account change.** The second question Claude asks after you change accounts now shows in the window.
+- **New chat.** It always starts the boss.
+- **Plainer windows.** The account and trust windows are one plain surface with a new picture.
+- **Limits card.** The card of an agent on another account is black, so it stands apart from the Activity panel.
+- **Latest message button.** It no longer covers the close button of a tool card.
