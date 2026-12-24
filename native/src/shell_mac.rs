@@ -37,10 +37,42 @@ pub fn main_thread(f: impl FnOnce() + Send + 'static) {
     extern "C" fn run(ctx: *mut std::ffi::c_void) { let f = unsafe { Box::from_raw(ctx as *mut Box<dyn FnOnce()>) }; f(); }
     let b: Box<Box<dyn FnOnce()>> = Box::new(Box::new(f)); unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(b).cast(), run); }
 }
+/// macOS slows an app down when nobody touches it or its window lies behind others (App Nap): timers come late and the window stands still
+/// until the mouse moves. Agents work in here all the time, so Dispatch asks not to be slowed; the Mac itself may still sleep.
+/// When the main thread does stand still for more than two seconds, stall.log next to the settings says when and for how long.
+pub fn stay_awake(cx: &App) {
+    std::mem::forget(cx.background_executor().prevent_app_nap("Agents are working"));
+    let _ = std::thread::Builder::new().name("stall-watch".into()).spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_secs(1)); let at = std::time::Instant::now(); let (tx, rx) = std::sync::mpsc::channel();
+        main_thread(move || { let front: bool = unsafe { msg_send![app(), isActive] }; let _ = tx.send(front); });
+        let Ok(front) = rx.recv() else { continue }; let ms = at.elapsed().as_millis(); if ms < 2000 { continue }
+        note(&format!("stood still for {ms} ms, {}", if front { "in front" } else { "behind other apps" }));
+    });
+}
 fn app() -> *mut AnyObject { unsafe { msg_send![class!(NSApplication), sharedApplication] } }
 fn win() -> Option<*mut AnyObject> { let w = BOX.load(Relaxed); (w != 0).then_some(w as *mut AnyObject) }
 
-pub fn begin(w: &mut Window, _: &mut App) {
+/// The clock that paces drawing can die while the window is in sight, for one after the display slept: the page stands still until something
+/// else makes it draw. Every second a frame is asked for; when none comes, the window gets a new clock and stall.log says so.
+fn keep_drawing(w: &mut Window, cx: &mut App) {
+    w.spawn(cx, async move |cx| loop {
+        cx.background_executor().timer(std::time::Duration::from_secs(1)).await; if !in_sight() { continue }
+        let came = std::rc::Rc::new(std::cell::Cell::new(false)); let c = came.clone(); if cx.update(|w, _| w.on_next_frame(move |_, _| c.set(true))).is_err() { return }
+        for _ in 0..8 { cx.background_executor().timer(std::time::Duration::from_millis(100)).await; if came.get() { break } }
+        if came.get() || !in_sight() { continue } note("no frame came for 800 ms, the window got a new clock"); revive();
+    }).detach();
+}
+fn in_sight() -> bool { win().is_some_and(|w| { let s: usize = unsafe { msg_send![w, occlusionState] }; s & 2 != 0 }) }
+/// The handler of gpui for a window that comes into sight makes a new display link.
+fn revive() { if let Some(w) = win() { let none = std::ptr::null_mut::<AnyObject>(); unsafe { let _: () = msg_send![w, windowDidChangeOcclusionState: none]; } } }
+/// One line in stall.log; the newest hundred stay.
+fn note(what: &str) {
+    let f = crate::core::own_files().join("stall.log"); let old = std::fs::read_to_string(&f).unwrap_or_default(); let lines: Vec<&str> = old.lines().collect();
+    let kept: String = lines[lines.len().saturating_sub(99)..].iter().map(|l| format!("{l}\n")).collect(); let _ = std::fs::write(&f, format!("{kept}{} {} {what}\n", jiff::Zoned::now(), env!("CARGO_PKG_VERSION")));
+}
+
+pub fn begin(w: &mut Window, cx: &mut App) {
+    keep_drawing(w, cx);
     if let Ok(h) = HasWindowHandle::window_handle(w) && let RawWindowHandle::AppKit(h) = h.as_raw() {
         let view = h.ns_view.as_ptr() as *mut AnyObject; let nw: *mut AnyObject = unsafe { msg_send![view, window] }; BOX.store(nw as usize, Relaxed);
     }

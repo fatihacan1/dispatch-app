@@ -78,7 +78,7 @@ impl Store {
             let ok = this.update(cx, |s, cx| {
                 match got {
                     Ok((core, info, r, tab)) => {
-                        s.tab = tab; s.core = Some(core); s.link = Link::Ready;
+                        s.core = Some(core); s.stand_on(tab); s.link = Link::Ready;
                         if let Some(w) = info["workspace"].as_str() { s.project = w.into(); crate::core::set_project(Some(&s.project)); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
                         s.needs_folder = info["needsFolder"] == json!(true) || std::env::var_os("DISPATCH_NATIVE_GATE").is_some(); cx.emit(Feed::Note("opened".into(), json!(!r.is_null()))); if !r.is_null() { s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } }
                         for a in s.agents.clone() { s.started(a.name, cx); }
@@ -218,14 +218,14 @@ impl Store {
                 self.swap(&mut o); self.shelves.insert(id, o); self.unwoken.insert(id); return
             }
             "behind" => { if let Some(id) = v["id"].as_u64() && id != self.tab { self.note_behind(id, Event { channel: v["channel"].as_str().unwrap_or("").into(), value: v["value"].clone() }, cx); } return }
-            "desk" => { if v["op"] == json!("panel") { cx.emit(Feed::Note(e.channel, v)); } else if let Some(c) = self.core.clone() { crate::desk::on(v, c); } return }
+            "desk" => { if v["op"] == json!("panel") { cx.emit(Feed::Note(e.channel, v)); } else if let Some(c) = self.core.clone() { crate::desk::on(v, c.at(0)); } return }
             "window:show" => { crate::shell::show(); return }
             "window:badge" => { use base64::Engine as _; crate::shell::badge(base64::engine::general_purpose::STANDARD.decode(v["png"].as_str().unwrap_or("")).unwrap_or_default(), v["text"].as_str().unwrap_or("")); return }
             "window:hide" => { crate::shell::hide(); return }
             "moved-in" => { crate::lang::load(); cx.refresh_windows(); }
             "update" => self.update = v,
             // Another computer is there now, or this one again: everything on screen belongs to it.
-            "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.shelves.clear(); self.unwoken.clear(); self.accounts = Value::Null; self.account_usage.clear(); self.account_read.clear(); self.tab = 0; self.operation = None; self.clear_chat(); self.reopen(cx); } }
+            "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.shelves.clear(); self.unwoken.clear(); self.accounts = Value::Null; self.account_usage.clear(); self.account_read.clear(); self.stand_on(0); self.operation = None; self.clear_chat(); self.reopen(cx); } }
             "status-line" => { let new = v["word"].as_str().map(|w| (w.to_string(), v["tokens"].as_str().unwrap_or("").to_string())); if self.words.get(&name) == new.as_ref() { return } match new { Some(x) => { self.words.insert(name, x); } None => { self.words.remove(&name); } } }
             "starting" => { if v["on"] == json!(true) { self.starting.insert(name); } else { self.starting.remove(&name); } }
             "context" => { self.contexts.insert(name, v["context"].clone()); }
@@ -285,13 +285,13 @@ impl Store {
     /// field: model, effort or permission. The core says whether it applied at once, waits, or restarted the agent.
     pub fn set(&mut self, name: String, field: &'static str, value: String, cx: &mut Context<Self>) {
         let channel = match field { "model" => "agent:set-model", "effort" => "agent:set-effort", _ => "agent:set-permission" };
-        self.call(channel, json!([name, value]), cx, move |s, r, cx| { let mode = r["mode"].as_str().unwrap_or("").to_string(); let chosen = if field == "model" { format!(" ({value})") } else { String::new() }; if mode != "queued" { s.set_field(&name, field, value); }
+        let tab = self.tab; self.call(channel, json!([name, value]), cx, move |s, r, cx| { if s.tab != tab { return } let mode = r["mode"].as_str().unwrap_or("").to_string(); let chosen = if field == "model" { format!(" ({value})") } else { String::new() }; if mode != "queued" { s.set_field(&name, field, value); }
             let how = match mode.as_str() { "applied" => "switched right away", "queued" => "queued; it applies when the agent is idle", "restarted" => "it restarted in the same conversation", "fresh" => "it cannot reopen this conversation, so it starts a new one", _ => "it applies when the agent starts" };
             let field = match field { "model" => "Model", "effort" => "Effort", _ => "Permission mode" }; s.say_toast(format!("{field} changed for {name}{chosen}: {how}."), cx); });
     }
     /// A new operation: a boss, or a whole team.
     pub fn start(&mut self, args: Value, cx: &mut Context<Self>) { self.call("start", args, cx, |s, _, cx| s.reopen(cx)); }
-    pub fn resume(&mut self, id: String, cx: &mut Context<Self>) { self.call("operations:resume", json!([id]), cx, |s, r, cx| { s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); s.selected = "boss".into(); s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } for a in s.agents.clone() { s.started(a.name, cx); } }); }
+    pub fn resume(&mut self, id: String, cx: &mut Context<Self>) { let tab = self.tab; self.call("operations:resume", json!([id]), cx, move |s, r, cx| { if s.tab != tab { return } /* another project is in front now */ s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); s.selected = "boss".into(); s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } for a in s.agents.clone() { s.started(a.name, cx); } }); }
     /// Workspaces opened before, without the ones in temporary folders.
     pub fn load_recent(&mut self, cx: &mut Context<Self>) { self.fetch("info", json!([]), cx, |s, v| { let l: Vec<String> = v["workspaces"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).filter(|w| !w.split(['/', '\\']).any(|p| p.eq_ignore_ascii_case("temp") || p.eq_ignore_ascii_case("tmp"))).map(String::from).collect(); let new = s.recent != l; s.recent = l; new }); }
     /// Same agents, empty conversation.
@@ -312,6 +312,8 @@ impl Store {
     fn swap(&mut self, o: &mut Shelf) {
         use std::mem::swap; swap(&mut self.operation, &mut o.operation); swap(&mut self.title, &mut o.title); swap(&mut self.agents, &mut o.agents); swap(&mut self.selected, &mut o.selected); swap(&mut self.messages, &mut o.messages); swap(&mut self.trails, &mut o.trails); swap(&mut self.attention, &mut o.attention); swap(&mut self.words, &mut o.words); swap(&mut self.questions, &mut o.questions); swap(&mut self.providers, &mut o.providers); swap(&mut self.contexts, &mut o.contexts); swap(&mut self.starting, &mut o.starting); swap(&mut self.heard, &mut o.heard); swap(&mut self.dims, &mut o.dims); swap(&mut self.outputs, &mut o.outputs); swap(&mut self.changes, &mut o.changes); swap(&mut self.shells, &mut o.shells); swap(&mut self.needs_folder, &mut o.needs_folder);
     }
+    /// The tab in front. What is asked from here on is asked of it, whatever comes to the front before the core hears it.
+    fn stand_on(&mut self, tab: u64) { self.tab = tab; self.core = self.core.as_ref().map(|c| c.at(tab)); }
     /// News of a project behind the one in front goes to its own shelf.
     fn note_behind(&mut self, id: u64, e: Event, cx: &mut Context<Self>) {
         let mut o = self.shelves.remove(&id).unwrap_or_else(|| Shelf { selected: "boss".into(), ..Default::default() });
@@ -327,7 +329,7 @@ impl Store {
             self.needs_folder = v["needsFolder"] == json!(true); self.take_folder(path); self.pages.clear(); self.templates = Value::Null;
             if self.operation.is_some() { cx.emit(Feed::Note("opened".into(), json!(true))); } if self.unwoken.remove(&id) { for a in self.agents.clone() { self.started(a.name, cx); } } cx.notify();
         }
-        if id != 0 { self.tab = id; } self.reopen(cx);
+        if id != 0 { self.stand_on(id); } self.reopen(cx);
     }
     fn take_folder(&mut self, p: PathBuf) { self.project = p; crate::core::set_project(Some(&self.project)); self.workspace = self.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
     /// The messages as they are written down; one that is still on its way stays.

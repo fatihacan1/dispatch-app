@@ -17,6 +17,18 @@ pub fn restart_roster(roster: &[Value], mut start: impl FnMut(&Value) -> Result<
     } failed
 }
 
+/// "claude-opus-5-5" and "claude-opus-5-6" are one family.
+fn family(m: &str) -> &str { m.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '.')) }
+fn own_template<'a>(t: &Value, list: &'a [Value]) -> Option<&'a Value> { list.iter().find(|x| ["name", "scope", "provider"].iter().all(|k| x[*k] == t[*k])) }
+/// A model other than the template's own was chosen by the user: a new chat keeps it.
+pub fn mark_picked(t: &mut Value, list: &[Value]) { if own_template(t, list).is_some_and(|x| x["model"] != t["model"]) { t["modelPicked"] = true.into(); } }
+/// The model a new chat starts the boss with when the old chat still ran an earlier version of the one its template names now.
+/// A model the user chose, or one of another family, stays.
+pub fn newer_model(t: &Value, list: &[Value]) -> Option<Value> {
+    if truthy(&t["modelPicked"]) { return None } let x = own_template(t, list)?; let (old, new) = (t["model"].as_str()?, x["model"].as_str()?);
+    (old != new && !new.is_empty() && family(old) == family(new)).then(|| new.into())
+}
+
 /// ~/.myarmy becomes ~/.dispatch; both at once is for the user to settle. Gives the new folder.
 pub fn migrate(base: &str) -> Result<String> {
     let (old, new) = (js::join(base, ".myarmy"), js::join(base, ".dispatch")); let (o, n) = (Path::new(&old).exists(), Path::new(&new).exists());
@@ -34,5 +46,17 @@ pub fn number(v: &Value) -> f64 {
         Value::Null | Value::Bool(false) => 0., Value::Bool(true) => 1., Value::Number(n) => n.as_f64().unwrap_or(f64::NAN), Value::Object(_) => f64::NAN,
         Value::Array(_) | Value::String(_) => { let s = js::lit(Some(v)); let t = js::trim(&s); let radix = |p: &str, r: u32| t.strip_prefix(p).or_else(|| t.strip_prefix(&p.to_uppercase())).filter(|d| !d.is_empty()).map(|d| u64::from_str_radix(d, r).map_or(f64::NAN, |n| n as f64));
             if t.is_empty() { 0. } else if let Some(n) = radix("0x", 16).or_else(|| radix("0o", 8)).or_else(|| radix("0b", 2)) { n } else if DEC.is_match(t) { t.parse().unwrap_or(f64::NAN) } else { match t { "Infinity" | "+Infinity" => f64::INFINITY, "-Infinity" => f64::NEG_INFINITY, _ => f64::NAN } } }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*; use serde_json::json;
+    #[test]
+    fn a_new_chat_takes_the_newer_model_of_the_template() {
+        let list = [json!({ "name": "boss", "scope": "built-in", "provider": "claude", "model": "claude-opus-5-6" })]; let t = |m: &str| json!({ "name": "boss", "scope": "built-in", "provider": "claude", "model": m });
+        assert_eq!(newer_model(&t("claude-opus-5-5"), &list), Some("claude-opus-5-6".into())); assert_eq!(newer_model(&t("claude-opus-5-6"), &list), None);
+        assert_eq!(newer_model(&t("claude-sonnet-5-5"), &list), None, "another family was somebody's choice"); let mut p = t("claude-opus-5-5"); mark_picked(&mut p, &list); assert_eq!(newer_model(&p, &list), None, "a chosen older model stays");
+        let mut same = t("claude-opus-5-6"); mark_picked(&mut same, &list); assert!(same["modelPicked"].is_null()); let mut other = t("claude-opus-5-5"); other["provider"] = "codex".into(); assert_eq!(newer_model(&other, &list), None);
     }
 }

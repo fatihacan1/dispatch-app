@@ -5,6 +5,8 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use kit::*;
 use std::collections::{HashMap, HashSet};
 
+/// What lies above and below the side of the chat: the top bar and the line at the bottom.
+const LIVE_ABOVE: f32 = 96.;
 #[derive(Clone, Copy, PartialEq)] pub enum Mode { Chat, Terminal }
 #[derive(Clone, Copy, PartialEq)] pub enum Tab { Changes, Outputs, Terminals }
 pub struct Shell { account_ask: Option<(String, Entity<question::Question>, Subscription)>, account_off: std::collections::HashSet<String>, panels: panels::Panels, store: Entity<Store>, chat: Entity<chat::Chat>, terms: HashMap<String, Entity<TerminalView>>, page: &'static str, visit: u64, mode: Mode, tab: Tab, side: bool, search: Option<Entity<search::Search>>,
@@ -140,10 +142,10 @@ impl Shell {
     }
     /// How wide a tool's live view is with the gap before it, 0 while it is closed: the chat keeps its room, and the right column leaves when both do not fit.
     pub fn live_width(&self, window: &Window, cx: &App) -> f32 { if !self.live.read(cx).open { return 0. } self.live_room(window, cx) }
-    fn live_room(&self, window: &Window, cx: &App) -> f32 { let l = self.live.read(cx); let g = t(cx).shape.gutter; let room = f32::from(window.viewport_size().width) - 76. - 3. * g - 420.; l.width.min(room).max(320.) + g }
+    fn live_room(&self, window: &Window, cx: &App) -> f32 { let l = self.live.read(cx); let g = t(cx).shape.gutter; let room = f32::from(window.viewport_size().width) - 76. - 3. * g - 420.; l.wide(f32::from(window.viewport_size().height) - LIVE_ABOVE, room) + g }
     pub fn side_fits(&self, window: &Window, cx: &App) -> bool { let w = self.live_width(window, cx); let g = t(cx).shape.gutter; self.side && (w == 0. || self.page != "chat" || f32::from(window.viewport_size().width) - 76. - 4. * g - w - 340. >= 420.) }
     fn live_slot(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let g = t(cx).shape.gutter; let (open, shown) = { let l = self.live.read(cx); (l.open, l.shown()) }; let w = self.live_room(window, cx); let right = f32::from(window.viewport_size().width) - g - if self.side_fits(window, cx) { 340. + g } else { 0. }; let live = self.live.clone();
+        let g = t(cx).shape.gutter; let (open, shown) = { let l = self.live.read(cx); (l.open, l.shown()) }; let to = self.live_room(window, cx) - g; let (w, moving) = self.live.update(cx, |l, _| l.glide(to)); let w = w + g; if moving { window.request_animation_frame(); } let right = f32::from(window.viewport_size().width) - g - if self.side_fits(window, cx) { 340. + g } else { 0. }; let live = self.live.clone();
         let grip = div().id("live-grip").w(px(g)).h_full().flex_none().cursor(CursorStyle::ResizeLeftRight).on_drag(LiveGrip, |_, _, _, cx| cx.new(|_| LiveGrip));
         let inner = div().h_full().overflow_hidden().flex().with_spring("live-w", SpringAnimation::new(SpringConfig::new(300., 34., 1.)).to(if open { 1f32 } else { 0f32 }), move |e, v| e.w(px(w * v.max(0.))).opacity(v.clamp(0., 1.))).map_element(move |e| e.child(grip).child(div().w(px(w - g)).flex_none().h_full().when(shown, |d| d.child(live))));
         div().id("live-slot").h_full().flex_none().child(inner).on_drag_move(cx.listener(move |s, e: &DragMoveEvent<LiveGrip>, _, cx| { let x = right - f32::from(e.event.position.x); s.live.update(cx, |l, cx| l.resize(x, cx)); })).on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, cx| if cx.has_active_drag() { s.live.read(cx).keep_width(); })).on_mouse_up_out(MouseButton::Left, cx.listener(|s, _, _, cx| if cx.has_active_drag() && s.live.read(cx).open { s.live.read(cx).keep_width(); }))

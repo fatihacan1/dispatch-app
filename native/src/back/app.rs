@@ -429,7 +429,8 @@ impl App {
     /// The computer woke up: shortcuts and connector sign-ins again.
     fn woke(&self) { let me = self.arc(); std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(1500)); me.register_voice_key(); std::thread::sleep(Duration::from_millis(4500)); super::connectors::wake(); }); }
     /// One call of the window. App channels are answered here, the rest by the tab in front (or another computer).
-    pub fn invoke(&self, channel: &str, a: Value) -> Result<Value> {
+    /// It goes to the project it was made in, also when another one came to the front meanwhile.
+    pub fn invoke(&self, tab: Option<u64>, channel: &str, a: Value) -> Result<Value> {
         if let Some(h) = test_hook() { match channel { "voice:status" => return Ok(json!({ "installed": true, "mic": "" })), "voice:warm" => return Ok(json!(true)), "voice:transcribe" => { let n = h.words.fetch_add(1, std::sync::atomic::Ordering::Relaxed); return Ok(json!(["Merhaba", "Merhaba dünya", "Merhaba dünya nasılsın"][n.min(2)])) } _ => {} } }
         if self.away.on() && channel.starts_with("tabs:") {
             if self.away.tabs() { return self.away.invoke(channel, a) } // a Dispatch before 0.2.11 shows one project only
@@ -438,17 +439,19 @@ impl App {
         }
         if self.away.on() && !local_channel(channel) { return self.away.invoke(channel, a) }
         if let Some(r) = self.own(channel, &a, None) { return r }
-        let t = self.active().ok_or_else(|| anyhow!("This project tab is closed."))?; t.handle.invoke(channel, a)
+        let t = self.meant(tab).ok_or_else(|| anyhow!("This project tab is closed."))?; t.handle.invoke(channel, a)
     }
+    /// The tab a call names, even if it is behind; never another one in its place.
+    fn meant(&self, tab: Option<u64>) -> Option<Arc<Tab>> { match tab { Some(id) => self.tab(id), None => self.active() } }
     /// Fire and forget (keystrokes, sizes, the small windows).
-    pub fn send(&self, channel: &str, a: Value) {
+    pub fn send(&self, tab: Option<u64>, channel: &str, a: Value) {
         if let Some(h) = test_hook() && ["overlay:done", "overlay:live", "overlay:close", "tray:action", "bellyflop-live:said", "bellyflop-live:close"].contains(&channel) {
             let mut line = vec![json!(channel)]; line.extend(a.as_array().cloned().unwrap_or_default()); use std::io::Write as _;
             if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(h.dir.join("heard.txt")) { let _ = writeln!(f, "{}", Value::Array(line)); }
         }
         if self.away.on() && !local_channel(channel) { return self.away.send(channel, a) }
         if self.own_send(channel, &a) { return }
-        if let Some(t) = self.active() { t.handle.send(channel, a); }
+        if let Some(t) = self.meant(tab) { t.handle.send(channel, a); }
     }
     fn own_send(&self, channel: &str, a: &Value) -> bool {
         match channel {
@@ -564,7 +567,7 @@ impl App {
             _ => {}
         }
         if let Some(r) = self.own(channel, &a, None) { return r }
-        let t = tab.and_then(|id| self.tab(id)).or_else(|| self.active()).ok_or_else(|| anyhow!("Not available: {channel}"))?; t.handle.invoke(channel, a)
+        let t = self.meant(tab).ok_or_else(|| anyhow!("Not available: {channel}"))?; t.handle.invoke(channel, a)
     }
 
     // ── Start and end ──

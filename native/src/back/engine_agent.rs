@@ -994,6 +994,8 @@ impl Engine {
         if js::truthy(&live["model"]) && !pending.contains_key("model") && s(&live["model"]).starts_with("claude-") && t["model"] != live["model"] { next.insert("model".into(), live["model"].clone()); }
         if next.is_empty() { return }
         let mut nt = t.as_object().cloned().unwrap_or_default(); nt.extend(next.clone());
+        // Chosen in the terminal. A name like "opus" that Claude only spelled out is no choice.
+        if next.contains_key("model") && s(&t["model"]).starts_with("claude-") { nt.insert("modelPicked".into(), true.into()); }
         if let Some(sv) = self.saved_mut(name) { sv["template"] = nt.into(); if let Some(m) = next.get("model") { sv["model"] = m.clone(); } } self.save_operation();
         for (f, v) in next { self.notify("agent-setting-applied", json!({ "name": name, "field": f, "value": v })); }
     }

@@ -60,7 +60,7 @@ fn mend_links(line: &str) -> String {
     out.push_str(rest); out
 }
 
-const MARK: &str = "Attachments (open these files):\n";
+pub const MARK: &str = "Attachments (open these files):\n";
 fn full(p: &str) -> bool { let b = p.as_bytes(); p.starts_with('/') || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) }
 /// Cuts a message into its pieces, in order. Files the user sent along (`mine`) become one piece at the end.
 pub fn pieces(text: &str, mine: bool) -> Vec<Piece> {
@@ -121,7 +121,18 @@ pub fn still(file: &Path, box_w: f32, box_h: f32) -> Result<Pic> {
     // A small video is shown as large as the others: its still is only there to be clicked.
     let (w, h) = (p.width() as f32, p.height() as f32); let k = (box_w / w).min(box_h / h); Ok(Pic { image: Drawn::Still(frame(p)), w: w * k, h: h * k, full: file.into(), big: false })
 }
-#[cfg(not(windows))]
+/// The same as the mac shows it in the Finder: Quick Look draws it into a folder of its own, which goes away again.
+#[cfg(target_os = "macos")]
+pub fn still(file: &Path, box_w: f32, box_h: f32) -> Result<Pic> {
+    struct Gone(PathBuf); impl Drop for Gone { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+    let dir = Gone(std::env::temp_dir().join(format!("dispatch-still-{}", crate::back::js::uuid()))); std::fs::create_dir_all(&dir.0)?; let quiet = std::process::Stdio::null;
+    let mut c = std::process::Command::new("/usr/bin/qlmanage").args(["-t", "-s", &format!("{}", (box_w.max(box_h) * 2.) as u32), "-o"]).arg(&dir.0).arg(file).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn()?;
+    // Quick Look can hang on a file it does not know.
+    let from = std::time::Instant::now(); while c.try_wait()?.is_none() { if from.elapsed().as_secs() >= 5 { let _ = c.kill(); let _ = c.wait(); anyhow::bail!("no still") } std::thread::sleep(std::time::Duration::from_millis(30)); }
+    let made = std::fs::read_dir(&dir.0)?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "png")).context("no still")?; let p = ImageReader::open(made)?.with_guessed_format()?.decode()?.into_rgba8();
+    let (w, h) = (p.width() as f32, p.height() as f32); let k = (box_w / w).min(box_h / h); Ok(Pic { image: Drawn::Still(frame(p)), w: w * k, h: h * k, full: file.into(), big: false })
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn still(_: &Path, _: f32, _: f32) -> Result<Pic> { anyhow::bail!("no still") }
 
 /// The custom properties of a style sheet. Rules for a light screen are left out: the app is dark.
@@ -162,6 +173,13 @@ pub fn diagram(text: &str, file: &Path, paper: Rgba, svg: &SvgRenderer) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A film gets a still on the mac, and what is no film gets none.
+    #[cfg(target_os = "macos")]
+    #[::core::prelude::v1::test] fn a_film_has_a_still_on_the_mac() {
+        let bad = std::env::temp_dir().join(format!("dispatch-no-film-{}.mp4", crate::back::js::uuid())); std::fs::write(&bad, "no film").unwrap(); let none = still(&bad, 480., 300.); let _ = std::fs::remove_file(&bad); assert!(none.is_err());
+        // Any film of one's own: DISPATCH_TEST_FILM=/path/x.mp4
+        if let Some(f) = std::env::var_os("DISPATCH_TEST_FILM") { let p = still(Path::new(&f), 480., 300.).unwrap(); assert!(p.w <= 480.5 && p.h <= 300.5 && p.w > 100., "{} x {}", p.w, p.h); }
+    }
     #[::core::prelude::v1::test] fn pictures_stand_on_their_own() {
         let p = pieces("Bak:\n![ekran](D:\\a b\\x.png)\nve\n![akış](<D:/y z/f.html>)\n![klip](D:/v.mp4)\nD:\\ses kaydı.mp3\nson", false);
         assert_eq!(p, vec![Piece::Text("Bak:".into()), Piece::Image { alt: "ekran".into(), src: "D:\\a b\\x.png".into() }, Piece::Text("ve".into()), Piece::Diagram { alt: "akış".into(), src: "D:/y z/f.html".into() }, Piece::Media { video: true, alt: "klip".into(), src: "D:/v.mp4".into(), remote: false }, Piece::Media { video: false, alt: "".into(), src: "D:\\ses kaydı.mp3".into(), remote: false }, Piece::Text("son".into())]);

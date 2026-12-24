@@ -42,8 +42,10 @@ pub fn documents() -> Option<PathBuf> { std::env::var_os("HOME").map(|h| PathBuf
 /// Another Dispatch runs already, so this one only brought it to the front.
 pub const OTHER: &str = "Dispatch is already running";
 
+/// `tab` is the project its calls are for. Without one the core takes the project in front at that moment, which may be another
+/// one than the window showed when the call was made.
 #[derive(Clone)]
-pub struct Core { inner: Arc<Inner> }
+pub struct Core { inner: Arc<Inner>, tab: Option<u64> }
 struct Inner { app: Mutex<Option<Arc<crate::back::app::App>>>, tx: Mutex<Option<UnboundedSender<Event>>>, early: Mutex<Vec<Event>>, gone: std::sync::atomic::AtomicBool }
 
 /// The pipe a second start hands its arguments over.
@@ -83,7 +85,7 @@ fn listen_pipe(app: std::sync::Weak<crate::back::app::App>) {
 
 impl Core {
     /// One that nobody answers, for tests.
-    #[cfg(test)] pub fn nobody() -> Self { Self { inner: Arc::new(Inner { app: Mutex::new(None), tx: Mutex::new(None), early: Mutex::new(vec![]), gone: Default::default() }) } }
+    #[cfg(test)] pub fn nobody() -> Self { Self { inner: Arc::new(Inner { app: Mutex::new(None), tx: Mutex::new(None), early: Mutex::new(vec![]), gone: Default::default() }), tab: None } }
     /// Starts the core in this program: the engines of the project tabs and what they share.
     pub fn start(home: &Path, project: &Path) -> Result<Self> {
         std::fs::create_dir_all(home.join(".dispatch"))?; let live = live();
@@ -102,11 +104,11 @@ impl Core {
         let opts = crate::back::engine::Opts { demo, bin: Some(bin_dir.join(CLI)).filter(|b| b.exists()), packaged: installed().is_some(), test_home: std::env::var_os("DISPATCH_TEST_HOME").map(PathBuf::from), demo_script: std::env::var_os("DISPATCH_DEMO_SCRIPT").map(PathBuf::from) };
         let inner = Arc::new(Inner { app: Mutex::new(None), tx: Mutex::new(None), early: Mutex::new(vec![]), gone: Default::default() });
         let weak = Arc::downgrade(&inner);
-        let emit: Box<crate::back::app::Emit> = Box::new(move |channel, value| { let Some(i) = weak.upgrade() else { return }; if channel == "core:quit" { let i2 = i.clone(); std::thread::spawn(move || Core { inner: i2 }.quit()); return } Core { inner: i }.tell(channel, value); });
+        let emit: Box<crate::back::app::Emit> = Box::new(move |channel, value| { let Some(i) = weak.upgrade() else { return }; if channel == "core:quit" { let i2 = i.clone(); std::thread::spawn(move || Core { inner: i2, tab: None }.quit()); return } Core { inner: i, tab: None }.tell(channel, value); });
         let app = crate::back::app::App::start(emit, opts, bin_dir);
         if live && installed().is_some() { listen_pipe(Arc::downgrade(&app)); }
         *inner.app.lock().unwrap() = Some(app);
-        Ok(Self { inner })
+        Ok(Self { inner, tab: None })
     }
     fn tell(&self, channel: &str, value: Value) {
         let e = Event { channel: channel.into(), value };
@@ -118,12 +120,14 @@ impl Core {
         let app = self.app()?; if app.active().is_none() { return Err(anyhow!("The core did not start")) }
         if let Ok(mut c) = HERE.lock() { *c = Some(self.clone()); } if let Ok(v) = self.invoke("remote:state", json!([])) { set_away(&v); } Ok(())
     }
+    /// The same core, with every call going to this project; 0 is the one in front.
+    pub fn at(&self, tab: u64) -> Self { Self { inner: self.inner.clone(), tab: Some(tab).filter(|t| *t != 0) } }
     pub fn invoke(&self, channel: &str, args: Value) -> Result<Value> { if live() { crate::shell::allow_front(); }
         if let Some(r) = crate::native::call(channel, &args) { return r }
-        self.app()?.invoke(channel, args)
+        self.app()?.invoke(self.tab, channel, args)
     }
     /// Fire and forget (keystrokes, sizes).
-    pub fn send(&self, channel: &str, args: Value) -> Result<()> { self.app()?.send(channel, args); Ok(()) }
+    pub fn send(&self, channel: &str, args: Value) -> Result<()> { self.app()?.send(self.tab, channel, args); Ok(()) }
     /// Passes live events on until the receiver is gone. Blocking: give it its own thread.
     pub fn events(&self, tx: UnboundedSender<Event>) {
         { let mut t = self.inner.tx.lock().unwrap(); for e in self.inner.early.lock().unwrap().drain(..) { let _ = tx.unbounded_send(e); } *t = Some(tx.clone()); }

@@ -90,7 +90,7 @@ pub fn case_insensitive(dir: &str) -> bool {
     let flip: String = real.chars().map(|c| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() }).collect(); let ci = flip == real || js::real(&flip).is_some_and(|f| f == real); KNOWN.lock().unwrap().insert(dir.into(), ci); ci
 }
 fn same(a: &str, b: &str, ci: bool) -> bool { if ci { a.to_lowercase() == b.to_lowercase() } else { a == b } }
-pub fn under(p: &str, dir: &str) -> bool { let ci = case_insensitive(dir); let low = |s: &str| if ci { s.to_lowercase() } else { s.into() }; let (a, b) = (low(p), low(dir.trim_end_matches(['\\', '/']))); a.strip_prefix(&b).is_some_and(|r| r.is_empty() || r.starts_with('\\')) }
+pub fn under(p: &str, dir: &str) -> bool { let ci = case_insensitive(dir); let low = |s: &str| if ci { s.to_lowercase() } else { s.into() }; let (a, b) = (low(p), low(dir.trim_end_matches(['\\', '/']))); a.strip_prefix(&b).is_some_and(|r| r.is_empty() || r.starts_with(js::SEP)) }
 /// Folder links the vault trusts to lead outside it: written by the migration for a folder a repository tracks.
 pub const LINKS_FILE: &str = ".dispatch-vault.json";
 pub fn read_links(root: &str) -> Map<String, Value> { match js::read_json(&Path::new(root).join(LINKS_FILE)).map(|mut v| v["links"].take()) { Some(Value::Object(o)) => o, _ => Map::new() } }
@@ -212,12 +212,12 @@ impl Vault {
     fn may(&self, f: &str, before: Option<&[u8]>, after: &str) -> Result<()> {
         let Some(Trial { project, notes }) = TRIAL.with_borrow(Clone::clone) else { return Ok(()) };
         // The deepest part that exists, links followed, and the rest as it is written.
-        let real = |p: &str| { let p = p.replace('/', "\\"); let mut at = p.as_str(); loop { if let Some(r) = js::real(at) { break format!("{}{}", r.trim_end_matches('\\'), &p[at.len()..]) } match at.rsplit_once('\\') { Some((d, _)) => at = d, None => break p.clone() } }.split('\\').filter(|s| *s != ".").collect::<Vec<_>>().join("\\").to_lowercase() };
-        let under = |dir: &str| real(f).strip_prefix(&format!("{}\\", real(&js::join(&self.root, dir)))).map(String::from); let words = self.rel_of(f).to_lowercase(); let words: Vec<&str> = words.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
-        let inside = under(&self.companion).or_else(|| (words.len() > 1 && words[0] == self.companion.to_lowercase()).then(|| words[1..].join("\\")));
+        let (sep, line) = (js::SEP, js::SEP.to_string()); let real = |p: &str| { let p = if cfg!(windows) { p.replace('/', "\\") } else { p.to_string() }; let mut at = p.as_str(); loop { if at.is_empty() { break p.clone() } if let Some(r) = js::real(at) { break format!("{}{}", r.trim_end_matches(sep), &p[at.len()..]) } match at.rsplit_once(sep) { Some((d, _)) => at = d, None => break p.clone() } }.split(sep).filter(|s| *s != ".").collect::<Vec<_>>().join(&line).to_lowercase() };
+        let under = |dir: &str| real(f).strip_prefix(&format!("{}{sep}", real(&js::join(&self.root, dir)))).map(String::from); let words = self.rel_of(f).to_lowercase(); let words: Vec<&str> = words.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+        let inside = under(&self.companion).or_else(|| (words.len() > 1 && words[0] == self.companion.to_lowercase()).then(|| words[1..].join(&line)));
         let card = |r: &String| ["last-session.md", "threads.md", "journal.md"].contains(&r.as_str()); if inside.as_ref().is_some_and(|r| notes || !card(r)) { bail!(Ask) }
         let here = if project.is_empty() { None } else { under(&Self::project_dir(&project)) }; let task = under("gorevler").is_some(); let lesson = under("knowledge").is_some(); let of = |t: &str| parse_note(t).meta.get("project").map(text).map(|p| trim(&p).to_lowercase()).unwrap_or_default(); let own = project.to_lowercase();
-        let ok = if notes { here.as_ref().is_some_and(|r| r.rsplit('\\').next() != Some("kurallar.md")) || lesson && !own.is_empty() } else { inside.is_some() || task || under("daily").is_some() || here.as_ref().is_some_and(card) }; if !ok { bail!(Ask) }
+        let ok = if notes { here.as_ref().is_some_and(|r| r.rsplit(sep).next() != Some("kurallar.md")) || lesson && !own.is_empty() } else { inside.is_some() || task || under("daily").is_some() || here.as_ref().is_some_and(card) }; if !ok { bail!(Ask) }
         // Tasks and lessons of every project lie together: the note itself says whose it is.
         let elsewhere = |t: &str| task && !["", own.as_str()].contains(&of(t).as_str()) || lesson && of(t) != own; if elsewhere(after) { bail!(Ask) }
         let of_user = |t: &str| { let m = parse_note(t).meta; ["inference", "user"].contains(&m.get("kind").map(text).unwrap_or_default().to_lowercase().as_str()) }; if of_user(after) { bail!(Ask) }

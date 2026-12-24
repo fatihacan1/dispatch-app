@@ -273,6 +273,9 @@ impl Chat {
             let open = self.is_open(fold); let over = th.text;
             col().w_full().child(div().id(("fold", key)).control("Open message").flex().items_start().gap(px(8.)).w_full().cursor_pointer().text_color(if open { th.text_3 } else { th.text_2 }).hover(move |s| s.text_color(over)).child(div().flex_1().min_w_0().when(!open, |d| d.truncate()).when(open, |d| d.text_size(px(13.))).child(parts::first_sentence(&r.text))).child(div().pt(px(4.)).child(self.chevron(fold, open, 0., 180., th.text_3, cx))).on_click(move |_, _, cx| m.update(cx, |s, cx| s.flip(fold, cx))))
                 .when(self.showing(fold), |d| d.child(motion::unfold(("fold-body", key), open, 0., self.height(fold, 0.), div().pt(px(8.)).child(list()).into_any_element()))).into_any_element()
+        } else if r.mine && !r.text.contains(parts::MARK) && r.text.lines().map(|l| l.chars().count() / 60 + 1).sum::<usize>() <= 6 {
+            // A short one can never be too tall. It is simply there: unfolding made each bubble stand empty for a moment when a project came to the front.
+            list()
         } else if r.mine {
             // A long message of yours shows its first lines; the rest is one click away.
             let lines: usize = r.text.lines().map(|l| l.chars().count() / 105 + 1).sum(); let full = self.height(fold, lines as f32 * 21.); let tall = full.get() > 264.; let open = self.is_open(fold); let m2 = me.clone();

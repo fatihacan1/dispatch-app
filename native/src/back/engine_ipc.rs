@@ -196,13 +196,14 @@ impl Engine {
         if let Some(tf) = team_file.filter(|t| !t.is_empty()) {
             let tl = templates::list(Path::new(&self.workspace));
             let Some(team) = teams::list(Path::new(&self.workspace)).into_iter().find(|t| t["file"] == tf) else { bail!("Team not found.") };
-            let r = teams::resolve(&team, &tl)?; let members = r["members"].as_array().cloned().unwrap_or_default();
+            let mut r = teams::resolve(&team, &tl)?; small::mark_picked(&mut r["boss"], &tl); let members = r["members"].as_array().cloned().unwrap_or_default();
             self.stop_agents(); self.new_operation(); self.roster_hint = members.iter().map(|m| s(&m["name"])).collect();
             let go = (|| -> Result<()> { self.start_agent("boss", &r["boss"], None, false, true)?; for m in &members { self.start_agent(&s(&m["name"]), &m["template"], Some("boss"), false, true)?; self.notify("enlisted", json!({ "name": m["name"], "template": m["template"], "enlistedBy": "boss" })); } Ok(()) })();
             self.roster_hint.clear(); go?;
             let mut names = vec![json!("boss")]; names.extend(members.iter().map(|m| m["name"].clone())); return Ok(names.into())
         }
         if !js::truthy(&template["provider"]) || template["extra"]["role"] != "boss" { bail!("Choose a boss template") }
+        let mut template = template.clone(); small::mark_picked(&mut template, &templates::list(Path::new(&self.workspace)));
         self.stop_agents(); self.new_operation();
         let names: Vec<&str> = if self.demo { vec!["boss", "scout", "coder"] } else { vec!["boss"] };
         for n in &names { let t = if *n == "boss" { template.clone() } else { json!({ "provider": template["provider"], "model": "", "body": "" }) }; self.start_agent(n, &t, None, false, true)?; }
@@ -211,7 +212,9 @@ impl Engine {
     fn reset(&mut self) -> Result<Value> {
         if self.roster().is_empty() { bail!("No operation is open.") }
         // A chat without its boss is no chat: it starts again even when it had stopped (closed at a question, crashed).
-        let roster: Vec<Value> = self.roster().iter().map(|x| { let mut r = json!({ "name": x["name"], "template": x["template"], "stopped": js::truthy(&x["stopped"]) && x["name"] != "boss" }); if !x["enlistedBy"].is_null() { r["enlistedBy"] = x["enlistedBy"].clone(); } r }).collect();
+        let roster: Vec<Value> = self.roster().iter().map(|x| { let mut r = json!({ "name": x["name"], "template": x["template"], "stopped": js::truthy(&x["stopped"]) && x["name"] != "boss" }); if !x["enlistedBy"].is_null() { r["enlistedBy"] = x["enlistedBy"].clone(); } r }).collect(); let mut roster = roster;
+        // The old chat may be weeks old: the boss moves on with its template, unless the user chose the model.
+        if let Some(b) = roster.iter_mut().find(|x| x["name"] == "boss") && let Some(m) = small::newer_model(&b["template"], &templates::list(Path::new(&self.workspace))) { b["template"]["model"] = m; }
         self.stop_agents();
         for x in &roster { if let Ok(rd) = fs::read_dir(self.dot().join("inbox").join(s(&x["name"]))) { for f in rd.flatten() { let _ = fs::remove_file(f.path()); } } }
         self.new_operation(); let o = self.operation.as_ref().map_or(Value::Null, |o| json!({ "id": o["id"], "title": o["name"] })); self.notify("operation-reset", o); self.roster_hint = roster.iter().filter(|x| !js::truthy(&x["stopped"])).map(|x| s(&x["name"])).collect();
@@ -260,7 +263,7 @@ impl Engine {
     fn boss_change(&mut self, mut template: Value, source: Option<&str>) -> Result<Value> {
         if self.saved("boss").is_none() { bail!("Boss not found") }
         if let Some(src) = source.filter(|x| !x.is_empty()) { let Some(o) = self.saved(src).filter(|_| src != "boss") else { bail!("Agent not found") }; template = o["template"].clone(); self.agent_action(src, "dismiss")?; }
-        if !js::truthy(&template["provider"]) { bail!("Choose a boss") }
+        if !js::truthy(&template["provider"]) { bail!("Choose a boss") } small::mark_picked(&mut template, &templates::list(Path::new(&self.workspace)));
         self.kill_agent("boss");
         let p = s(&template["provider"]); let acc = self.account_for(&p, None).map(|x| x["id"].clone());
         { let sv = self.saved_mut("boss").unwrap(); sv["template"] = template.clone(); sv["provider"] = p.into(); sv["model"] = if js::truthy(&template["model"]) { template["model"].clone() } else { "".into() }; match acc { Some(i) => sv["accountId"] = i, None => { sv.as_object_mut().unwrap().shift_remove("accountId"); } } sv["stopped"] = false.into(); }
@@ -306,7 +309,7 @@ impl Engine {
             _ => { let e = s(&arg(&a, 1)); if !e.is_empty() && !listed(&providers::permissions(), &p, &e) { return reply(Err(anyhow!("This provider does not take that permission mode"))) } ("permission", e) }
         };
         let reset = field == "model" && !allowed(&value, &s(&sv["template"]["effort"]));
-        if let Some(sv) = self.saved_mut(&name) { if reset { sv["template"]["effort"] = "".into(); } sv["template"][field] = value.clone().into(); if field == "model" { sv["model"] = value.clone().into(); } } self.save_operation();
+        if let Some(sv) = self.saved_mut(&name) { if reset { sv["template"]["effort"] = "".into(); } sv["template"][field] = value.clone().into(); if field == "model" { sv["model"] = value.clone().into(); sv["template"]["modelPicked"] = true.into(); } } self.save_operation();
         if field == "model" {
             // Who asked for another model: this window or a phone. Kept next to the project's log.
             use std::io::Write as _; let from = s(&arg(&a, 2)); let line = json!({ "time": js::iso(now()), "agent": name, "from": sv["template"]["model"], "to": value, "by": if from.is_empty() { "window" } else { from.as_str() } });

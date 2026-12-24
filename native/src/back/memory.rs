@@ -346,9 +346,9 @@ mod tests {
     }
     #[test]
     fn a_link_into_the_main_folder_is_the_main_folder() {
-        let (d, s) = world(true); let link = d.join("kasa/daily"); let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link.to_string_lossy().replace('/', "\\")).arg(d.join("kasa/Ana").to_string_lossy().replace('/', "\\")).output().unwrap(); assert!(ok.status.success(), "{ok:?}");
+        let (d, s) = world(true); let link = d.join("kasa/daily"); #[cfg(windows)] { let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link.to_string_lossy().replace('/', "\\")).arg(d.join("kasa/Ana").to_string_lossy().replace('/', "\\")).output().unwrap(); assert!(ok.status.success(), "{ok:?}"); } #[cfg(unix)] std::os::unix::fs::symlink(d.join("kasa/Ana"), &link).unwrap();
         s.call("memory_receipt", &json!({ "summary": "bitti", "note": "not" })); assert_eq!(waiting(&s), 1); assert!(s.store.quiet_writes().is_empty()); assert_eq!(fs::read_dir(d.join("kasa/Ana")).unwrap().count(), 1);
-        fs::remove_dir(&link).unwrap(); let _ = fs::remove_dir_all(d);
+        #[cfg(windows)] fs::remove_dir(&link).unwrap(); #[cfg(unix)] fs::remove_file(&link).unwrap(); let _ = fs::remove_dir_all(d);
     }
     #[test]
     fn half_a_write_that_must_ask_leaves_nothing() {
@@ -391,6 +391,8 @@ mod tests {
     fn a_write_that_cannot_be_listed_does_not_stay() {
         let (d, s) = world(true); fs::create_dir_all(d.join("ws/.dispatch/memory-undo.json/dolu")).unwrap(); let r = card(&s, "yeni"); assert_eq!(r["isError"], json!(true)); assert!(!d.join(CARD).exists()); let _ = fs::remove_dir_all(d);
     }
+    // Only Windows keeps a file that is open from being put away.
+    #[cfg(windows)]
     #[test]
     fn an_undo_that_fails_half_way_changes_nothing() {
         let (d, s) = world(true); let v = s.store.vault.as_ref().unwrap(); let (r, steps) = v.traced(vault::Trial { project: "P".into(), notes: false }, || { v.create_now("gorevler/bir.md", "# Bir\n")?; v.create_now("gorevler/iki.md", "# İki\n") }); r.unwrap(); let files = [d.join("kasa/gorevler/bir.md"), d.join("kasa/gorevler/iki.md")];

@@ -80,7 +80,8 @@ impl super::Shell {
 pub struct TrayMenu { state: Value, core: Core, focus: FocusHandle, _blur: Subscription }
 impl TrayMenu {
     fn height(v: &Value) -> f32 { let recent = v["recent"].as_array().map_or(0, Vec::len) as f32; 20. + 14. + 36. + 20. * if v["attention"].as_u64().unwrap_or(0) > 0 { 3. } else { 2. } + 8. + 9. * 2. + 32. * 4. + if recent > 0. { 9. + 26. + 32. * recent } else { 0. } }
-    fn new(state: Value, core: Core, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(state: Value, core: Core, window: &mut Window, cx: &mut Context<Self>) -> Self { let core = core.at(0); // it stays while projects change
+       
         let focus = cx.focus_handle(); focus.focus(window, cx); let born = Instant::now();
         let _blur = cx.observe_window_activation(window, move |s: &mut Self, w, _| if !w.is_window_active() && born.elapsed() > Duration::from_millis(300) { s.act("hide", Value::Null); });
         Self { state, core, focus, _blur }
@@ -143,7 +144,8 @@ fn bars(id: &'static str, ear: Arc<Mutex<Ear>>, w: f32, h: f32) -> impl IntoElem
 #[derive(PartialEq)] enum Pill { Hearing, Writing, Done, Bad(&'static str) }
 pub struct Recorder { core: Core, state: Pill, ear: Option<Arc<Mutex<Ear>>>, go: Rc<Cell<Go>>, leaving: bool }
 impl Recorder {
-    fn new(core: Core, cx: &mut Context<Self>) -> Self {
+    fn new(core: Core, cx: &mut Context<Self>) -> Self { let core = core.at(0); // it stays while projects change
+       
         let go = Rc::new(Cell::new(Go::On));
         listen(core.clone(), go.clone(), cx, |s: &mut Self, said, cx| { match said {
             Said::Ready(e) => s.ear = Some(e), Said::Words(_, all) => say(&s.core, "overlay:live", json!([all])),
@@ -180,7 +182,8 @@ const STRIP: (f32, f32) = (640., 340.); const SENTENCE: Duration = Duration::fro
 pub struct Strip { core: Core, heard: String, line: String, busy: bool, queued: u32, ear: Option<Arc<Mutex<Ear>>>, bubble: Option<(u64, String, Tone)>, seq: u64, leaving: bool, hold: bool, key: String, aloud: bool, go: Rc<Cell<Go>>, _over: Task<()> }
 impl Drop for Strip { fn drop(&mut self) { self.go.set(Go::Cancel); } }
 impl Strip {
-    fn new(core: Core, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(core: Core, window: &mut Window, cx: &mut Context<Self>) -> Self { let core = core.at(0); // it stays while projects change
+       
         // Clicks go through to the app below, except on the pill and the bubble.
         #[cfg(windows)] let h = hwnd(window).map(|h| h.0 as isize);
         #[cfg(target_os = "macos")] let h = match HasWindowHandle::window_handle(window).ok().map(|h| h.as_raw()) { Some(RawWindowHandle::AppKit(h)) => Some(h.ns_view.as_ptr() as isize), _ => None };

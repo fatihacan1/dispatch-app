@@ -140,14 +140,44 @@ impl Supa {
 }
 
 enum Out { Send(String), Close }
+/// How long to wait before try `n`: 2, 4, 8, 16, then every 30 seconds.
+fn pause(n: u32) -> Duration { Duration::from_secs((2u64 << n.min(4)).min(30)) }
+/// `tick` is when the loop ran last (it runs all the time while the computer is awake), `heard` when the other end said something.
+fn quiet(now: i64, tick: i64, heard: i64) -> bool { now - tick > 20_000 || now - heard > 65_000 }
 struct Chan { key: Vec<u8>, topic: String, decoder: wire::Decoder, seen: HashMap<String, i64>, joined: bool, last_seen: i64 }
 struct Pairing { device: String, key: String, expires_at: String, link: String, qr: String, started: Instant }
 #[derive(Default)]
-struct MSt { config: Value, state: String, error: String, schema_ok: bool, chans: HashMap<String, Chan>, pairing: Option<Pairing>, out: Option<mpsc::Sender<Out>>, refs: u64, era: u64, pending: HashMap<String, Arc<Mutex<Option<Lazy>>>> }
+struct MSt { config: Value, state: String, error: String, schema_ok: bool, chans: HashMap<String, Chan>, pairing: Option<Pairing>, out: Option<mpsc::Sender<Out>>, refs: u64, era: u64, tries: u64, pending: HashMap<String, Arc<Mutex<Option<Lazy>>>> }
 pub type Call = dyn Fn(&str, Value) -> Result<Value> + Send + Sync;
 enum Lazy { Value(Value), Api(String, Value) }
 
 pub struct Mobile { me: Weak<Mobile>, dir: PathBuf, file: PathBuf, st: Mutex<MSt>, supa: Mutex<Option<Arc<Supa>>>, call: Box<Call>, listeners: Mutex<Vec<Arc<dyn Fn(Value) + Send + Sync>>>, pub push: Push, pushed: Mutex<HashMap<String, Vec<String>>> }
+/// What a waiting agent asks, as a heading and a line below it.
+fn question_words(q: &Value) -> (String, String) {
+    let first = &q["questions"][0]; let pick = |l: &[&Value]| l.iter().map(|x| js::trim(&s(x)).to_string()).find(|x| !x.is_empty());
+    let title = pick(&[&first["question"], &q["question"], &q["title"], &q["message"], &q["text"]]).unwrap_or_else(|| "Waiting for an answer".into());
+    let text = pick(&[&q["code"], &q["about"], &q["message"], &q["note"], &first["header"]]).filter(|t| *t != title).unwrap_or_default(); (js::cut(&title, 400), js::cut(&text, 600))
+}
+/// The questions with their choices, the same shape for Claude's questions and for a menu in a terminal.
+fn question_choices(q: &Value) -> Vec<Value> {
+    if q["kind"] == "menu" { let l: Vec<Value> = q["options"].as_array().into_iter().flatten().map(|o| json!({ "label": s(o) })).collect(); return if l.is_empty() { vec![] } else { vec![json!({ "question": "", "multi": false, "free": false, "options": l })] } }
+    q["questions"].as_array().into_iter().flatten().filter(|x| x["options"].is_array()).map(|x| json!({ "question": s(&x["question"]), "multi": js::truthy(&x["multiSelect"]), "free": true, "options": x["options"] })).collect()
+}
+/// The phone's answer as the desktop takes it. `picked` is one { picks, other } per question; phones from before that send only yes, always or no.
+fn phone_answer(q: &Value, word: &str, picked: &Value) -> Result<Value> {
+    if !q.is_object() { bail!("This was answered already.") }
+    if q["kind"] == "plugin" { return Ok(json!({ "action": if word == "no" { "decline" } else { "accept" } })) }
+    let labels = |o: &Value| -> Vec<String> { o.as_array().into_iter().flatten().map(|x| if x.is_string() { s(x) } else { s(&x["label"]) }).collect() };
+    let by_word = |l: &[String]| { let low: Vec<String> = l.iter().map(|x| x.to_lowercase()).collect(); let lasting = |x: &String| x.contains("always") || x.contains("don't ask again") || x.contains("don’t ask again");
+        match word { "always" => low.iter().position(lasting), "no" => low.iter().position(|x| x.starts_with("no") || x.starts_with("deny") || x.starts_with("cancel")), _ => low.iter().position(|x| x.starts_with("yes") && !lasting(x)) } };
+    if q["kind"] == "menu" {
+        let l = labels(&q["options"]); let at = if picked.is_array() { picked[0]["picks"][0].as_u64().map(|i| i as usize) } else { by_word(&l) };
+        return Ok(json!({ "label": at.and_then(|i| l.get(i)).ok_or_else(|| anyhow!("Pick one of the choices."))? }))
+    }
+    if picked.is_array() { return Ok(picked.clone()) }
+    q["questions"].as_array().into_iter().flatten().map(|x| Ok(json!({ "picks": [by_word(&labels(&x["options"])).ok_or_else(|| anyhow!("This question has its own choices. Update Dispatch on the phone, or answer on the computer."))?] }))).collect::<Result<Vec<_>>>().map(Value::from)
+}
+
 impl Mobile {
     pub fn new(dir: &Path, call: Box<Call>) -> Arc<Self> {
         let file = dir.join("mobile.json"); let config = js::read_json(&file).filter(Value::is_object).unwrap_or_else(|| json!({}));
@@ -164,13 +194,38 @@ impl Mobile {
     }
     fn supa(&self) -> Option<Arc<Supa>> { self.supa.lock().unwrap().clone() }
     fn auth(&self) -> Option<(String, String, String)> { let sp = self.supa()?; let t = sp.token().ok()?; Some((sp.url.clone(), t, sp.key.clone())) }
-    fn machine_name() -> String { std::env::var("COMPUTERNAME").ok().filter(|x| !x.is_empty()).unwrap_or_else(|| "Dispatch".into()) }
+    fn machine_name() -> String {
+        static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        NAME.get_or_init(|| {
+            // The Mac keeps the name the user gave it in its settings.
+            #[cfg(target_os = "macos")] if let Some(n) = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|n| !n.is_empty()) { return n }
+            std::env::var("COMPUTERNAME").ok().filter(|x| !x.is_empty()).unwrap_or_else(|| "Dispatch".into())
+        }).clone()
+    }
 
     pub fn connect(&self) -> Value {
         let c = self.st.lock().unwrap().config.clone(); if !js::truthy(&c["url"]) || !js::truthy(&c["key"]) { self.set_state(Some("off"), Some("")); return self.status() }
         self.set_state(Some("connecting"), Some(""));
-        if let Err(e) = self.connect_once(&c) { self.set_state(Some("error"), Some(&e.to_string())); }
+        if let Err(e) = self.connect_once(&c) { self.set_state(Some("error"), Some(&e.to_string())); self.keep_trying(); }
         self.status()
+    }
+    /// No network yet, as right after the computer starts: tried again by itself, a little later each time.
+    fn keep_trying(&self) {
+        let run = { let mut st = self.st.lock().unwrap(); st.tries += 1; st.tries }; let me = self.me.clone();
+        std::thread::spawn(move || { for n in 0.. {
+            std::thread::sleep(pause(n)); let Some(m) = me.upgrade() else { return };
+            let c = { let st = m.st.lock().unwrap(); if st.tries != run || st.state != "error" { return } st.config.clone() };
+            match m.connect_once(&c) { Ok(()) => return, Err(e) => m.set_state(Some("error"), Some(&e.to_string())) }
+        } });
+    }
+    /// The line to the phones broke: opened again as long as it takes, however long the network is away.
+    fn reopen(&self, era: u64) {
+        { let mut st = self.st.lock().unwrap(); if st.era != era { return } for c in st.chans.values_mut() { c.joined = false; } } self.set_state(Some("connecting"), None); let me = self.me.clone();
+        std::thread::spawn(move || { for n in 0.. {
+            std::thread::sleep(pause(n)); let Some(m) = me.upgrade() else { return }; if m.st.lock().unwrap().era != era { return } let Some(sp) = m.supa() else { return };
+            if let Err(e) = m.open_socket(&sp) { eprintln!("mobile line is still down: {e}"); continue }
+            let ids: Vec<String> = m.st.lock().unwrap().chans.keys().cloned().collect(); for id in ids { m.send_join(&id); } m.set_state(Some("online"), Some("")); return
+        } });
     }
     fn connect_once(&self, c: &Value) -> Result<()> {
         let sp = Arc::new(Supa { url: s(&c["url"]), key: s(&c["key"]), session_file: self.dir.join("mobile-session.json"), session: Mutex::new(Value::Null) });
@@ -205,17 +260,19 @@ impl Mobile {
         let (tx, rx) = mpsc::channel::<Out>(); let era = { let mut st = self.st.lock().unwrap(); if let Some(o) = st.out.take() { let _ = o.send(Out::Close); } st.out = Some(tx); st.era += 1; for c in st.chans.values_mut() { c.joined = false; } st.era };
         let me = self.me.clone();
         std::thread::spawn(move || {
-            let (mut beat, mut token_at) = (Instant::now(), Instant::now());
+            let (mut beat, mut token_at) = (Instant::now(), Instant::now()); let (mut heard, mut tick) = (js::now(), js::now());
             loop {
                 while let Ok(o) = rx.try_recv() { match o { Out::Send(t) => { if sock.send(tungstenite::Message::Text(t.into())).is_err() { break } } Out::Close => { let _ = sock.close(None); return } } }
                 let Some(m) = me.upgrade() else { return };
+                // A line that died quietly gives no error for many minutes: the computer slept, or every heartbeat stays without an answer.
+                let now = js::now(); if quiet(now, tick, heard) { let _ = sock.close(None); m.reopen(era); return } tick = now;
                 if beat.elapsed() > Duration::from_secs(25) { beat = Instant::now(); let r = m.next_ref(); let _ = sock.send(tungstenite::Message::Text(json!({ "topic": "phoenix", "event": "heartbeat", "payload": {}, "ref": r }).to_string().into())); }
                 if token_at.elapsed() > Duration::from_secs(600) { token_at = Instant::now(); if let Some(sp) = m.supa() && let Ok(t) = sp.token() { let topics: Vec<String> = m.st.lock().unwrap().chans.values().map(|c| c.topic.clone()).collect(); for tp in topics { let _ = sock.send(tungstenite::Message::Text(json!({ "topic": format!("realtime:{tp}"), "event": "access_token", "payload": { "access_token": t }, "ref": m.next_ref() }).to_string().into())); } } }
                 match sock.read() {
-                    Ok(tungstenite::Message::Text(t)) => { if let Ok(v) = serde_json::from_str::<Value>(&t) { let m2 = m.clone(); std::thread::spawn(move || m2.on_socket(v)); } }
+                    Ok(tungstenite::Message::Text(t)) => { heard = js::now(); if let Ok(v) = serde_json::from_str::<Value>(&t) { let m2 = m.clone(); std::thread::spawn(move || m2.on_socket(v)); } }
                     Ok(_) => {}
                     Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-                    Err(_) => { if m.st.lock().unwrap().era == era { let me2 = m.me.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(5)); if let Some(m) = me2.upgrade() && m.st.lock().unwrap().era == era && let Some(sp) = m.supa() && m.open_socket(&sp).is_ok() { let ids: Vec<String> = m.st.lock().unwrap().chans.keys().cloned().collect(); for id in ids { m.send_join(&id); } m.set_state(None, None); } }); } return }
+                    Err(_) => { m.reopen(era); return }
                 }
             }
         });
@@ -276,7 +333,7 @@ impl Mobile {
     fn push_for(&self, project_id: &str, channel: &str, value: &Value) {
         let b = js::basename(project_id); let project = if b.is_empty() { "Dispatch".to_string() } else { b }; let data = json!({ "projectId": project_id }); let live = |d: &str| self.live(d);
         let with = |screen: &str| { let mut d = data.clone(); d["screen"] = json!(screen); d };
-        let approvals = || self.api("approvals:list", &json!([]), "").ok().and_then(|l| l.as_array().map(|a| a.len()));
+        let approvals = || self.api("approvals:list", &json!(["all"]), "").ok().and_then(|l| l.as_array().map(|a| a.len()));
         let text = s(&value["text"]);
         if channel == "message" && value["from"] == "boss" && value["to"] == "you" {
             let kind = if regex::Regex::new(r"(?i)(done|complete[d]?|finished|shipped)").unwrap().is_match(&js::cut(&text, 200)) { "done" } else { "boss" };
@@ -338,12 +395,12 @@ impl Mobile {
         if !same { self.stop(); self.st.lock().unwrap().config = json!({ "url": url, "key": key }); let _ = std::fs::remove_file(self.dir.join("mobile-session.json")); } else { self.st.lock().unwrap().config["key"] = json!(key); }
         self.save(); Ok(self.connect())
     }
-    pub fn stop(&self) { let mut st = self.st.lock().unwrap(); st.pairing = None; st.chans.clear(); st.era += 1; if let Some(o) = st.out.take() { let _ = o.send(Out::Close); } drop(st); *self.supa.lock().unwrap() = None; }
+    pub fn stop(&self) { let mut st = self.st.lock().unwrap(); st.pairing = None; st.chans.clear(); st.era += 1; st.tries += 1; if let Some(o) = st.out.take() { let _ = o.send(Out::Close); } drop(st); *self.supa.lock().unwrap() = None; }
     pub fn forget(&self) -> Value { self.stop(); self.st.lock().unwrap().config = json!({}); self.save(); let _ = std::fs::remove_file(self.dir.join("mobile-session.json")); self.st.lock().unwrap().schema_ok = false; self.set_state(Some("off"), Some("")); self.status() }
 
     // ── The API a phone may call (protocol.json), each mapped onto the desktop's own channels ──
     fn tab_id(&self, project: &Value) -> Option<u64> { let p = s(project); if p.is_empty() { return None } (self.call)("tabs:list", json!([])).ok()?["tabs"].as_array()?.iter().find(|t| s(&t["path"]) == p)?["id"].as_u64() }
-    fn on(&self, project: &Value, ch: &str, args: Value) -> Result<Value> { match self.tab_id(project) { Some(id) => (self.call)(&format!("tab:{id}|{ch}"), args), None => (self.call)(ch, args) } }
+    fn on(&self, project: &Value, ch: &str, args: Value) -> Result<Value> { match self.tab_id(project) { Some(id) => (self.call)(&format!("tab:{id}|{ch}"), args), None if s(project).is_empty() || s(project).starts_with("/Users/demo/") => (self.call)(ch, args), None => bail!("This project is not open on the computer.") } }
     fn map_tabs(raw: &Value) -> Value {
         let list: Vec<&Value> = raw["tabs"].as_array().into_iter().flatten().filter(|t| js::truthy(&t["path"])).collect();
         json!({ "open": list.iter().map(|t| { let p = s(&t["path"]); json!({ "path": p, "name": if js::truthy(&t["name"]) { s(&t["name"]) } else { p.split(['\\', '/']).next_back().filter(|x| !x.is_empty()).unwrap_or("project").to_string() }, "agentsWorking": t["working"].as_i64().unwrap_or(0) }) }).collect::<Vec<_>>(),
@@ -374,10 +431,16 @@ impl Mobile {
             if js::truthy(&t["effort"]) { o["effort"] = t["effort"].clone(); } if js::truthy(&t["permission"]) { o["permission"] = t["permission"].clone(); }
             o["status"] = json!(if js::truthy(&a["stopped"]) { "idle" } else if st == Some("attention") { "waiting" } else if st == Some("working") { "working" } else { "idle" }); o["elapsed"] = json!("live"); o["task"] = json!(str_or(&t["description"], "")); o["terminalTail"] = json!([]); o }).collect::<Vec<_>>().into())
     }
+    /// Every open project's, each with the project to answer in.
+    fn all_approvals(&self) -> Value {
+        let tabs = (self.call)("tabs:list", json!([])).map(|t| Self::map_tabs(&t)["open"].clone()).unwrap_or_default(); let mut out = vec![];
+        for t in tabs.as_array().into_iter().flatten() { for mut x in self.approvals(&t["path"]).as_array().cloned().unwrap_or_default() { x["projectId"] = t["path"].clone(); x["project"] = t["name"].clone(); out.push(x); } }
+        if tabs.as_array().is_none_or(Vec::is_empty) { return self.approvals(&Value::Null) } out.into()
+    }
     fn approvals(&self, p: &Value) -> Value {
         let q = self.on(p, "questions:list", json!([])).unwrap_or(json!({})); let att = self.on(p, "attention:list", json!([])).unwrap_or(json!({})); let mut out = vec![];
-        for (name, question) in q.as_object().into_iter().flatten() { out.push(json!({ "id": format!("q:{name}"), "agentName": name, "command": "question", "reason": ([s(&question["questions"][0]["question"]), s(&question["text"])].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| "Waiting for an answer".into())), "dangerous": false, "createdAt": "now" })); }
-        for (name, reason) in att.as_object().into_iter().flatten() { if q[name].is_null() { let r = js::lit(Some(reason)); out.push(json!({ "id": format!("att:{name}"), "agentName": name, "command": r, "reason": r, "dangerous": false, "createdAt": "now" })); } }
+        for (name, question) in q.as_object().into_iter().flatten() { let (title, text) = question_words(question); let mut o = json!({ "id": format!("q:{name}"), "agentName": name, "command": title, "reason": text, "dangerous": false, "createdAt": if question["at"].is_null() { "now".to_string() } else { Self::ago(&question["at"]) } }); let ask = question_choices(question); if !ask.is_empty() { o["ask"] = json!(ask); } out.push(o); }
+        for (name, reason) in att.as_object().into_iter().flatten() { if q[name].is_null() { let r = js::lit(Some(reason)); out.push(json!({ "id": format!("att:{name}"), "agentName": name, "command": r, "reason": "Look at its terminal on the computer.", "answerable": false, "dangerous": false, "createdAt": "" })); } }
         out.into()
     }
     fn api(&self, ch: &str, args: &Value, device: &str) -> Result<Value> {
@@ -405,8 +468,9 @@ impl Mobile {
             "overview:tasks" => self.on(&a(1), "tasks:list", json!([]))?.as_array().into_iter().flatten().enumerate().map(|(i, t)| { let owner = [&t["owner"], &t["agent"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_else(|| "boss".into()); let st = s(&t["status"]); json!({ "id": str_or(&t["id"], &format!("t-{i}")), "title": ([&t["subject"], &t["title"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_else(|| "Task".into())), "agentId": owner, "agentName": owner, "status": if st == "done" || st == "completed" { "done" } else if st == "waiting" || st == "blocked" { "waiting" } else { "working" }, "age": if js::truthy(&t["updatedAt"]) { Self::ago(&t["updatedAt"]) } else { "now".into() } }) }).collect::<Vec<_>>().into(),
             "overview:messages" => { let l = self.on(&a(1), "chat:recent", json!([200]))?.as_array().cloned().unwrap_or_default(); l[l.len().saturating_sub(50)..].iter().rev().map(|m| json!({ "id": s(&m["id"]), "from": s(&m["from"]), "to": s(&m["to"]), "time": Self::hhmm(&m["time"]), "text": s(&m["text"]) })).collect::<Vec<_>>().into() }
             "overview:agentActivity" => self.activity(&s(&a(0)), &a(1), &a(2), &a(3))?,
-            "approvals:list" => self.approvals(&Value::Null),
-            "approvals:resolve" => { let id = js::lit(Some(&a(0))); let Some(name) = id.strip_prefix("q:") else { bail!("Only questions can be answered from the phone") }; self.on(&a(2), "question:answer", json!([name, { "label": if a(1) == "no" { "No" } else { "Yes" } }]))?; self.approvals(&a(2)) }
+            // Phones from before ask without a word and answer in the project in front, so they see only that one.
+            "approvals:list" => if a(0) == "all" { self.all_approvals() } else { self.approvals(&Value::Null) },
+            "approvals:resolve" => { let id = js::lit(Some(&a(0))); let Some(name) = id.strip_prefix("q:") else { bail!("Only questions can be answered from the phone") }; let open = self.on(&a(2), "questions:list", json!([]))?; let answer = phone_answer(&open[name], &s(&a(1)), &a(3))?; self.on(&a(2), "question:answer", json!([name, answer]))?; if args[3].is_null() && args.as_array().is_some_and(|l| l.len() < 4) { self.approvals(&a(2)) } else { self.all_approvals() } }
             "providers:list" => { let list = call("providers:list", json!([]))?; let usage = call("usage:get", json!([])).unwrap_or(json!({})); let mut by: HashMap<String, Vec<Value>> = HashMap::new(); for u in usage.as_object().into_iter().flatten().map(|(_, u)| u) { if js::truthy(&u["provider"]) { by.entry(s(&u["provider"])).or_default().push(json!({ "plan": u["plan"], "updatedAt": s(&u["updatedAt"]), "windows": if u["windows"].is_array() { u["windows"].clone() } else { json!([]) } })); } }
                 list.as_array().into_iter().flatten().map(|p| { let id = s(&p["id"]); let svg = super::engine_browser::provider_svg(&id); json!({ "id": id, "icon": if svg.is_empty() { Value::Null } else { json!(svg) }, "iconUri": Self::svg_uri(&svg), "models": call("providers:models", json!([id])).ok().filter(|m| m.is_array()).unwrap_or(json!([])), "usage": by.get(&id).cloned().unwrap_or_default() }) }).collect::<Vec<_>>().into() }
             "servers:list" => { let list = call("servers:list", json!([]))?; let vpns = call("vpns:list", json!([])).unwrap_or(json!([])); let by: HashMap<String, Value> = vpns.as_array().into_iter().flatten().map(|v| (s(&v["id"]), v.clone())).collect();
@@ -416,7 +480,7 @@ impl Mobile {
             "outputs:list" => Self::map_outputs(&call("outputs:list", json!([]))?).into(),
             "outputs:media" => { let id = js::lit(Some(&a(0))); let Some(item) = Self::map_outputs(&call("outputs:list", json!([]))?).into_iter().find(|o| s(&o["id"]) == id) else { return Ok(Value::Null) }; if item["kind"] != "image" { return Ok(Value::Null) }
                 let f = s(&item["assetKey"]); match std::fs::metadata(&f) { Ok(m) if m.is_file() && m.len() <= 40 * 1024 * 1024 => {} _ => return Ok(Value::Null) }
-                let Ok(img) = image::open(&f) else { return Ok(Value::Null) }; let img = if img.width() > 1600 { img.resize(1600, u32::MAX, image::imageops::FilterType::Triangle) } else { img }; let mut out = std::io::Cursor::new(vec![]); let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&img.to_rgb8()); use base64::Engine as _; json!(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref()))) }
+                let Ok(img) = image::open(&f) else { return Ok(Value::Null) }; let most = a(1).as_u64().map_or(1600, |w| w.clamp(64, 1600) as u32); let img = if img.width() > most { img.resize(most, u32::MAX, image::imageops::FilterType::Triangle) } else { img }; let mut out = std::io::Cursor::new(vec![]); let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&img.to_rgb8()); use base64::Engine as _; json!(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref()))) }
             "brain:skills" => { let r = call("skills:list", json!([]))?; if r.is_array() { r } else if r["skills"].is_array() { r["skills"].clone() } else { json!([]) } }
             "brain:templates" => { let r = call("templates:list", json!([]))?; let l = if r.is_array() { r } else { r["items"].clone() }; l.as_array().into_iter().flatten().map(|t| { let mut o = json!({ "name": s(&t["name"]), "provider": s(&t["provider"]), "scope": str_or(&t["scope"], "project") }); if js::truthy(&t["model"]) { o["model"] = t["model"].clone(); } if js::truthy(&t["description"]) { o["description"] = t["description"].clone(); } o }).collect::<Vec<_>>().into() }
             "brain:memory" => { let r = call("memory:get", json!([]))?; r["scopes"].as_object().into_iter().flatten().flat_map(|(_, sc)| sc["entities"].as_array().cloned().unwrap_or_default()).map(|e| json!({ "name": s(&e["name"]), "entityType": s(&e["entityType"]), "observations": e["observations"].as_array().into_iter().flatten().map(|o| if o.is_string() { o.clone() } else { json!(s(&o["text"])) }).collect::<Vec<_>>() })).collect::<Vec<_>>().into() }
@@ -476,4 +540,22 @@ fn a_phone_switches_the_provider_of_the_boss() {
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
     assert_eq!(PROTOCOL["api"], 3); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+}
+
+#[test]
+fn a_dead_line_to_the_phones_is_noticed() {
+    assert!(!quiet(100_000, 99_800, 75_000)); assert!(!quiet(100_000, 99_800, 40_000)); // one heartbeat may be late
+    assert!(quiet(100_000, 99_800, 30_000)); assert!(quiet(100_000, 60_000, 60_000)); // two without an answer; the computer slept
+    assert_eq!([0, 1, 2, 3, 4, 50].map(|n| pause(n).as_secs()), [2, 4, 8, 16, 30, 30]);
+}
+
+#[test]
+fn a_phone_answers_what_was_asked() {
+    let claude = json!({ "questions": [{ "question": "Which one?", "multiSelect": false, "options": [{ "label": "Red" }, { "label": "Blue" }] }] });
+    let given = json!([{ "picks": [1] }]); assert_eq!(phone_answer(&claude, "yes", &given).unwrap(), given); assert!(phone_answer(&claude, "yes", &Value::Null).is_err()); assert_eq!(question_choices(&claude)[0]["options"][1]["label"], "Blue");
+    let menu = json!({ "kind": "menu", "question": "Do you want to proceed?", "code": "npm test", "options": ["Yes", "Yes, and don't ask again for npm", "No, and tell Claude what to do"] });
+    assert_eq!(question_words(&menu), ("Do you want to proceed?".into(), "npm test".into()));
+    for (word, at) in [("yes", 0), ("always", 1), ("no", 2)] { assert_eq!(phone_answer(&menu, word, &Value::Null).unwrap()["label"], menu["options"][at]); }
+    assert_eq!(phone_answer(&menu, "yes", &json!([{ "picks": [2] }])).unwrap()["label"], menu["options"][2]); assert!(phone_answer(&menu, "yes", &json!([{ "picks": [9] }])).is_err());
+    assert_eq!(phone_answer(&json!({ "kind": "plugin" }), "no", &Value::Null).unwrap()["action"], "decline"); assert!(phone_answer(&Value::Null, "yes", &Value::Null).is_err());
 }

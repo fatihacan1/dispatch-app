@@ -41,10 +41,30 @@ pub fn set(percent: u32) {
         let mut c = RECT::default(); if GetClientRect(w, &mut c).is_ok() { let kind = if IsZoomed(w).as_bool() { SIZE_MAXIMIZED } else { SIZE_RESTORED }; SendMessageW(w, WM_SIZE, Some(WPARAM(kind as usize)), Some(LPARAM((c.right | c.bottom << 16) as isize))); } } });
 }
 
-/// On the mac gpui's window has no density of its own to change: the zoom applies to the pages (web views) only.
-#[cfg(not(windows))]
-pub fn begin(window: &mut Window, percent: u32) { NOW.store(percent, Relaxed); let _ = window; }
-#[cfg(not(windows))]
+/// On the Mac the copy of gpui's window in vendor/ knows the zoom (see its zoom.rs).
+#[cfg(target_os = "macos")]
+pub fn begin(window: &mut Window, percent: u32) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(h) = HasWindowHandle::window_handle(window) else { return }; let RawWindowHandle::AppKit(h) = h.as_raw() else { return }; BOX.store(h.ns_view.as_ptr() as isize, Relaxed);
+    if percent != 100 { NOW.store(percent, Relaxed); window.on_next_frame(move |_, _| set(percent)); }
+}
+#[cfg(target_os = "macos")]
+pub fn set(percent: u32) {
+    NOW.store(percent, Relaxed); let view = BOX.load(Relaxed); if view == 0 { return }
+    // A step of its own on the main thread, never inside one of the app's. The window lives as long as the app.
+    crate::shell::main_thread(move || unsafe { gpui_platform_macos::set_window_zoom(view as *mut _, percent) });
+}
+/// The three buttons of the Mac window keep their size; they stay in the middle of the bar, whose height follows the zoom.
+#[cfg(target_os = "macos")]
+pub fn lights(window: &Window) {
+    static AT: AtomicU32 = AtomicU32::new(100);
+    let z = now(); if AT.swap(z, Relaxed) != z { window.on_next_frame(move |w, _| w.set_traffic_light_position(point(px(18.), px(28. * z as f32 / 100. - 7.)))); }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn lights(_: &Window) {}
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn begin(_: &mut Window, percent: u32) { NOW.store(percent, Relaxed); }
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn set(percent: u32) { NOW.store(percent, Relaxed); }
 #[cfg(test)]
 mod tests {

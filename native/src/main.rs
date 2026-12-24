@@ -26,6 +26,7 @@ fn main() {
         cx.on_action(|_: &ui::Quit, cx| cx.quit()); cx.on_app_quit(|_| { desk::close(); async {} }).detach(); cx.on_window_closed(|cx, _| if cx.windows().is_empty() { cx.quit() }).detach();
         // Tests open the window off screen and leave the keyboard with whatever the user is doing.
         let quiet = std::env::var_os("DISPATCH_NATIVE_QUIET").is_some();
+        #[cfg(target_os = "macos")] shell::stay_awake(cx);
         let options = WindowOptions { focus: !quiet, show: !(quiet && cfg!(windows)), window_bounds: if quiet { Some(WindowBounds::Windowed(Bounds::new(point(px(-4000.), px(100.)), size(px(1440.), px(900.))))) } else { Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)) }, window_min_size: Some(size(px(900.), px(600.))), titlebar: Some(TitlebarOptions { title: Some("Dispatch".into()), appears_transparent: true, traffic_light_position: Some(point(px(18.), px(21.)))}), ..Default::default() };
         gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(move |_, _| { let ms = start.elapsed().as_millis(); let _ = std::fs::write(core::own_files().join("first-frame-ms"), ms.to_string()); });
