@@ -231,27 +231,43 @@ fn inside(x: f32, y: f32, s: f32, w: f32, h: f32, r: f32) -> bool {
     ok(x, y) && ok(x + s, y) && ok(x, y + s) && ok(x + s, y + s)
 }
 
-/// The colour snake that runs round the message box while an agent works.
+/// The colour snake that runs round the message box while an agent works. Every piece shows a part of one rounded frame, so its corners are
+/// as smooth as those of the box; dots put along the edge made steps there on a screen with one pixel per point.
 pub fn snake(owner: &'static str, free: bool, radius: f32, since: std::time::Instant) -> AnyElement {
     mover(owner, "snake", free, move |b, _, _, shown, window, _| {
         let (w, h, time) = (f32::from(b.size.width), f32::from(b.size.height), since.elapsed().as_secs_f32()); let r = radius.min(w / 2.).min(h / 2.); let perim = 2. * (w - 2. * r + h - 2. * r) + std::f32::consts::TAU * r; if perim <= 1. { return }
-        let long = (perim * 0.24).clamp(140f32.min(perim * 0.42), perim * 0.42); let head = time * 225.; let hue = time * 0.6; let n = (long / 1.5) as usize; let fade = (time * 3.).min(1.) * shown;
-        for i in 0..n { let u = i as f32 / n as f32; let (x, y) = on_edge(head - long + u * long, w, h, r); let a = (u * 2. + hue) * std::f32::consts::TAU; let c = |k: f32| (135. + 120. * (a + std::f32::consts::TAU * k / 3.).sin()) / 255.;
-            window.paint_quad(fill(Bounds::new(point(b.origin.x + px(x - 0.75), b.origin.y + px(y - 0.75)), size(px(1.6), px(1.6))), Rgba { r: c(0.), g: c(1.), b: c(2.), a: u.powf(0.75) * 0.95 * fade })); }
+        let long = (perim * 0.24).clamp(140f32.min(perim * 0.42), perim * 0.42); let tail = time * 225. - long; let hue = time * 0.6; let fade = (time * 3.).min(1.) * shown;
+        for (x, y, cw, ch, s) in edge(w, h, r) {
+            let u = (s - tail).rem_euclid(perim) / long; if u >= 1. { continue } let a = (u * 2. + hue) * std::f32::consts::TAU; let c = |k: f32| (135. + 120. * (a + std::f32::consts::TAU * k / 3.).sin()) / 255.;
+            let color = Rgba { r: c(0.), g: c(1.), b: c(2.), a: u.powf(0.75) * 0.95 * fade }; let part = Bounds::new(point(b.origin.x + px(x), b.origin.y + px(y)), size(px(cw), px(ch)));
+            window.with_content_mask(Some(ContentMask { bounds: part }), |window| window.paint_quad(quad(b, px(r), transparent_black(), px(1.5), color, BorderStyle::Solid)));
+        }
     })
 }
-/// A point `s` along the edge of a rounded box, clockwise from its top left.
-fn on_edge(s: f32, w: f32, h: f32, r: f32) -> (f32, f32) {
-    use std::f32::consts::{FRAC_PI_2, PI, TAU}; let (w1, h1) = (w - 1., h - 1.); let (top, side, arc) = ((w1 - 2. * r).max(0.), (h1 - 2. * r).max(0.), FRAC_PI_2 * r); let mut d = s.rem_euclid(2. * (top + side) + TAU * r);
-    let bend = |cx: f32, cy: f32, from: f32, d: f32| { let a = from + d / r.max(0.01); (cx + a.cos() * r, cy + a.sin() * r) }; let (l, t, rt, bt) = (0.5, 0.5, 0.5 + w1, 0.5 + h1);
-    if d < top { return (l + r + d, t) } d -= top; if d < arc { return bend(rt - r, t + r, -FRAC_PI_2, d) } d -= arc; if d < side { return (rt, t + r + d) } d -= side; if d < arc { return bend(rt - r, bt - r, 0., d) } d -= arc;
-    if d < top { return (rt - r - d, bt) } d -= top; if d < arc { return bend(l + r, bt - r, FRAC_PI_2, d) } d -= arc; if d < side { return (l, bt - r - d) } bend(l + r, t + r, PI, d - side)
+/// The frame of a rounded box in pieces that do not lie on each other: x, y, width, height and how far along the edge each is, clockwise
+/// from where the top begins to be straight. In a corner they are one point wide, columns where it runs flat and rows where it runs steep.
+fn edge(w: f32, h: f32, r: f32) -> Vec<(f32, f32, f32, f32, f32)> {
+    use std::f32::consts::FRAC_PI_2; let (top, side, arc, thick, step) = ((w - 2. * r).max(0.), (h - 2. * r).max(0.), FRAC_PI_2 * r, 3f32.min(r.max(1.)), 3.); let mut out = vec![];
+    let cuts = |to: f32, step: f32| (0..(to / step).ceil() as usize).map(move |i| { let a = i as f32 * step; (a, step.min(to - a)) });
+    for (d, l) in cuts(top, step) { out.push((r + d, 0., l, thick, d + l / 2.)); out.push((w - r - d - l, h - thick, l, thick, top + arc + side + arc + d + l / 2.)); }
+    for (d, l) in cuts(side, step) { out.push((w - thick, r + d, thick, l, top + arc + d + l / 2.)); out.push((0., h - r - d - l, thick, l, 2. * (top + arc) + side + arc + d + l / 2.)); }
+    // Seen from the middle of a corner's circle, outwards: x and y both grow. `flat` is where the edge turns from flat to steep.
+    let flat = (r * std::f32::consts::FRAC_1_SQRT_2).round(); let mut cells = vec![];
+    for (d, l) in cuts(flat, 1.) { let m = d + l / 2.; cells.push((d, 0., l, r, (m / r).min(1.).acos())); }
+    for (d, l) in cuts((r * r - flat * flat).max(0.).sqrt().ceil(), 1.) { let m = d + l / 2.; cells.push((flat, d, r - flat, l, (m / r).min(1.).asin())); }
+    for (x, y, cw, ch, a) in cells { let (from_top, from_side) = (r * (FRAC_PI_2 - a), r * a); let (right, left, low, high) = (w - r + x, r - x - cw, h - r + y, r - y - ch);
+        out.push((right, high, cw, ch, top + from_top)); out.push((right, low, cw, ch, top + arc + side + from_side)); out.push((left, low, cw, ch, 2. * top + 2. * arc + side + from_top)); out.push((left, high, cw, ch, 2. * (top + side) + 3. * arc + from_side)); }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[::core::prelude::v1::test] fn the_snake_stays_on_the_edge() { for i in 0..900 { let (x, y) = on_edge(i as f32 * 3.7 - 500., 800., 110., 22.); assert!((0.0..=800.).contains(&x) && (0.0..=110.).contains(&y), "{x} {y}"); } let (a, b) = (on_edge(0., 800., 110., 22.), on_edge(-0.01, 800., 110., 22.)); assert!((a.0 - b.0).abs() < 0.1 && (a.1 - b.1).abs() < 0.1); }
+    #[::core::prelude::v1::test] fn the_snake_covers_the_edge_once() {
+        let (w, h, r) = (800f32, 110f32, 22f32); let all = edge(w, h, r); let long = 2. * (w + h - 4. * r) + std::f32::consts::TAU * r; assert!(all.iter().all(|p| p.0 >= -0.01 && p.1 >= -0.01 && p.0 + p.2 <= w + 0.01 && p.1 + p.3 <= h + 0.01 && (0.0..=long).contains(&p.4)));
+        for i in 0..4000 { let a = i as f32 / 4000. * std::f32::consts::TAU; let (cx, cy) = (if a.cos() > 0. { w - r } else { r }, if a.sin() > 0. { h - r } else { r }); let (x, y) = (cx + a.cos() * (r - 0.7), cy + a.sin() * (r - 0.7)); let n = all.iter().filter(|p| x >= p.0 && x < p.0 + p.2 && y >= p.1 && y < p.1 + p.3).count(); assert_eq!(n, 1, "{x} {y}"); }
+        let mut s: Vec<f32> = all.iter().map(|p| p.4).collect(); s.sort_by(f32::total_cmp); assert!(s.windows(2).all(|p| p[1] - p[0] < 6.5), "no gap for the colour to jump over");
+    }
     #[::core::prelude::v1::test] fn the_light_has_many_waves_and_follows_the_voice() {
         let none = [0.; crate::sound::TONES]; let line = |level: f32, tones: &[f32; crate::sound::TONES]| (0..200).map(|i| reach(i as f32 / 200., level, 1.3, tones)).collect::<Vec<_>>(); let tops = |l: &[f32]| l.windows(3).filter(|w| w[1] > w[0] && w[1] >= w[2]).count(); let mean = |l: &[f32]| l.iter().sum::<f32>() / l.len() as f32;
         let (quiet, loud) = (line(0., &none), line(0.8, &[0.6; crate::sound::TONES])); assert!(tops(&loud) >= 6, "{}", tops(&loud)); assert!(mean(&loud) > mean(&quiet) * 4., "{} {}", mean(&quiet), mean(&loud)); assert!(loud.iter().all(|v| *v <= 1.05));

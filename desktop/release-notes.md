@@ -1,5 +1,4 @@
-0.2.37
-- **Messages you can read.** In Overview, what agents write to each other is a list of cards: who, a line or two, and the whole text with a click. Newest first. Activity shows the same short lines.
-- **Phone: messages between agents.** They now reach the phone; before, its Messages page only had your own chat.
-- **Phone: tools with their icons.** Every tool shows its own icon and what it is doing right now.
-- **On the Mac, also new since 0.2.34.** Every plugin has its logo, and the window about a changed Claude account has a New chat button.
+0.2.38
+- **Phone: send files and photos.** What you attach on the phone now reaches the agent. This needs the new phone app (build 14).
+- **Phone: a better Memory page.** It now gets the short summary of each entry and whether it belongs to the project or to everything.
+- **The coloured line round the message box** is smooth at the corners too, also on a 1080p screen.

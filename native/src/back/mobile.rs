@@ -53,6 +53,7 @@ pub mod wire {
                 if n < 1 || n > MAX_PARTS || i >= n { bail!("bad part") }
                 self.pending.retain(|_, v| now - v.at <= PART_TTL_MS);
                 let e = self.pending.entry(id.into()).or_insert_with(|| Pending { at: now, n, parts: vec![None; n], got: 0 }); if e.n != n { bail!("bad part") }
+                e.at = now; // Counted from the last part: a photo over a slow line takes its time.
                 if e.parts[i].is_none() { use base64::Engine as _; e.parts[i] = Some(base64::engine::general_purpose::STANDARD.decode(open(&self.key, &self.topic, c)?)?); e.got += 1; }
                 if e.got < n { return Ok(None) } let e = self.pending.remove(id).unwrap(); String::from_utf8(e.parts.into_iter().flatten().flatten().collect())?
             } else { open(&self.key, &self.topic, c)? };
@@ -470,6 +471,13 @@ impl Mobile {
             "tabs:close" => { if let Some(id) = self.tab_id(&a(0)) { call("tabs:close", json!([id]))?; } Self::map_tabs(&call("tabs:list", json!([]))?) }
             "chat:list" => self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into(),
             "chat:send" => { let t = js::trim(&s(&a(0))).to_string(); if t.is_empty() { bail!("Empty message") } self.on(&a(1), "send", json!(["boss", format!("[via Mobile] {t}")]))?; self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into() }
+            // Pictures and files from the phone: copied to the chat's attachments and named in the message, as the window does it.
+            "chat:sendFiles" => {
+                let files = a(2).as_array().filter(|l| !l.is_empty() && l.iter().all(|f| f["data"].as_str().is_some_and(|d| !d.is_empty()))).cloned().ok_or_else(|| anyhow!("The file did not arrive."))?;
+                let saved = self.on(&a(1), "attachments:save", json!([files]))?; let list = saved.as_array().into_iter().flatten().map(|p| format!("- {}", s(p))).collect::<Vec<_>>().join("\n");
+                let words = js::trim(&s(&a(0))).to_string(); let text = format!("{words}{}Attachments (open these files):\n{list}", if words.is_empty() { "" } else { "\n\n" });
+                return self.api("chat:send", &json!([text, a(1)]), device)
+            }
             "overview:agents" => self.agents(&a(1))?,
             "overview:agentSetting" => { let c = match s(&a(1)).as_str() { "model" => "agent:set-model", "effort" => "agent:set-effort", "permission" => "agent:set-permission", _ => bail!("Unknown setting") }; self.on(&a(3), c, json!([js::lit(Some(&a(0))), js::lit(Some(&a(2))), "phone"]))?; self.agents(&a(3))? }
             // (provider, project): the boss goes on with another provider, in a new conversation. The one it has already is left alone: no restart for a second tap.
@@ -498,7 +506,7 @@ impl Mobile {
                 let Ok(img) = image::open(&f) else { return Ok(Value::Null) }; let most = a(1).as_u64().map_or(1600, |w| w.clamp(64, 1600) as u32); let img = if img.width() > most { img.resize(most, u32::MAX, image::imageops::FilterType::Triangle) } else { img }; let mut out = std::io::Cursor::new(vec![]); let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&img.to_rgb8()); use base64::Engine as _; json!(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref()))) }
             "brain:skills" => { let r = call("skills:list", json!([]))?; if r.is_array() { r } else if r["skills"].is_array() { r["skills"].clone() } else { json!([]) } }
             "brain:templates" => { let r = call("templates:list", json!([]))?; let l = if r.is_array() { r } else { r["items"].clone() }; l.as_array().into_iter().flatten().map(|t| { let mut o = json!({ "name": s(&t["name"]), "provider": s(&t["provider"]), "scope": str_or(&t["scope"], "project") }); if js::truthy(&t["model"]) { o["model"] = t["model"].clone(); } if js::truthy(&t["description"]) { o["description"] = t["description"].clone(); } o }).collect::<Vec<_>>().into() }
-            "brain:memory" => { let r = call("memory:get", json!([]))?; r["scopes"].as_object().into_iter().flatten().flat_map(|(_, sc)| sc["entities"].as_array().cloned().unwrap_or_default()).map(|e| json!({ "name": s(&e["name"]), "entityType": s(&e["entityType"]), "observations": e["observations"].as_array().into_iter().flatten().map(|o| if o.is_string() { o.clone() } else { json!(s(&o["text"])) }).collect::<Vec<_>>() })).collect::<Vec<_>>().into() }
+            "brain:memory" => { let r = call("memory:get", json!([]))?; r["scopes"].as_object().into_iter().flatten().flat_map(|(scope, sc)| sc["entities"].as_array().cloned().unwrap_or_default().into_iter().map(move |e| (scope.clone(), e))).map(|(scope, e)| json!({ "name": s(&e["name"]), "scope": scope, "summary": s(&e["summary"]), "entityType": s(&e["entityType"]), "observations": e["observations"].as_array().into_iter().flatten().map(|o| if o.is_string() { o.clone() } else { json!(s(&o["text"])) }).collect::<Vec<_>>() })).collect::<Vec<_>>().into() }
             "more:schedules" => Self::map_schedules(&call("schedules:list", json!([]))?),
             "more:toggleSchedule" => { let id = s(&a(0)); let list = Self::map_schedules(&call("schedules:list", json!([]))?); let x = list.as_array().and_then(|l| l.iter().find(|x| s(&x["id"]) == id).cloned()).ok_or_else(|| anyhow!("Schedule not found"))?; Self::map_schedules(&call("schedules:status", json!([id, if x["paused"] == json!(true) { "active" } else { "paused" }]))?) }
             "more:runSchedule" => { call("schedules:run-now", json!([js::lit(Some(&a(0)))]))?; Self::map_schedules(&call("schedules:list", json!([]))?) }
@@ -564,7 +572,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 3); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 4); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]
@@ -583,4 +591,13 @@ fn a_phone_answers_what_was_asked() {
     for (word, at) in [("yes", 0), ("always", 1), ("no", 2)] { assert_eq!(phone_answer(&menu, word, &Value::Null).unwrap()["label"], menu["options"][at]); }
     assert_eq!(phone_answer(&menu, "yes", &json!([{ "picks": [2] }])).unwrap()["label"], menu["options"][2]); assert!(phone_answer(&menu, "yes", &json!([{ "picks": [9] }])).is_err());
     assert_eq!(phone_answer(&json!({ "kind": "plugin" }), "no", &Value::Null).unwrap()["action"], "decline"); assert!(phone_answer(&Value::Null, "yes", &Value::Null).is_err());
+}
+#[test]
+fn a_photo_from_the_phone_reaches_the_boss_as_a_file() {
+    let seen = Arc::new(Mutex::new(vec![])); let log = seen.clone();
+    let m = Mobile::new(&std::env::temp_dir().join("dispatch-no-mobile-files"), Box::new(move |ch, args| { log.lock().unwrap().push((ch.to_string(), args.clone())); Ok(match ch { "attachments:save" => json!(["/x/attachments/1-photo.jpg"]), "chat:recent" => json!([]), _ => json!({}) }) }));
+    m.api("chat:sendFiles", &json!(["Bak", "", [{ "name": "photo.jpg", "data": "AAAA" }]]), "").unwrap();
+    let l = seen.lock().unwrap(); assert_eq!(l[0].0, "attachments:save"); assert_eq!(l[0].1[0][0]["name"], "photo.jpg");
+    assert_eq!(l[1].1[1], "[via Mobile] Bak\n\nAttachments (open these files):\n- /x/attachments/1-photo.jpg"); drop(l);
+    assert!(m.api("chat:sendFiles", &json!(["Bak", "", []]), "").is_err());
 }
