@@ -6,8 +6,10 @@ use serde_json::{Value, json};
 use std::{ops::Range, time::{Duration, Instant}};
 
 pub struct InTerminal;
+pub struct NewChat;
 pub struct Question { store: Entity<Store>, agent: String, pub q: Value, picks: Vec<Vec<usize>>, flags: Vec<bool>, boxes: Vec<Entity<InputState>>, sent: Option<usize>, born: Instant, plain: bool, _subs: Vec<Subscription> }
 impl EventEmitter<InTerminal> for Question {}
+impl EventEmitter<NewChat> for Question {}
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 fn many(q: &Value) -> bool { q["multiSelect"] == json!(true) }
 /// What goes back to the agent: the picked numbers of each question, or the words written instead.
@@ -112,6 +114,8 @@ impl Render for Question {
             let (body, ask) = (prose(&g(&q, "message")), g(&q, "question")); let (first, rest) = if ask.is_empty() { body.split_once('\n').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((body, String::new())) } else { (ask, body) };
             card = if self.plain { col().w_full().gap(px(18.)) } else { card.max_w(px(760.)).gap(px(14.)).child(from("is waiting for you".into())) };
             card = card.child(col().gap(px(6.)).child(div().text_size(px(15.)).line_height(relative(1.45)).font_weight(FontWeight::MEDIUM).child(first)).when(!rest.is_empty(), |d| d.child(div().text_size(px(13.5)).line_height(relative(1.55)).text_color(th.text_2).child(rest))));
+            // In its own window a new chat is the other way on: nothing is copied then.
+            if self.plain { foot = foot.justify_start().child(button("question-new-chat", "New chat", false, off, cx).h(px(30.)).px(px(14.)).when(!off, |d| d.on_click(cx.listener(|_, _, _, cx| cx.emit(NewChat))))); }
             let others: Vec<_> = labels.iter().enumerate().filter(|(i, _)| *i != on).map(|(i, l)| self.choice(i, l.clone(), false, cx)).collect(); let main = labels.get(on).map(|l| self.choice(on, l.clone(), true, cx)); let terminal = row().ml(px(-14.)).child(foot);
             foot = if short { row().gap(px(4.)).child(terminal).child(div().flex_1()).children(others).children(main) } else { col().w_full().gap(px(8.)).child(col().w_full().items_stretch().children(main)).child(row().gap(px(4.)).mr(px(-14.)).child(terminal).child(div().flex_1()).children(others)) };
         } else if kind == "menu" {

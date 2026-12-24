@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 const LIVE_ABOVE: f32 = 96.;
 #[derive(Clone, Copy, PartialEq)] pub enum Mode { Chat, Terminal }
 #[derive(Clone, Copy, PartialEq)] pub enum Tab { Changes, Outputs, Terminals }
-pub struct Shell { account_ask: Option<(String, Entity<question::Question>, Subscription)>, account_off: std::collections::HashSet<String>, panels: panels::Panels, store: Entity<Store>, chat: Entity<chat::Chat>, terms: HashMap<String, Entity<TerminalView>>, page: &'static str, visit: u64, mode: Mode, tab: Tab, side: bool, search: Option<Entity<search::Search>>,
+pub struct Shell { account_ask: Option<(String, Entity<question::Question>, [Subscription; 2])>, account_off: std::collections::HashSet<String>, panels: panels::Panels, store: Entity<Store>, chat: Entity<chat::Chat>, terms: HashMap<String, Entity<TerminalView>>, page: &'static str, visit: u64, mode: Mode, tab: Tab, side: bool, search: Option<Entity<search::Search>>,
     office: Entity<web::Office>, live: Entity<live::Live>, column: Option<Entity<side::Column>>, column_seen: std::time::Instant, player: Option<Entity<web::Player>>, boot: boot::Boot, picker: Entity<remote::Picker>, notes: Option<Entity<gpui_kit::component::text::TextViewState>>, badge: String, seen: bool, mine: bool, menu: Option<overlay::Menu>, confirm: Option<overlay::Confirm>, aside: Option<Entity<overlay::Aside>>, aside_open: bool, auto: Option<Entity<overlay::Automations>>, enlist: Option<Entity<enlist::Enlist>>, home: Entity<home::Home>, overview: Entity<overview::Overview>, settings: Entity<settings::Settings>, providers: Entity<providers::Providers>, roster: Entity<roster::Roster>, extensions: Entity<extensions::Extensions>, servers: Entity<servers::Servers>, skills: Entity<skills::Skills>, memory: Entity<memory::Memory>, vault: Entity<vault::Vault>, share: Entity<share::Share>, bubble: Entity<memory::Bubble>, brain: usize, folded: HashSet<&'static str>, card: Option<cards::Card>, card_turn: u64, card_over: bool, card_hot: Option<cards::About>, reading: Option<cards::About>, hot: Option<usize>, menus: u64, ctx: bool, ctx_windows: (String, Vec<u64>, Option<u64>), look: Option<Entity<strip::Look>>, sheet: Option<Entity<windows::Sheet>>, tools: Entity<tools::Tools>, files: Entity<files::Files>, tab_menu: bool, trust: Entity<windows::Trust>, focus: FocusHandle }
 actions!(dispatch, [ToggleSide, ToggleTerminal, ToggleSearch, Quit]);
 
@@ -169,7 +169,8 @@ impl Shell {
             let store = self.store.clone(); let a = agent.clone(); let e = cx.new(|cx| question::Question::new(store, a, q.clone(), window, cx).plain());
             let (i2, a2) = (id.clone(), agent.clone());
             let sub = cx.subscribe_in(&e, window, move |s, _, _: &question::InTerminal, w, cx| { s.account_off.insert(i2.clone()); s.mode = Mode::Terminal; s.select(a2.clone(), w, cx); cx.notify(); });
-            self.account_ask = Some((id.clone(), e, sub));
+            let fresh = cx.subscribe_in(&e, window, |s, _, _: &question::NewChat, _, cx| s.new_chat(cx));
+            self.account_ask = Some((id.clone(), e, [sub, fresh]));
         }
         let e = self.account_ask.as_ref().map(|(_, e, _)| e.clone())?; let me = cx.entity().downgrade();
         let close: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { let _ = me.update(cx, |s, cx| { s.account_off.insert(id.clone()); cx.notify(); }); });

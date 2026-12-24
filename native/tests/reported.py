@@ -37,6 +37,8 @@ if name=='live-card':
 work=[(200,'activity',{'turn':True,'steps':[step(i) for i in range(12)]}),(50,'status-line',{'word':'Thundering','tokens':'↓ 7 tokens'})]
 if name in('scroll-up','frames'): play(*work,*[(400,'activity',{'steps':[step(i)]}) for i in range(12,60)])
 if name in('switch','new-chat','moving'): play(*work)
+# A tool is offered only where an agent uses it: one step names it.
+if name=='live-card': play((200,'activity',{'turn':True,'steps':[{'kind':'tool','id':'k','tool':'mcp__kiln__show','act':'run','target':'train','detail':{'text':'x'}}]}),(400,'activity',{'turn':False}))
 if name=='late-step': play(*work,(1500,'activity',{'turn':False}),(2500,'activity',{'steps':[step(13)]}))
 if name=='first-look': os.environ['DISPATCH_TEST_HOOK']='1'; put(B+'/.dispatch/log.jsonl',''.join(json.dumps({'id':f'm{k}','from':'boss' if k%2 else 'you','to':'you' if k%2 else 'boss','text':f'Armut sozu {k}.','kind':'send','time':'2026-12-19T12:00:00.000Z'})+'\n' for k in range(8)))
 if name=='long-text':
@@ -117,14 +119,14 @@ def trust():
     st('see id:trust-go'); st('gone id:question-terminal'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/trust.png'); st('click id:trust-go'); st('gone id:trust-go'); say('sonra'); st('key enter'); st('see label:"Received: sonra"')
 def account_question():
     # Claude asks twice after its account was switched. The second question stayed in the terminal, where Enter goes back and then closes Claude.
-    say('switch account'); st('key enter'); st('see label:"Copy to b@example.com and continue"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/first.png'); st('click label:"Copy to b@example.com and continue" nth=0'); st('see label:"Go Back"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/second.png'); st('click label:"Continue" nth=0'); st('gone label:"Go Back"'); time.sleep(1)
+    say('switch account'); st('key enter'); st('see label:"Copy to b@example.com and continue"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/first.png'); st('see id:question-new-chat'); st('click label:"Copy to b@example.com and continue" nth=0'); st('see label:"Go Back"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/second.png'); st('click label:"Continue" nth=0'); st('gone label:"Go Back"'); time.sleep(1)
     say('sonra'); st('key enter'); st('see label:"Received: sonra"')
     # And a boss that had stopped comes back with a new chat.
     say('leave now'); st('key enter'); time.sleep(3); op=lambda:[x for x in map(lambda f:json.load(open(f,encoding='utf8')),sorted((os.path.join(A,'.dispatch/operations',f) for f in os.listdir(A+'/.dispatch/operations') if f.endswith('.json')),key=os.path.getmtime))][-1]['agents'][0]
     check('it has stopped',op().get('stopped') is True,op().get('stopped')); st('click id:new-chat'); st('see id:confirm-yes'); st('click id:confirm-yes'); time.sleep(4); check('a new chat starts it',not op().get('stopped')); say('geri'); st('key enter'); st('see label:"Received: geri"')
 def live_card():
     # The button to the latest message stands over the card of a tool, not on its "Dismiss", and comes down when the card is gone.
-    st('see id:live-dismiss'); st('scroll 540 400 0 900'); st('see id:jump'); st('away'); time.sleep(1); j,x=(a.bounds('id:'+k) for k in ('jump','live-dismiss')); drive.grab(a.hwnd()).save(H+'/card.png')
+    say('goster'); st('key enter'); st('see id:live-dismiss'); st('scroll 540 400 0 900'); st('see id:jump'); st('away'); time.sleep(1); j,x=(a.bounds('id:'+k) for k in ('jump','live-dismiss')); drive.grab(a.hwnd()).save(H+'/card.png')
     check('it stands over the card',j[1]+j[3]<=x[1],(j,x)); st('click id:live-dismiss'); st('away'); time.sleep(1.2); k=a.bounds('id:jump'); drive.grab(a.hwnd()).save(H+'/no-card.png'); check('and comes down without it',k is not None and 45<k[1]-j[1]<65,(j,k))
     st('click id:jump'); st('gone id:jump')
 def frames():
