@@ -289,3 +289,19 @@ impl Hub {
 fn enc_path(v: &str) -> String { v.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 #[allow(dead_code)] fn _u(_: HashSet<()>) {}
 fn percent_decode(v: &str) -> String { let b = v.as_bytes(); let mut o = vec![]; let mut i = 0; while i < b.len() { if b[i] == b'%' && i + 2 < b.len() + 0 && i + 2 <= b.len() - 1 { if let Ok(x) = u8::from_str_radix(&v[i + 1..i + 3], 16) { o.push(x); i += 3; continue } } o.push(b[i]); i += 1; } String::from_utf8_lossy(&o).into_owned() }
+
+#[cfg(test)]
+mod logos {
+    /// An app without a logo shows its first letter, which was reported twice.
+    #[test]
+    fn every_app_of_the_catalog_has_its_logo() {
+        let cat: serde_json::Value = serde_json::from_str(super::CATALOG_JSON).unwrap();
+        let icons: serde_json::Value = serde_json::from_str(include_str!("../../assets/mcp-icons.json")).unwrap();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/connectors");
+        let missing: Vec<&str> = cat["items"].as_array().unwrap().iter().filter_map(|x| {
+            let key = x["icon"].as_str().filter(|k| !k.is_empty()).or(x["id"].as_str())?;
+            (icons[key].is_null() || !["svg", "png"].iter().any(|e| dir.join(format!("{key}.{e}")).exists())).then_some(key)
+        }).collect();
+        assert!(missing.is_empty(), "add the logo to assets/connectors and assets/mcp-icons.json: {missing:?}");
+    }
+}
