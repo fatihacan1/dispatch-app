@@ -25,8 +25,6 @@ fn head(title: &'static str, count: Option<usize>, folded: bool, cx: &Context<Sh
 pub struct Column { shell: WeakEntity<Shell>, _sub: Subscription }
 impl Column { pub fn new(shell: &Entity<Shell>, cx: &mut Context<Self>) -> Self { Self { shell: shell.downgrade(), _sub: cx.observe(shell, |_, _, cx| cx.notify()) } } }
 impl Render for Column { fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement { self.shell.update(cx, |s, cx| render(s, window, cx)).unwrap_or_else(|_| div().into_any_element()) } }
-/// As much of a message as three lines can show: the rest is not worth measuring.
-fn start_of(x: &str) -> String { x.char_indices().nth(260).map_or_else(|| x.to_string(), |(i, _)| format!("{}…", &x[..i])) }
 pub fn full() -> StyleRefinement { StyleRefinement::default().size_full() }
 
 /// How much an agent's card grows for its helpers: rows of 22 with 2 between them, and a little room below.
@@ -65,7 +63,7 @@ pub fn render(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEle
 
     let feed: Vec<_> = s.messages.iter().filter(|m| m.from != "you" && m.to != "you").rev().take(30).collect();
     let talk = if feed.is_empty() { div().text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("Messages between agents show up here.")).into_any_element() } else {
-        div().id("feed").flex_1().min_h_0().overflow_y_scroll().child(col().gap(px(14.)).children(feed.into_iter().map(|m| { let key = m.id.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64)); motion::rise(col().gap(px(3.)).child(row().gap(px(6.)).text_size(px(12.)).child(div().text_color(th.agent(&m.from)).child(m.from.clone())).child(div().text_color(th.text_3).child("to")).child(div().text_color(th.agent(&m.to)).child(m.to.clone()))).child(div().text_size(px(12.5)).text_color(th.text_2).line_clamp(3).child(start_of(&m.text))), ("feed", key), 10., 0, cx) }))).into_any_element() };
+        div().id("feed").flex_1().min_h_0().overflow_y_scroll().child(col().gap(px(14.)).children(feed.into_iter().map(|m| { let key = m.id.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64)); motion::rise(col().gap(px(3.)).child(row().gap(px(6.)).text_size(px(12.)).child(div().text_color(th.agent(&m.from)).child(m.from.clone())).child(div().text_color(th.text_3).child("to")).child(div().text_color(th.agent(&m.to)).child(m.to.clone()))).child(div().text_size(px(12.5)).text_color(th.text_2).line_clamp(3).text_ellipsis().child(super::overview::gist(&m.text))), ("feed", key), 10., 0, cx) }))).into_any_element() };
     let activity = panel(cx).p(px(16.)).child(head("Activity", None, fold("Activity"), cx)).child(motion::fold(col().flex_1().min_h_0().overflow_hidden().pt(px(8.)).child(talk), "activity-in", !fold("Activity"), |e, v| e.opacity(v)));
     let activity = motion::fold(activity.flex_basis(px(0.)).flex_shrink(1.), "activity-fold", !fold("Activity"), |e, v| e.flex_grow(v).min_h(px(62. + 28. * v)));
 

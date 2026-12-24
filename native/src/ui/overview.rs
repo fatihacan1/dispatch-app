@@ -1,12 +1,12 @@
 //! Overview: a wall of agent monitors, the task board, and what agents say to each other.
 use super::kit::*;
 use crate::{model::Store, motion::{self, Soft as _}, term::TerminalView, theme::t};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{component::text::{TextView, TextViewState}, prelude::FluentBuilder as _, *};
 use serde_json::Value;
 use std::{cell::Cell, rc::Rc, collections::{BTreeMap, HashMap}, time::Duration};
 
 pub enum OverviewEvent { About(String, bool, Bounds<Pixels>), Message(String), Open(String), Home }
-pub struct Overview { store: Entity<Store>, tab: usize, thread: Option<(String, String)>, screens: HashMap<String, Entity<TerminalView>>, shown: bool, wide: Rc<Cell<f32>>, _sub: Subscription }
+pub struct Overview { store: Entity<Store>, tab: usize, thread: Option<(String, String)>, read: HashMap<String, Entity<TextViewState>>, screens: HashMap<String, Entity<TerminalView>>, shown: bool, wide: Rc<Cell<f32>>, _sub: Subscription }
 impl EventEmitter<OverviewEvent> for Overview {}
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 
@@ -20,6 +20,18 @@ pub fn elapsed(secs: i64) -> String {
     if s < 60 { format!("{s}s") } else if m < 60 { format!("{m}m {:02}s", s % 60) } else if h < 24 { format!("{h}h {:02}m", m % 60) } else { format!("{}d {}h", h / 24, h % 24) }
 }
 fn at(iso: &str) -> Option<i64> { iso.parse::<jiff::Timestamp>().ok().map(|t| t.as_second()) }
+/// A message in a line or two of a list: its words without the signs of Markdown, tables and code left out.
+pub fn gist(text: &str) -> String {
+    let mut out = String::new(); let mut code = false;
+    for l in text.lines() {
+        let l = l.trim(); if l.starts_with("```") { code = !code; continue } if code || l.is_empty() || l.starts_with('|') || l.starts_with("---") { continue }
+        let l = l.trim_start_matches(['#', '>']).trim_start(); let l = l.strip_prefix("- ").or(l.strip_prefix("* ")).unwrap_or(l).replace("**", "").replace('`', "");
+        if !out.is_empty() { out.push_str(if out.ends_with(['.', ':', '!', '?', ';', ',']) { " " } else { " · " }); } out.push_str(&l); if out.chars().count() > 400 { break }
+    }
+    if out.is_empty() { text.split_whitespace().take(60).collect::<Vec<_>>().join(" ") } else { out }
+}
+/// Longer than what the list shows: it opens with a click.
+fn long(text: &str) -> bool { text.chars().count() > 240 || text.trim().lines().filter(|l| !l.trim().is_empty()).count() > 3 }
 /// Two names, always in the same order, so both directions are one thread.
 fn pair(a: &str, b: &str) -> (String, String) { if a < b { (a.into(), b.into()) } else { (b.into(), a.into()) } }
 
@@ -28,7 +40,7 @@ impl Overview {
         let sub = cx.observe(&store, |_, _, cx| cx.notify());
         // Running tasks count up once a second while the board is on screen.
         cx.spawn(async move |this, cx| loop { cx.background_executor().timer(Duration::from_secs(1)).await; if this.update(cx, |s, cx| if s.shown && s.tab == 1 { cx.notify(); }).is_err() { break } }).detach();
-        Self { store, tab: 0, thread: None, screens: HashMap::new(), shown: false, wide: Rc::new(Cell::new(944.)), _sub: sub }
+        Self { store, tab: 0, thread: None, read: HashMap::new(), screens: HashMap::new(), shown: false, wide: Rc::new(Cell::new(944.)), _sub: sub }
     }
     pub fn show(&mut self, on: bool, cx: &mut Context<Self>) { self.shown = on; if on { self.store.update(cx, |s, cx| s.load_page("tasks:list", cx)); } else { self.screens.clear(); } }
     fn team(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -78,7 +90,7 @@ impl Overview {
     }
     fn messages(&self, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let feed: Vec<_> = self.store.read(cx).messages.iter().filter(|m| m.from != "you" && m.to != "you" && m.to != "orchestrator").cloned().collect();
-        let mut threads: BTreeMap<(String, String), String> = BTreeMap::new(); let mut order = vec![]; for m in &feed { let k = pair(&m.from, &m.to); if threads.insert(k.clone(), m.text.chars().take(60).collect()).is_none() { order.push(k); } }
+        let mut threads: BTreeMap<(String, String), String> = BTreeMap::new(); let mut order = vec![]; for m in &feed { let k = pair(&m.from, &m.to); if threads.insert(k.clone(), gist(&m.text).chars().take(80).collect()).is_none() { order.push(k); } }
         let item = |i: usize, name: String, note: Option<String>, count: Option<usize>, on: bool, key: Option<(String, String)>, cx: &mut Context<Self>| { let h = th.hover;
             row().id(("thread", i)).control(name.clone()).w_full().min_h(px(36.)).px(px(10.)).py(px(6.)).gap(px(10.)).rounded(px(12.)).cursor_pointer().when(on, |d| d.bg(th.selected)).when(!on, |d| d.soft(h))
                 .child(col().flex_1().min_w_0().child(div().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(name)).when_some(note, |d, n| d.child(div().truncate().text_size(px(12.)).text_color(th.text_3).child(n.replace('\n', " "))))).when_some(count, |d, n| d.child(div().text_size(px(12.5)).text_color(th.text_3).child(n.to_string())))
@@ -88,9 +100,17 @@ impl Overview {
         let left = col().id("threads").w(px(248.)).flex_none().my(px(12.)).ml(px(12.)).px(px(8.)).py(px(16.)).gap(px(2.)).rounded(px(18.)).bg(th.raised).overflow_y_scroll().child(display("Threads", 22., cx).text_color(th.text_3).ml(px(8.)).mb(px(8.))).children(rows);
         let key = self.thread.as_ref().map(|k| k.0.len() + k.1.len() * 31 + k.0.bytes().map(usize::from).sum::<usize>()).unwrap_or(0);
         let right: AnyElement = if feed.is_empty() { empty("No messages yet", "When agents talk to each other, their threads show up here.", cx).into_any_element() } else {
-            let list = feed.iter().filter(|m| self.thread.as_ref().is_none_or(|k| pair(&m.from, &m.to) == *k)).enumerate().map(|(i, m)| {
-                let time = m.time.parse::<jiff::Timestamp>().map(|s| s.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()).unwrap_or_default();
-                let memo = col().max_w(px(760.)).py(px(8.)).gap(px(3.)).child(row().gap(px(8.)).text_size(px(12.5)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(th.agent(&m.from)).child(m.from.clone())).child(div().text_color(th.text_3).child(format!("to {}", m.to))).child(mono(time, 11., cx).text_color(th.text_3))).child(div().text_size(px(13.5)).line_height(relative(1.6)).child(m.text.clone()));
+            // Newest first, each a card of a few lines; one that says more opens with a click. Words by one agent in a row carry its name once.
+            let shown: Vec<_> = feed.iter().rev().filter(|m| self.thread.as_ref().is_none_or(|k| pair(&m.from, &m.to) == *k)).take(200).collect();
+            let list = shown.iter().enumerate().map(|(i, m)| {
+                let time = m.time.parse::<jiff::Timestamp>().map(|s| s.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()).unwrap_or_default(); let again = i > 0 && shown[i - 1].from == m.from && shown[i - 1].to == m.to;
+                let (more, open) = (long(&m.text), self.read.get(&m.id)); let (id, text, h) = (m.id.clone(), m.text.clone(), th.hover);
+                let body = match open { Some(v) => div().text_size(px(13.5)).line_height(relative(1.55)).child(TextView::new(v).selectable(true)).into_any_element(), None => div().text_size(px(13.5)).line_height(relative(1.5)).text_color(th.text_2).line_clamp(2).text_ellipsis().child(gist(&m.text)).into_any_element() };
+                let turn = cx.listener(move |s: &mut Self, _: &ClickEvent, _, cx| { if s.read.remove(&id).is_none() { let v = cx.new(|cx| TextViewState::markdown(&text, cx)); s.read.insert(id.clone(), v); } cx.notify(); }); let turn = Rc::new(turn); let t2 = turn.clone(); let shut = open.is_none();
+                let memo = col().max_w(px(760.)).when(!again, |d| d.mt(px(if i == 0 { 0. } else { 10. })).child(row().gap(px(8.)).px(px(16.)).pb(px(6.)).text_size(px(12.5)).child(div().size(px(8.)).rounded_full().bg(th.agent(&m.from))).child(div().font_weight(FontWeight::SEMIBOLD).text_color(th.agent(&m.from)).child(m.from.clone())).child(div().text_color(th.text_3).child(format!("to {}", m.to)))))
+                    .child(row().id(("memo-card", i)).items_start().gap(px(14.)).px(px(16.)).py(px(11.)).rounded(px(16.)).bg(th.raised).when(more && shut, |d| d.cursor_pointer().soft(h).on_click(move |e, w, cx| turn(e, w, cx)))
+                        .child(col().flex_1().min_w_0().gap(px(6.)).child(body).when(more, |d| d.child(div().id(("memo-more", i)).control(format!("{} of {}", if shut { "Show all" } else { "Show less" }, m.from)).text_size(px(12.)).text_color(th.text_3).when(!shut, |d| d.cursor_pointer().on_click(move |e, w, cx| { cx.stop_propagation(); t2(e, w, cx) })).child(crate::lang::literal(if shut { "Show all" } else { "Show less" })))))
+                        .child(mono(time, 11., cx).flex_none().pt(px(2.)).text_color(th.text_3)));
                 motion::rise(memo, ("memo", key * 10_000 + i), 8., 20 * i.min(12) as u64, cx)
             }).collect::<Vec<_>>();
             div().id("conversation").size_full().overflow_y_scroll().child(col().px(px(28.)).py(px(20.)).gap(px(4.)).children(list)).into_any_element()
@@ -111,5 +131,9 @@ impl Render for Overview {
 mod tests {
     use super::*;
     #[::core::prelude::v1::test] fn times_on_the_board() { assert_eq!(elapsed(-4), "0s"); assert_eq!(elapsed(59), "59s"); assert_eq!(elapsed(125), "2m 05s"); assert_eq!(elapsed(3 * 3600 + 240), "3h 04m"); assert_eq!(elapsed(90_000), "1d 1h"); }
+    #[::core::prelude::v1::test] fn a_report_is_told_in_a_line() {
+        assert_eq!(gist("## Done\n\n- **Cart** works\n- `Layout.tsx` fixed.\n\n| a | b |\n|---|---|\n```\nlet x;\n```\nAll green"), "Done · Cart works · Layout.tsx fixed. All green"); assert_eq!(gist("```\nonly code\n```"), "``` only code ```");
+        assert!(long(&"a".repeat(241)) && long("a\nb\nc\nd") && !long("Tests pass."));
+    }
     #[::core::prelude::v1::test] fn both_directions_are_one_thread() { assert_eq!(pair("writer", "boss"), pair("boss", "writer")); }
 }

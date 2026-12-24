@@ -418,6 +418,21 @@ impl Mobile {
             json!({ "id": if js::truthy(&o["id"]) { s(&o["id"]) } else if !file.is_empty() { file.clone() } else { i.to_string() }, "agentName": str_or(&o["agent"], "boss"), "title": if js::truthy(&o["name"]) { s(&o["name"]) } else { let b = js::basename(&file); if b.is_empty() { "Output".into() } else { b } }, "kind": kind, "assetKey": file, "createdAt": if js::truthy(&o["time"]) { Self::ago(&o["time"]) } else { String::new() } }) }).collect()
     }
     fn small_icon(v: &Value) -> Value { let Some(x) = v.as_str() else { return if js::truthy(v) { v.clone() } else { json!("") } }; if x.starts_with("data:image/") || x.to_lowercase().starts_with("https://") { return json!(x) } match std::fs::metadata(x) { Ok(m) if m.is_file() && m.len() <= 2 * 1024 * 1024 => json!(super::app::image_url(x, 96).unwrap_or_default()), _ => json!("") } }
+    /// The icon a tool has in the rail, small enough for the phone, and what it is doing right now (its dispatch.json) while it runs.
+    fn tool_face(t: &Value) -> (Value, Value) {
+        let page = [&t["pageUrl"], &t["page"]].iter().map(|x| s(x)).find(|x| x.starts_with("http")).unwrap_or_default(); let origin = page.splitn(4, '/').take(3).collect::<Vec<_>>().join("/"); let up = js::truthy(&t["running"]) && !origin.is_empty();
+        let get = |path: &str| super::net::local(&format!("{origin}{path}"), "*/*", Duration::from_millis(700), 256 * 1024).ok().filter(|r| r.ok());
+        let mut icon = Self::phone_icon(&s(&t["iconData"]));
+        if icon.is_null() && up { for (p, kind) in [("/favicon.svg", "image/svg+xml"), ("/favicon.png", "image/png")] { if let Some(r) = get(p) && r.kind.starts_with("image/") { use base64::Engine as _; icon = Self::phone_icon(&format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(&r.body))); if !icon.is_null() { break } } } }
+        let live = if up { get("/dispatch.json").and_then(|r| serde_json::from_slice::<Value>(&r.body).ok()).map(|v| v["live"].clone()).filter(|v| v.is_object()).map(|v| { let l = [s(&v["step"]), s(&v["title"])].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "); js::cut(&l, 80).to_string() }).filter(|x| !x.is_empty()) } else { None };
+        (icon, live.into())
+    }
+    fn phone_icon(data: &str) -> Value {
+        use base64::Engine as _; let Some((head, body)) = data.split_once(";base64,") else { return Value::Null }; if !head.starts_with("data:image/") { return Value::Null }
+        if head.contains("svg") { return if data.len() <= 64 * 1024 { json!(data) } else { Value::Null } }
+        let Some(img) = base64::engine::general_purpose::STANDARD.decode(body).ok().and_then(|b| image::load_from_memory(&b).ok()) else { return Value::Null }; let img = if img.width() > 96 || img.height() > 96 { img.thumbnail(96, 96) } else { img };
+        let mut out = std::io::Cursor::new(vec![]); if img.write_to(&mut out, image::ImageFormat::Png).is_err() { return Value::Null } json!(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref())))
+    }
     fn svg_uri(svg: &str) -> Value { if svg.is_empty() { Value::Null } else { use base64::Engine as _; json!(format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg))) } }
     fn plugin_icon(key: &str) -> Value { if key.is_empty() { return Value::Null } let m = &MCP_ICONS[key]; if !m.is_object() { return Value::Null } if js::truthy(&m["src"]) { return m["src"].clone() } if js::truthy(&m["svg"]) { return Self::svg_uri(&s(&m["svg"])) } if js::truthy(&m["d"]) { return Self::svg_uri(&format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path fill=\"{}\" d=\"{}\"/></svg>", if js::truthy(&m["color"]) { s(&m["color"]) } else { "#F5F5F7".into() }, s(&m["d"]))) } Value::Null }
     fn agents(&self, p: &Value) -> Result<Value> {
@@ -429,7 +444,7 @@ impl Mobile {
         Ok(list.iter().enumerate().map(|(i, a)| { let name = str_or(&a["name"], "agent"); let t = &a["template"]; let st = live.get(&name).copied();
             let mut o = json!({ "id": name, "name": name, "initial": name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "A".into()), "color": PALETTE[i % 5], "provider": str_or(&t["provider"], "claude"), "model": if js::truthy(&a["model"]) { s(&a["model"]) } else if js::truthy(&t["model"]) { s(&t["model"]) } else { "default".into() } });
             if js::truthy(&t["effort"]) { o["effort"] = t["effort"].clone(); } if js::truthy(&t["permission"]) { o["permission"] = t["permission"].clone(); }
-            o["status"] = json!(if js::truthy(&a["stopped"]) { "idle" } else if st == Some("attention") { "waiting" } else if st == Some("working") { "working" } else { "idle" }); o["elapsed"] = json!("live"); o["task"] = json!(str_or(&t["description"], "")); o["terminalTail"] = json!([]); o }).collect::<Vec<_>>().into())
+            o["status"] = json!(if js::truthy(&a["stopped"]) { "idle" } else if st == Some("attention") { "waiting" } else if st == Some("working") { "working" } else { "idle" }); o["elapsed"] = json!(if js::truthy(&a["stopped"]) { "stopped" } else { "live" }); o["task"] = json!(str_or(&t["description"], "")); o["terminalTail"] = json!([]); o }).collect::<Vec<_>>().into())
     }
     /// Every open project's, each with the project to answer in.
     fn all_approvals(&self) -> Value {
@@ -466,7 +481,7 @@ impl Mobile {
             }
             "overview:agentAction" => { let act = s(&a(1)); if act != "stop" && act != "restart" { bail!("Unknown action") } self.on(&a(2), "agent:action", json!([js::lit(Some(&a(0))), act]))?; self.agents(&a(2))? }
             "overview:tasks" => self.on(&a(1), "tasks:list", json!([]))?.as_array().into_iter().flatten().enumerate().map(|(i, t)| { let owner = [&t["owner"], &t["agent"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_else(|| "boss".into()); let st = s(&t["status"]); json!({ "id": str_or(&t["id"], &format!("t-{i}")), "title": ([&t["subject"], &t["title"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_else(|| "Task".into())), "agentId": owner, "agentName": owner, "status": if st == "done" || st == "completed" { "done" } else if st == "waiting" || st == "blocked" { "waiting" } else { "working" }, "age": if js::truthy(&t["updatedAt"]) { Self::ago(&t["updatedAt"]) } else { "now".into() } }) }).collect::<Vec<_>>().into(),
-            "overview:messages" => { let l = self.on(&a(1), "chat:recent", json!([200]))?.as_array().cloned().unwrap_or_default(); l[l.len().saturating_sub(50)..].iter().rev().map(|m| json!({ "id": s(&m["id"]), "from": s(&m["from"]), "to": s(&m["to"]), "time": Self::hhmm(&m["time"]), "text": s(&m["text"]) })).collect::<Vec<_>>().into() }
+            "overview:messages" => { let l = self.on(&a(1), "chat:between", json!([50]))?.as_array().cloned().unwrap_or_default(); l.iter().rev().map(|m| json!({ "id": s(&m["id"]), "from": s(&m["from"]), "to": s(&m["to"]), "time": Self::hhmm(&m["time"]), "text": s(&m["text"]) })).collect::<Vec<_>>().into() }
             "overview:agentActivity" => self.activity(&s(&a(0)), &a(1), &a(2), &a(3))?,
             // Phones from before ask without a word and answer in the project in front, so they see only that one.
             "approvals:list" => if a(0) == "all" { self.all_approvals() } else { self.approvals(&Value::Null) },
@@ -487,7 +502,8 @@ impl Mobile {
             "more:schedules" => Self::map_schedules(&call("schedules:list", json!([]))?),
             "more:toggleSchedule" => { let id = s(&a(0)); let list = Self::map_schedules(&call("schedules:list", json!([]))?); let x = list.as_array().and_then(|l| l.iter().find(|x| s(&x["id"]) == id).cloned()).ok_or_else(|| anyhow!("Schedule not found"))?; Self::map_schedules(&call("schedules:status", json!([id, if x["paused"] == json!(true) { "active" } else { "paused" }]))?) }
             "more:runSchedule" => { call("schedules:run-now", json!([js::lit(Some(&a(0)))]))?; Self::map_schedules(&call("schedules:list", json!([]))?) }
-            "extensions:tools" => call("custom-tools:list", json!([]))?.as_array().into_iter().flatten().map(|t| json!({ "id": s(&t["id"]), "name": s(&t["name"]), "note": s(&t["note"]), "page": s(&t["page"]), "autostart": js::truthy(&t["autostart"]), "running": js::truthy(&t["running"]) })).collect::<Vec<_>>().into(),
+            "extensions:tools" => { let l = call("custom-tools:list", json!([]))?; let l = l.as_array().cloned().unwrap_or_default();
+                std::thread::scope(|sc| { let looks: Vec<_> = l.iter().map(|t| sc.spawn(move || { let (icon, live) = Self::tool_face(t); json!({ "id": s(&t["id"]), "name": s(&t["name"]), "note": s(&t["note"]), "page": s(&t["page"]), "autostart": js::truthy(&t["autostart"]), "running": js::truthy(&t["running"]), "icon": icon, "live": live }) })).collect(); looks.into_iter().filter_map(|h| h.join().ok()).collect::<Vec<_>>() }).into() }
             "extensions:restartTool" => { call("custom-tools:start", json!([js::lit(Some(&a(0)))]))?; return self.api("extensions:tools", &json!([]), device) }
             "extensions:plugins" => call("connectors:list", json!([]))?["connections"].as_array().into_iter().flatten().map(|c| { let id = s(&c["id"]); let icon = [Self::plugin_icon(&s(&c["icon"])), Self::plugin_icon(&s(&c["catalog"])), Self::plugin_icon(id.split("__").next().unwrap_or(""))].into_iter().find(|x| !x.is_null()).unwrap_or(Value::Null); json!({ "id": id, "name": s(&c["name"]), "url": s(&c["url"]), "auth": s(&c["auth"]), "status": str_or(&c["status"], "connected"), "addedAt": c["addedAt"].as_f64().unwrap_or(0.), "icon": if js::truthy(&c["icon"]) { c["icon"].clone() } else { Value::Null }, "iconUri": icon }) }).collect::<Vec<_>>().into(),
             "extensions:catalog" => { let r = call("connectors:catalog", json!([]))?; json!({ "groups": if r["groups"].is_array() { r["groups"].clone() } else { json!([]) }, "items": r["items"].as_array().into_iter().flatten().map(|i| { let mut o = i.clone(); o["icon"] = Self::small_icon(&i["icon"]); o["iconUri"] = [Self::plugin_icon(&s(&i["icon"])), Self::plugin_icon(&s(&i["id"]))].into_iter().find(|x| !x.is_null()).unwrap_or(Value::Null); o }).collect::<Vec<_>>() }) }
@@ -527,6 +543,15 @@ fn qr_png(text: &str) -> Option<String> {
     let mut out = std::io::Cursor::new(vec![]); image::DynamicImage::ImageLuma8(img).write_to(&mut out, image::ImageFormat::Png).ok()?; use base64::Engine as _; Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref())))
 }
 
+#[test]
+fn a_tool_has_its_icon_on_the_phone() {
+    use base64::Engine as _; let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let mut big = std::io::Cursor::new(vec![]); image::DynamicImage::new_rgba8(400, 400).write_to(&mut big, image::ImageFormat::Png).unwrap();
+    let (icon, live) = Mobile::tool_face(&json!({ "running": false, "pageUrl": "http://127.0.0.1:1", "iconData": format!("data:image/png;base64,{}", b64(big.get_ref())) })); assert!(live.is_null());
+    let small = base64::engine::general_purpose::STANDARD.decode(icon.as_str().unwrap().split_once(',').unwrap().1).unwrap(); assert_eq!(image::load_from_memory(&small).unwrap().width(), 96);
+    let svg = format!("data:image/svg+xml;base64,{}", b64(b"<svg/>")); assert_eq!(Mobile::phone_icon(&svg), json!(svg));
+    for bad in ["", "data:text/html;base64,PGh0bWw+", "data:image/png;base64,AAAA"] { assert!(Mobile::phone_icon(bad).is_null(), "{bad}"); }
+}
 #[test]
 fn a_phone_switches_the_provider_of_the_boss() {
     use std::sync::atomic::{AtomicUsize, Ordering};
