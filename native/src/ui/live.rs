@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::{collections::HashMap, sync::Arc, time::{Duration, Instant}};
 
 /// What a tool says about itself: its page for the side, and what can be watched now (id, title, step, quiet).
-#[derive(Clone, Debug, PartialEq)] struct Word { panel: String, now: Option<(String, String, String, bool)>, fit: Option<Fit> }
+#[derive(Clone, Debug, PartialEq)] struct Word { panel: String, now: Option<(String, String, String, bool)>, fit: Option<Fit>, own: Option<String> }
 /// The size of what a page shows, and the room it needs beside and above it.
 #[derive(Clone, Copy, Debug, PartialEq)] struct Fit { width: f32, height: f32, x: f32, y: f32 }
 impl Fit {
@@ -27,11 +27,21 @@ impl Fit {
 /// Only a page of the tool itself counts, never another address.
 fn word(page: &str, v: &Value) -> Option<Word> {
     let base = url::Url::parse(page).ok()?; let panel = base.join(v["panel"].as_str()?).ok()?; if panel.origin() != base.origin() || !panel.scheme().starts_with("http") { return None }
-    let l = &v["live"]; let s = |k: &str| l[k].as_str().unwrap_or("").chars().take(80).collect::<String>(); let now = (!s("title").is_empty()).then(|| (s("id"), s("title"), s("step"), l["quiet"] == true)); Some(Word { panel: panel.into(), now, fit: Fit::read(&v["fit"]) })
+    let l = &v["live"]; let s = |k: &str| l[k].as_str().unwrap_or("").chars().take(80).collect::<String>(); let now = (!s("title").is_empty()).then(|| (s("id"), s("title"), s("step"), l["quiet"] == true)); Some(Word { panel: panel.into(), now, fit: Fit::read(&v["fit"]), own: v["project"].as_str().filter(|p| !p.is_empty()).map(Into::into) })
 }
-fn ask_tool(page: &str) -> Option<Word> {
-    let at = url::Url::parse(page).ok()?.join("/dispatch.json").ok()?; if !matches!(at.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) { return None }
+/// The name a tool knows a project by: its folder.
+fn called(project: &std::path::Path) -> String { project.file_name().map(|n| n.to_string_lossy().trim().to_lowercase()).unwrap_or_default() }
+fn ask_tool(page: &str, project: &str) -> Option<Word> {
+    let mut at = url::Url::parse(page).ok()?.join("/dispatch.json").ok()?; if !project.is_empty() { at.query_pairs_mut().append_pair("project", project); } if !matches!(at.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) { return None }
     let net = ureq::Agent::new_with_config(ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(2500))).tls_config(crate::back::net::tls()).build()); let text = net.get(at.as_str()).call().ok()?.body_mut().with_config().limit(1 << 16).read_to_string().ok()?; word(page, &serde_json::from_str(&text).ok()?)
+}
+
+impl Word {
+    /// The same page for another project. What goes on there is asked next.
+    fn turn_to(&mut self, project: &str) {
+        self.own = Some(project.into()); self.now = None; let Ok(mut u) = url::Url::parse(&self.panel) else { return }; let rest: Vec<(String, String)> = u.query_pairs().filter(|(k, _)| k != "project").map(|(k, v)| (k.into(), v.into())).collect();
+        u.query_pairs_mut().clear().extend_pairs(rest).append_pair("project", project); self.panel = u.into();
+    }
 }
 
 /// Whether a step of an agent names this tool: its own address, or a tool of its MCP server.
@@ -64,15 +74,15 @@ impl Live {
     fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.here || self.asking || crate::core::away() { return } let now = Instant::now(); let all = self.tools.read(cx).pages(); self.sides.retain(|s| all.iter().any(|a| a.0 == s.id));
         let due: Vec<_> = all.into_iter().filter(|a| self.later.get(&a.0).is_none_or(|t| *t <= now)).collect(); if due.is_empty() { return } self.asking = true;
-        let job = cx.background_spawn(async move { due.into_iter().map(|(id, name, page, mark)| { let w = ask_tool(&page); (id, name, mark, w) }).collect::<Vec<_>>() });
-        cx.spawn_in(window, async move |this, cx| { let r = job.await; let _ = this.update_in(cx, |s, _, cx| { s.asking = false; s.learn(r, cx); }); }).detach();
+        let of = self.project.clone(); let project = called(&of); let job = cx.background_spawn(async move { due.into_iter().map(|(id, name, page, mark)| { let w = ask_tool(&page, &project); (id, name, mark, w) }).collect::<Vec<_>>() });
+        cx.spawn_in(window, async move |this, cx| { let r = job.await; let _ = this.update_in(cx, |s, _, cx| { s.asking = false; /* an answer about the project that was in front before is none about this one */ if s.project == of { s.learn(r, cx); } }); }).detach();
     }
     fn learn(&mut self, all: Vec<(String, String, Option<Arc<Image>>, Option<Word>)>, cx: &mut Context<Self>) {
         let works = { let s = self.store.read(cx); s.agents.iter().any(|a| s.working(&a.name)) }; let mut changed = false;
         for (id, name, mark, word) in all {
             let at = self.sides.iter().position(|s| s.id == id); let Some(word) = word else { self.later.insert(id, Instant::now() + Duration::from_secs(30)); if let Some(i) = at { let gone = self.sides.remove(i); changed = true; if let Some(o) = &mut self.offer && o.tool == gone.id && o.now { o.now = false; o.ended = Some(Instant::now()); } } continue };
             let mine = self.offer.as_ref().is_some_and(|o| o.tool == id);
-            let used = self.used_here(&id, &word.panel, cx); let strange = self.offer.as_ref().is_some_and(|o| !self.sides.iter().any(|s| s.id == o.tool && self.used_here(&s.id, &s.word.panel, cx)));
+            let used = self.used_here(&id, &word, cx); let strange = self.offer.as_ref().is_some_and(|o| !self.sides.iter().any(|s| s.id == o.tool && self.used_here(&s.id, &s.word, cx)));
             match &word.now {
                 Some((key, title, step, quiet)) if used && (works || !quiet || mine) => { let new = Offer { tool: id.clone(), id: key.clone(), title: title.clone(), step: step.clone(), now: true, ended: None }; if self.offer.as_ref().is_none_or(|o| !o.now || strange || (mine && (o.id != new.id || o.step != new.step || o.title != new.title))) { self.offer = Some(new); changed = true; } }
                 // It may still be watched in the project that uses it.
@@ -84,8 +94,8 @@ impl Live {
         if self.offer.as_ref().and_then(|o| o.ended).is_some_and(|t| t.elapsed() > Duration::from_secs(600)) { self.offer = None; changed = true; }
         if changed { cx.notify(); }
     }
-    /// Whether an agent of the project in front uses this tool, in its last turn or now.
-    fn used_here(&self, id: &str, panel: &str, cx: &App) -> bool { self.store.read(cx).trails.values().any(|t| t.steps.iter().any(|s| uses(id, panel, s))) }
+    /// Whether an agent of the project in front uses this tool, in its last turn or now. A tool that keeps the projects apart says it itself.
+    fn used_here(&self, id: &str, word: &Word, cx: &App) -> bool { word.own.is_some() || self.store.read(cx).trails.values().any(|t| t.steps.iter().any(|s| uses(id, &word.panel, s))) }
     /// The tools with a page for the side: id, name, picture, and whether it is the one on the screen (or on its way there).
     pub fn choices(&self) -> Vec<(String, String, Option<Arc<Image>>, bool)> { let on = self.current(); self.sides.iter().map(|s| (s.id.clone(), s.name.clone(), s.mark.clone(), on.as_ref() == Some(&s.id))).collect() }
     fn current(&self) -> Option<String> { if !self.open || self.leaving { return None } self.next.clone().or_else(|| self.side().map(|s| s.id.clone())) }
@@ -153,7 +163,10 @@ impl Live {
     /// Another project came to the front: each keeps its own side, one with Kiln, one with the simulator, one with none.
     fn turn_to(&mut self, to: std::path::PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let had = self.current(); let old = std::mem::replace(&mut self.project, to); if !old.as_os_str().is_empty() { self.kept.insert(old, had.clone()); }
-        let want = self.kept.get(&self.project).cloned().flatten(); if want == had { return }
+        let want = self.kept.get(&self.project).cloned().flatten(); let name = called(&self.project);
+        // A tool with something of its own for each project: what it said was about the other one.
+        for s in &mut self.sides { if s.word.own.is_some() { s.word.turn_to(&name); if self.offer.as_ref().is_some_and(|o| o.tool == s.id) { self.offer = None; } } }
+        let apart = want.as_ref().is_some_and(|w| self.sides.iter().any(|s| s.id == *w && s.word.own.is_some())); if want == had && !apart { return }
         // At once, without the slide of one tool to the other: the whole page changes.
         self.shot += 1; self.turn += 1; self.next = None; self.out = None; self.leaving = false; self.tail = false; self.view = None; self.still = None; self.shape = None; self.dismissed.clear(); self.open = want.is_some(); self.want = want; cx.notify(); self.start(window, cx);
     }
@@ -178,7 +191,7 @@ impl Live {
     pub fn keep_width(&self) { if self.fit().is_some() { return } crate::native::set_pref("live-width", &self.width.round().to_string()); }
     /// The card over the message box, while there is something to watch that is not on the screen.
     pub fn card(&self, me: &Entity<Self>, cx: &App) -> AnyElement {
-        let on = self.offer.as_ref().is_some_and(|o| self.sides.iter().any(|s| s.id == o.tool && self.used_here(&s.id, &s.word.panel, cx)) && self.current().as_ref() != Some(&o.tool) && self.dismissed != format!("{} {}", o.tool, o.id) && self.sides.iter().any(|s| s.id == o.tool));
+        let on = self.offer.as_ref().is_some_and(|o| self.sides.iter().any(|s| s.id == o.tool && self.used_here(&s.id, &s.word, cx)) && self.current().as_ref() != Some(&o.tool) && self.dismissed != format!("{} {}", o.tool, o.id) && self.sides.iter().any(|s| s.id == o.tool));
         // It opens and closes by its height, so the messages above move with it.
         motion::fold(div().overflow_hidden().flex_none().children(self.offer_row(me, cx)), "live-card-fold", on, |e, v| { let v = v.clamp(0., 1.); e.h(px(56. * v)).opacity(v).when(v < 0.01, |e| e.invisible()) }).into_any_element()
     }
@@ -227,9 +240,15 @@ mod tests {
     }
     #[::core::prelude::v1::test] fn a_tool_only_shows_pages_of_its_own() {
         let at = "http://127.0.0.1:3290/";
-        assert_eq!(word(at, &json!({ "panel": "/?panel=1", "live": { "id": "a", "title": "Tren", "step": "Kazan" } })), Some(Word { panel: "http://127.0.0.1:3290/?panel=1".into(), now: Some(("a".into(), "Tren".into(), "Kazan".into(), false)), fit: None }));
+        assert_eq!(word(at, &json!({ "panel": "/?panel=1", "live": { "id": "a", "title": "Tren", "step": "Kazan" } })), Some(Word { panel: "http://127.0.0.1:3290/?panel=1".into(), now: Some(("a".into(), "Tren".into(), "Kazan".into(), false)), fit: None, own: None }));
         assert_eq!(word(at, &json!({ "panel": "/", "live": null })).unwrap().now, None); assert_eq!(word(at, &json!({ "name": "Grab" })), None);
         for x in ["https://example.com/", "//example.com/x", "javascript:alert(1)", "file:///c:/x", "http://127.0.0.1:1/"] { assert_eq!(word(at, &json!({ "panel": x })), None, "{x}"); }
+    }
+    #[::core::prelude::v1::test] fn each_project_has_its_own_page_of_a_tool() {
+        assert_eq!(called(std::path::Path::new("/x/FitGoblin")), "fitgoblin");
+        let mut w = word("http://127.0.0.1:3280/", &json!({ "panel": "/?panel=1&project=a", "project": "a", "live": { "id": "1", "title": "iPhone", "step": "Tap" } })).unwrap(); assert_eq!(w.own.as_deref(), Some("a"));
+        w.turn_to("peach cord"); assert_eq!(w.panel, "http://127.0.0.1:3280/?panel=1&project=peach+cord"); assert_eq!((w.own.as_deref(), w.now), (Some("peach cord"), None));
+        assert_eq!(word("http://127.0.0.1:3280/", &json!({ "panel": "/", "project": "" })).unwrap().own, None);
     }
     #[::core::prelude::v1::test] fn a_phone_gets_no_more_room_than_it_needs() {
         let f = Fit::read(&json!({ "width": 400, "height": 800, "x": 28, "y": 100 })).unwrap(); assert_eq!(f.width(546.), 236f32.max(300.)); assert_eq!(f.width(746.), 336.); assert_eq!(f.width(4000.), 436.);

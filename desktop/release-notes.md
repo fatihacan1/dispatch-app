@@ -1,4 +1,3 @@
-0.2.38
-- **Phone: send files and photos.** What you attach on the phone now reaches the agent. This needs the new phone app (build 14).
-- **Phone: a better Memory page.** It now gets the short summary of each entry and whether it belongs to the project or to everything.
-- **The coloured line round the message box** is smooth at the corners too, also on a 1080p screen.
+0.2.39
+- **Every project has a simulator of its own.** Two projects can test at the same time, one on the iPhone and one on the Android phone, and the panel on the right shows the phone of the project you are in.
+- **"Show live" in the chat** appears whenever an agent of your project uses the simulator, however it calls it.
