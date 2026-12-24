@@ -131,12 +131,15 @@ pub fn open_pane(which: &str) { let _ = std::process::Command::new("/usr/bin/ope
 /// What to tell the agent when a permission is missing (the pane is opened for the user once).
 pub fn need_access() -> Option<String> {
     if trusted(false) { return None }
-    static ASKED: std::sync::Once = std::sync::Once::new(); ASKED.call_once(|| { trusted(true); open_pane("Accessibility"); });
+    // Only the system's own question: it has its own button to Settings, and a pane opened as well lay on top of it.
+    static ASKED: std::sync::Once = std::sync::Once::new(); ASKED.call_once(|| { trusted(true); });
     Some("Bellyflop needs Accessibility access to read and use other apps. Tell the user: System Settings > Privacy & Security > Accessibility, turn on Dispatch (or bellyflop), then try again.".into())
 }
 pub fn need_record() -> Option<String> {
     if can_record() { return None }
-    static ASKED: std::sync::Once = std::sync::Once::new(); ASKED.call_once(|| { ask_record(); open_pane("ScreenCapture"); });
+    // One question at a time: while Accessibility is still asked for, this one waits, so two windows never lie on each other.
+    if !trusted(false) { let _ = need_access(); return Some("Bellyflop needs Accessibility access first. Tell the user: System Settings > Privacy & Security > Accessibility, turn on Dispatch, then try again.".into()) }
+    static ASKED: std::sync::Once = std::sync::Once::new(); ASKED.call_once(|| { ask_record(); });
     Some("Bellyflop needs Screen Recording access to see the screen. Tell the user: System Settings > Privacy & Security > Screen Recording, turn on Dispatch (or bellyflop), then try again.".into())
 }
 

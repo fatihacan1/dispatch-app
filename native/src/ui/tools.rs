@@ -108,7 +108,7 @@ impl Tools {
             cx.subscribe_in(&name, window, |s: &mut Self, n, e: &InputEvent, _, cx| if let InputEvent::PressEnter { .. } = e { let v: String = n.read(cx).value().trim().chars().take(24).collect(); if let Some((id, _)) = s.renaming.take() && !v.is_empty() { s.change(|l| if let Some(f) = l.folders.iter_mut().find(|f| f.id == id) { f.name = v; }, cx); } cx.notify(); }),
         ];
         // A page that does not answer is asked again every three seconds, like the old one.
-        cx.spawn_in(window, async move |this, cx| loop { cx.background_executor().timer(Duration::from_secs(3)).await; if this.update_in(cx, |s, w, cx| s.probe(w, cx)).is_err() { break } }).detach();
+        cx.spawn_in(window, async move |this, cx| loop { cx.background_executor().timer(Duration::from_secs(3)).await; if this.update_in(cx, |s, w, cx| { s.retry_marks(cx); s.probe(w, cx) }).is_err() { break } }).detach();
         Self { voice: Value::Null, opening: HashSet::new(), store, items: vec![], layout: Layout::default(), current: String::new(), up: HashMap::new(), views: HashMap::new(), status: HashMap::new(), marks: HashMap::new(), asked: HashSet::new(), own, shown: false, covered: false, still: None, ready: false, turn: 0, shape: None, send, name, renaming: None, _subs: subs }
     }
     pub fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -124,6 +124,10 @@ impl Tools {
     pub fn pages(&self) -> Vec<(String, String, String, Option<Arc<Image>>)> { self.items.iter().filter(|x| g(x, "pageUrl").starts_with("http")).map(|x| { let id = g(x, "id"); let m = self.marks.get(&id).cloned(); (id, g(x, "name"), g(x, "pageUrl"), m) }).collect() }
     pub fn rows(&self) -> usize { self.items.len() }
     fn tool(&self, id: &str) -> Option<&Value> { self.items.iter().find(|x| g(x, "id") == id) }
+    /// A tool that was not up yet when the list came has no icon: it is asked for again until the tool answers, then kept.
+    fn retry_marks(&mut self, cx: &mut Context<Self>) {
+        for x in self.items.clone() { let id = g(&x, "id"); if id == "bellyflop" || self.marks.contains_key(&id) || word_icon(&g(&x, "pageIcon")).is_some() { continue } if self.asked.insert(format!("{id} {}", g(&x, "pageUrl"))) { self.find_mark(id, g(&x, "pageUrl"), g(&x, "pageIcon"), cx); } }
+    }
     fn find_mark(&self, id: String, page: String, own: String, cx: &mut Context<Self>) {
         let Some(core) = self.store.read(cx).core.clone() else { return }; let key = id.clone(); let job = cx.background_spawn(async move { let r = favicon(&page, &own); if let Some((u, _)) = &r { let _ = core.invoke("custom-tools:icon-loaded", json!([key, u])); } r });
         cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { match r { Some((_, i)) => { s.marks.insert(id, Arc::new(i)); } None => { let k = format!("{id} "); s.asked.retain(|x| !x.starts_with(&k)); } } cx.notify(); }); }).detach();
