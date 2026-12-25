@@ -18,10 +18,10 @@ pub struct TerminalView { name: String, store: Entity<Store>, term: Term<Replies
 impl TerminalView {
     pub fn new(name: String, store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let dim = Dim { cols: 100, rows: 30 };
-        let sub = cx.subscribe(&store, |s: &mut Self, _, e: &Feed, cx| match e { Feed::Terminal(n, d) if *n == s.name => { s.feed(d.as_bytes()); let r = std::mem::take(&mut *s.replies.0.lock().unwrap()); for r in r { s.send(r, cx); } s.soon(cx); } Feed::Restarted(n) if *n == s.name => s.reload(cx), _ => {} });
+        let sub = cx.subscribe(&store, |s: &mut Self, _, e: &Feed, cx| match e { Feed::Terminal(n, d) if *n == s.name => { s.feed(d.as_bytes()); /* Questions in what is shown again were answered long ago. */ if d.starts_with(crate::back::screen::PICTURE) { s.replies.0.lock().unwrap().clear(); } let r = std::mem::take(&mut *s.replies.0.lock().unwrap()); for r in r { s.send(r, cx); } s.soon(cx); } Feed::Restarted(n) if *n == s.name && s.sized => s.load(cx), _ => {} });
         let replies = Replies::default();
-        let mut s = Self { name, store, term: screen(&dim, &replies), replies, area: Bounds::default(), cell: size(px(7.8), px(19.)), drag: false, held: false, parser: Processor::new(), dim, focus: cx.focus_handle(), scroll: 0., small: false, pane: false, wanted: dim, sized: false, due: false, rows: vec![], _sub: sub };
-        s.reload(cx); s.redraw(cx); s
+        let s = Self { name, store, term: screen(&dim, &replies), replies, area: Bounds::default(), cell: size(px(7.8), px(19.)), drag: false, held: false, parser: Processor::new(), dim, focus: cx.focus_handle(), scroll: 0., small: false, pane: false, wanted: dim, sized: false, due: false, rows: vec![], _sub: sub };
+        s
     }
     /// A small monitor: shows the program, takes no keys.
     pub fn mini(name: String, store: Entity<Store>, cx: &mut Context<Self>) -> Self { let mut s = Self::new(name, store, cx); s.small = true; s }
@@ -29,14 +29,22 @@ impl TerminalView {
     pub fn pane(name: String, store: Entity<Store>, cx: &mut Context<Self>) -> Self { let mut s = Self::new(name, store, cx); s.pane = true; s }
     pub fn focused(&self, window: &Window) -> bool { self.focus.is_focused(window) }
     /// This view is on screen now, so the program gets its size.
-    pub fn claim(&self, cx: &mut Context<Self>) { self.redraw(cx); }
+    pub fn claim(&mut self, cx: &mut Context<Self>) { if self.sized { self.load(cx); } }
     pub fn focus(&self, window: &mut Window, cx: &mut App) { window.focus(&self.focus, cx); }
-    /// A view that opens on a running program: one column wider and back, so a full-screen program draws itself for this size.
+    /// One column wider and back: the console of Windows then draws the whole screen again.
     fn redraw(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| for wide in [1, 0] { cx.background_executor().timer(std::time::Duration::from_millis(if wide == 1 { 400 } else { 150 })).await; let _ = this.update(cx, |s, cx| s.tell_size(wide, cx)); }).detach();
     }
     fn tell_size(&self, wider: usize, cx: &mut Context<Self>) { let (name, d) = (self.name.clone(), self.dim); if wider == 0 { let n = name.clone(); self.store.update(cx, |s, _| { s.dims.insert(n, (d.cols, d.rows)); }); } if let Some(core) = self.store.read(cx).core.clone() { cx.background_spawn(async move { let _ = core.send("resize", json!([name, d.cols + wider, d.rows])); }).detach(); } }
     fn feed(&mut self, data: &[u8]) { self.parser.advance(&mut self.term, &line_ends(data)); }
+    /// The program gets the size of this view, then the view gets the whole screen as it is. Only once the size is known: drawn for another
+    /// one it filled a part of the view and the lines ran into each other.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let Some(core) = self.store.read(cx).core.clone() else { return }; let (name, d) = (self.name.clone(), self.dim); self.store.update(cx, |s, _| { s.dims.insert(name.clone(), (d.cols, d.rows)); });
+        let job = cx.background_spawn(async move { let _ = core.send("resize", json!([name, d.cols, d.rows])); core.invoke("screen", json!([name])).is_ok() });
+        // An older Dispatch on another computer, or a terminal that keeps no screen: its output is played again.
+        cx.spawn(async move |this, cx| if !job.await { let _ = this.update(cx, |s, cx| { s.reload(cx); s.redraw(cx); }); }).detach(); if cfg!(windows) { self.redraw(cx); }
+    }
     fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(core) = self.store.read(cx).core.clone() else { return }; let name = self.name.clone();
         let job = cx.background_spawn(async move { core.invoke("output", json!([name])) });
@@ -47,7 +55,7 @@ impl TerminalView {
     /// The place got another size. While a panel slides it does so in every frame, and each new size makes the program draw
     /// its whole screen again; so only the size it stays at counts. The very first one counts at once.
     fn want(&mut self, dim: Dim, cx: &mut Context<Self>) {
-        if dim == self.wanted && self.sized { return } self.wanted = dim; if !std::mem::replace(&mut self.sized, true) { self.fit(dim, cx); return }
+        if dim == self.wanted && self.sized { return } self.wanted = dim; if !self.sized { if dim.cols < 10 || dim.rows < 2 { return } self.sized = true; self.dim = dim; self.term.resize(dim); self.load(cx); cx.notify(); return }
         cx.spawn(async move |this, cx| { cx.background_executor().timer(std::time::Duration::from_millis(110)).await; let _ = this.update(cx, |s, cx| if s.wanted == dim { s.fit(dim, cx) }); }).detach();
     }
     fn fit(&mut self, dim: Dim, cx: &mut Context<Self>) {
@@ -141,6 +149,8 @@ pub fn bytes_for(key: &str, ch: Option<&str>, ctrl: bool, alt: bool, shift: bool
     })
 }
 
+/// A sign the terminal's font may not have (✻ ⏺ ⠋ and the like): it comes from another font, as wide as that one likes. Letters and the lines of boxes are the font's own.
+fn own_piece(c: char) -> bool { !c.is_ascii() && !c.is_alphanumeric() && !('\u{2500}'..='\u{259f}').contains(&c) && c > '\u{ff}' }
 fn color(c: Ansi, th: &Theme, fg: bool) -> Hsla {
     match c {
         Ansi::Spec(c) => rgb(((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32).into(),
@@ -153,8 +163,8 @@ fn bright(c: Ansi) -> Ansi { match c { Ansi::Named(n) if (n as usize) < 8 => Ans
 /// A colour as a number, to see quickly whether a line changed.
 fn tint(c: Ansi) -> u32 { match c { Ansi::Named(n) => n as u32, Ansi::Indexed(i) => 1 << 25 | i as u32, Ansi::Spec(c) => 1 << 26 | (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32 } }
 /// A line as it was last drawn: what it said, its letters and what lies behind them.
-struct Row { key: u64, line: Option<ShapedLine>, back: Vec<(usize, usize, Hsla)> }
-struct Cells { lines: Vec<(usize, ShapedLine)>, back: Vec<(usize, usize, usize, Hsla)>, cursor: Option<(usize, usize)> }
+struct Row { key: u64, line: Vec<(usize, ShapedLine)>, back: Vec<(usize, usize, Hsla)> }
+struct Cells { lines: Vec<(usize, usize, ShapedLine)>, back: Vec<(usize, usize, usize, Hsla)>, cursor: Option<(usize, usize)> }
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -172,22 +182,25 @@ impl Render for TerminalView {
                 for row in 0..s.dim.rows {
                     let line = Line(row as i32 - off); let cells = &s.term.grid()[line];
                     // A line that says the same as before is taken as it was.
-                    let key = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); (look, s.dim.cols).hash(&mut h); for col in 0..s.dim.cols { let c = &cells[Column(col)]; (c.c, c.flags.bits(), tint(c.fg), tint(c.bg)).hash(&mut h); if let Some(r) = &sel { r.contains(TPoint::new(line, Column(col))).hash(&mut h); } } h.finish() };
-                    if let Some(Some(r)) = s.rows.get(row) && r.key == key { out.back.extend(r.back.iter().map(|b| (row, b.0, b.1, b.2))); if let Some(l) = &r.line { out.lines.push((row, l.clone())); } continue }
+                    let key = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); (look, s.dim.cols).hash(&mut h); for col in 0..s.dim.cols { let c = &cells[Column(col)]; (c.c, c.zerowidth(), c.flags.bits(), tint(c.fg), tint(c.bg)).hash(&mut h); if let Some(r) = &sel { r.contains(TPoint::new(line, Column(col))).hash(&mut h); } } h.finish() };
+                    if let Some(Some(r)) = s.rows.get(row) && r.key == key { out.back.extend(r.back.iter().map(|b| (row, b.0, b.1, b.2))); out.lines.extend(r.line.iter().map(|(c, l)| (row, *c, l.clone()))); continue }
+                    // The letters of a piece stand one cell apart, each. After one that takes two cells, or a sign from another font that may be of any width, a new piece begins at its own place.
+                    let mut line_of: Vec<(usize, ShapedLine)> = vec![]; let mut from = 0; let mut cut = false; let shape = |text: &mut String, runs: &mut Vec<TextRun>, from: usize, to: &mut Vec<(usize, ShapedLine)>| { let (t, r) = (std::mem::take(text), std::mem::take(runs)); if !t.trim().is_empty() { to.push((from, window.text_system().shape_line(t.into(), size, &r, Some(cell_w)))); } };
                     let mut text = String::new(); let mut runs: Vec<TextRun> = vec![]; let mut faces: Vec<Flags> = vec![]; let mut back: Vec<(usize, usize, Hsla)> = vec![]; let face = Flags::BOLD | Flags::ITALIC | Flags::ALL_UNDERLINES | Flags::STRIKEOUT;
                     for col in 0..s.dim.cols {
                         let c = &cells[Column(col)]; if c.flags.contains(Flags::WIDE_CHAR_SPACER) { continue }
                         let (mut fg, mut bg) = (color(if c.flags.contains(Flags::BOLD) { bright(c.fg) } else { c.fg }, &th2, true), color(c.bg, &th2, false)); if c.flags.contains(Flags::INVERSE) { std::mem::swap(&mut fg, &mut bg); } if c.flags.contains(Flags::DIM) { fg = fg.opacity(0.65); }
                         if sel.is_some_and(|r| r.contains(TPoint::new(line, Column(col)))) { bg = th2.term_selection; }
                         if bg != th2.term_bg { match back.last_mut() { Some(l) if l.1 == col && l.2 == bg => l.1 = col + 1, _ => back.push((col, col + 1, bg)) } }
-                        let ch = if c.c == '\0' || c.flags.contains(Flags::HIDDEN) { ' ' } else { c.c }; text.push(ch); let len = ch.len_utf8(); let how = c.flags & face;
+                        let ch = if c.c == '\0' || c.flags.contains(Flags::HIDDEN) { ' ' } else { c.c }; let apart = c.flags.contains(Flags::WIDE_CHAR) || own_piece(ch); if (cut || apart) && !text.is_empty() { shape(&mut text, &mut runs, from, &mut line_of); faces.clear(); } if text.is_empty() { from = col; } cut = apart;
+                        text.push(ch); let mut len = ch.len_utf8(); for z in c.zerowidth().into_iter().flatten().filter(|z| !matches!(z, '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0e}')) { text.push(*z); len += z.len_utf8(); } let how = c.flags & face;
                         if let (Some(r), Some(f)) = (runs.last_mut(), faces.last()) && *f == how && (r.color == fg || (ch == ' ' && how.is_empty())) { r.len += len; continue }
                         let mut f = mono.clone(); if c.flags.contains(Flags::BOLD) { f.weight = FontWeight::MEDIUM; } if c.flags.contains(Flags::ITALIC) { f.style = FontStyle::Italic; }
                         let underline = c.flags.intersects(Flags::ALL_UNDERLINES).then(|| UnderlineStyle { thickness: px(1.), color: Some(fg), wavy: c.flags.contains(Flags::UNDERCURL) }); let strikethrough = c.flags.contains(Flags::STRIKEOUT).then(|| StrikethroughStyle { thickness: px(1.), color: Some(fg) });
                         runs.push(TextRun { len, font: f, color: fg, background_color: None, underline, strikethrough }); faces.push(how);
                     }
-                    let shaped = (!text.trim().is_empty()).then(|| window.text_system().shape_line(text.into(), size, &runs, Some(cell_w)));
-                    out.back.extend(back.iter().map(|b| (row, b.0, b.1, b.2))); if let Some(l) = &shaped { out.lines.push((row, l.clone())); } fresh.push((row, Row { key, line: shaped, back }));
+                    shape(&mut text, &mut runs, from, &mut line_of);
+                    out.back.extend(back.iter().map(|b| (row, b.0, b.1, b.2))); out.lines.extend(line_of.iter().map(|(c, l)| (row, *c, l.clone()))); fresh.push((row, Row { key, line: line_of, back }));
                 }
                 let p = s.term.grid().cursor.point; let r = p.line.0 + off; if r >= 0 && (r as usize) < s.dim.rows && s.term.mode().contains(TermMode::SHOW_CURSOR) { out.cursor = Some((r as usize, p.column.0)); }
                 if !fresh.is_empty() { paint_me.update(cx, |s, _| { let n = s.dim.rows; s.rows.resize_with(n, || None); for (i, r) in fresh { s.rows[i] = Some(r); } }); }
@@ -197,7 +210,7 @@ impl Render for TerminalView {
                 let at = |row: usize, col: usize| point(b.origin.x + cell_w * col as f32, b.origin.y + line_h * row as f32);
                 for (row, from, to, c) in cells.back { window.paint_quad(fill(Bounds::new(at(row, from), gpui_kit::size(cell_w * (to - from) as f32, line_h)), c)); }
                 if let Some((r, c)) = cells.cursor.filter(|_| !small) { let q = Bounds::new(at(r, c), gpui_kit::size(if focused { cell_w } else { px(1.5) }, line_h)); window.paint_quad(fill(q, th.term_cursor.opacity(if focused { 0.55 } else { 0.8 }))); }
-                for (row, l) in cells.lines { let _ = l.paint(at(row, 0), line_h, TextAlign::Left, None, window, cx); }
+                for (row, col, l) in cells.lines { let _ = l.paint(at(row, col), line_h, TextAlign::Left, None, window, cx); }
             }).size_full())
     }
 }

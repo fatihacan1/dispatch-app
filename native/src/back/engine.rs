@@ -327,6 +327,13 @@ impl Engine {
         }
     }
     /// Terminal text goes to the window in batches (every 30 ms), not one event per chunk.
+    /// A window opened on this terminal: it gets the whole screen, in the same line as the output. So nothing the program writes meanwhile is
+    /// lost or drawn twice; what waited to be sent is in the picture already.
+    pub fn show_screen(&mut self, name: &str) -> anyhow::Result<Value> {
+        use super::screen::PICTURE; if self.host.custom_tools().is_some_and(|c| c.output(name).is_some()) { anyhow::bail!("This terminal keeps its output only") }
+        let d = if let Some(a) = self.agent(name) { let p = a.view.picture(); if a.view.whole() { format!("{PICTURE}{p}") } else { format!("{PICTURE}{}{p}", a.output) } } else if let Some(x) = self.shells.get(name) { format!("{PICTURE}{}", x.output) } else { anyhow::bail!("No such terminal: {name}") };
+        self.term_batch.retain(|(n, _)| n != name); self.terminal_out(name, &d); Ok(json!(true))
+    }
     pub fn terminal_out(&mut self, name: &str, data: &str) {
         match self.term_batch.iter_mut().find(|(n, _)| n == name) { Some((_, d)) => d.push_str(data), None => self.term_batch.push((name.into(), data.into())) }
         if self.term_timer.is_none() { self.term_timer = Some(self.later(30, |e| { e.term_timer = None; for (n, d) in std::mem::take(&mut e.term_batch) { e.notify("terminal", json!({ "name": n, "data": d })); } })); }

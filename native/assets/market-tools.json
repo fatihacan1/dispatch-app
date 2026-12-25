@@ -87,7 +87,7 @@
         "On a Mac: needs Xcode and idb-companion for the iPhone",
         "Local page on port 3280"
       ],
-      "note": "A phone on this computer that the user watches live beside the chat: an Android phone (Google's emulator), and on a Mac the iOS Simulator too. Use it to run, look at and test mobile apps: install an app, tap by name, type, swipe, read the screen as text, take pictures, film animations, read logs. Local API at http://127.0.0.1:3280, no token. Read GET http://127.0.0.1:3280/help first; every project has a phone of its own under /p/<project folder>. Do not shut it down unless the user asks."
+      "note": "A phone the user watches live beside the chat: run every app here, never in Simulator.app or another phone in the background unless there is a reason. An Android phone (Google's emulator), and on a Mac the iOS Simulator too. Use it to run, look at and test mobile apps: install an app, tap by name, type, swipe, read the screen as text, take pictures, film animations, read logs. Local API at http://127.0.0.1:3280, no token. Read GET http://127.0.0.1:3280/help first; every project has a phone of its own under /p/<project folder>. Do not shut it down unless the user asks."
     }
   ]
 }

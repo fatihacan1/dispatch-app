@@ -15,9 +15,12 @@ fn open(s: &Start) -> std::io::Result<(std::process::Child, File)> {
     if !s.cwd.is_empty() { c.current_dir(&s.cwd); }
     c.stdin(Stdio::from(slave.try_clone()?)).stdout(Stdio::from(slave.try_clone()?)).stderr(Stdio::from(slave));
     // Below normal priority, as on Windows.
-    unsafe { c.pre_exec(|| { if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 { return Err(std::io::Error::last_os_error()) } libc::nice(5); Ok(()) }) };
+    unsafe { c.pre_exec(|| { if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 { return Err(std::io::Error::last_os_error()) } libc::nice(5); hear(); Ok(()) }) };
     Ok((c.spawn()?, master))
 }
+/// On a Mac the threads the system lends (Dispatch works on them) let no signal through, and a program inherits that: it never heard that its
+/// terminal has another size and went on drawing for the first one, in a corner. Between fork and exec: only what is safe there.
+fn hear() { unsafe { let mut none: libc::sigset_t = std::mem::zeroed(); libc::sigemptyset(&mut none); libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut()); } }
 /// `say` hears everything the program prints, then its exit code, on a thread of its own.
 pub fn spawn(s: &Start, mut say: impl FnMut(Said) + Send + 'static) -> Result<Arc<Term>> {
     let (mut child, master) = open(s).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("File not found: {}", s.file) } else { anyhow!("{} could not start: {e}", s.file) })?;
@@ -51,3 +54,20 @@ impl Term {
 }
 /// Only Windows needs a second copy of Dispatch to end a console's programs.
 pub fn end_console() -> Option<i32> { None }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// As on the threads macOS lends: every signal is held back where the program is started, and it hears of its new size all the same.
+    #[test]
+    fn a_program_hears_that_its_terminal_has_another_size() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = std::thread::spawn(move || {
+            unsafe { let mut all: libc::sigset_t = std::mem::zeroed(); libc::sigfillset(&mut all); libc::pthread_sigmask(libc::SIG_SETMASK, &all, std::ptr::null_mut()); }
+            let line = "trap 'stty size' WINCH; echo ready; i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done";
+            spawn(&Start { file: "/bin/sh".into(), line: Some(line.into()), cols: 100, rows: 30, ..Default::default() }, move |s| if let Said::Text(t) = s { let _ = tx.send(t); }).unwrap()
+        }).join().unwrap();
+        let wait = |what: &str| { let (mut all, end) = (String::new(), Instant::now() + Duration::from_secs(8)); while !all.contains(what) && Instant::now() < end { if let Ok(t) = rx.recv_timeout(Duration::from_millis(200)) { all += &t; } } all };
+        assert!(wait("ready").contains("ready")); t.resize(123, 38); let said = wait("38 123"); let _ = t.kill().join(); assert!(said.contains("38 123"), "{said:?}");
+    }
+}

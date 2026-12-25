@@ -133,6 +133,7 @@ impl Engine {
             "telegram:owner" => self.tg_owner().map_or(Value::Null, Value::from),
             "telegram:set-owner" => self.set_tg_owner(&js::lit(a.get(0)))?.into(),
             "output" => self.host.custom_tools().and_then(|c| c.output(&name())).or_else(|| self.agent(&name()).map(|x| x.output.clone())).filter(|o| !o.is_empty()).or_else(|| self.shells.get(&name()).map(|x| x.output.clone())).unwrap_or_default().into(),
+            "screen" => self.show_screen(&name())?,
             "start" => self.start_call(&arg(a, 0), arg(a, 1).as_str())?,
             "operation:reset" => self.reset()?,
             "templates:save-agent" => {

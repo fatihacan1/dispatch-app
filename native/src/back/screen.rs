@@ -1,7 +1,7 @@
 //! What an agent's terminal really shows. The output of a TUI is cursor moves and partial redraws, so a menu, an idle prompt or a running
 //! turn is read from the screen the user would see: a headless terminal turns the stream back into lines, and these functions read them.
 use super::{js::{self, trim}, small::WS};
-use alacritty_terminal::{Term, event::{Event, EventListener}, grid::Dimensions, index::{Column, Line}, term::{Config, cell::Flags}, vte::ansi::Processor};
+use alacritty_terminal::{Term, event::{Event, EventListener}, grid::Dimensions, index::{Column, Line}, term::{Config, TermMode, cell::{Cell, Flags}}, vte::ansi::{Color, Processor}};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -190,6 +190,18 @@ pub fn claude_status(lines: &[String]) -> Option<(String, String)> {
         assert_eq!(l("✢ Brewing…"), is("Brewing", "")); assert_eq!(l("● Done.\n✻ Worked for 12s\n❯ "), None);
     }
 }
+/// How a picture of the whole screen begins: everything before it is forgotten. A window that opens on a running program gets one.
+pub const PICTURE: &str = "\x1bc\x1b[0;0m";
+/// Colours and faces of a cell, as a program would write them.
+fn look(c: &Cell) -> String {
+    let mut s = String::from("\x1b[0"); let f = c.flags;
+    for (flag, n) in [(Flags::BOLD, "1"), (Flags::DIM, "2"), (Flags::ITALIC, "3"), (Flags::UNDERLINE, "4"), (Flags::DOUBLE_UNDERLINE, "4:2"), (Flags::UNDERCURL, "4:3"), (Flags::DOTTED_UNDERLINE, "4:4"), (Flags::DASHED_UNDERLINE, "4:5"), (Flags::INVERSE, "7"), (Flags::HIDDEN, "8"), (Flags::STRIKEOUT, "9")] { if f.contains(flag) { s.push(';'); s.push_str(n); } }
+    for (c, base) in [(c.fg, 30u16), (c.bg, 40)] { match c {
+        Color::Named(n) => match n as usize { n @ 0..=7 => s.push_str(&format!(";{}", base + n as u16)), n @ 8..=15 => s.push_str(&format!(";{}", base + 52 + n as u16)), _ => {} },
+        Color::Indexed(i) => s.push_str(&format!(";{};5;{i}", base + 8)), Color::Spec(c) => s.push_str(&format!(";{};2;{};{};{}", base + 8, c.r, c.g, c.b)),
+    } }
+    s.push('m'); s
+}
 /// A headless terminal: it takes what a program writes and gives back the rows of the screen.
 pub struct Screen { term: Term<Quiet>, parser: Processor, eol: bool }
 impl Screen {
@@ -198,6 +210,20 @@ impl Screen {
     /// A size under 2 is ignored.
     pub fn resize(&mut self, cols: usize, rows: usize) { if cols > 1 && rows > 1 { self.term.resize(Size(cols, rows)); } }
     pub fn size(&self) -> (usize, usize) { (self.term.columns(), self.term.screen_lines()) }
+    /// The program has a screen of its own, without lines that scrolled away (an editor, Claude in full screen).
+    pub fn whole(&self) -> bool { self.term.mode().contains(TermMode::ALT_SCREEN) }
+    /// The screen as a program would draw it at once: its modes, every row, the cursor and the colours it goes on with. Drawn over
+    /// whatever is there. Programs draw only what changed, so a window that comes later cannot work it out from the last of the output.
+    pub fn picture(&self) -> String {
+        let (g, m) = (self.term.grid(), self.term.mode()); let mut o = String::from(if self.whole() { "\x1b[?1049h" } else { "\x1b[?1049l" }); o.push_str("\x1b[r\x1b[?6l\x1b[4l\x1b[?7l");
+        for r in 0..self.term.screen_lines() {
+            let row = &g[Line(r as i32)]; o.push_str(&format!("\x1b[{};1H\x1b[0m\x1b[2K", r + 1)); let plain = look(&Cell::default()); let mut was = plain.clone();
+            let end = (0..self.term.columns()).rev().find(|&c| { let x = &row[Column(c)]; !matches!(x.c, ' ' | '\0') || look(x) != plain }).map_or(0, |c| c + 1);
+            for c in 0..end { let x = &row[Column(c)]; if x.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) { if x.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) { o.push(' '); } continue } let l = look(x); if l != was { o.push_str(&l); was = l; } o.push(if x.c < ' ' { ' ' } else { x.c }); o.extend(x.zerowidth().into_iter().flatten()); }
+        }
+        for (f, n) in [(TermMode::APP_CURSOR, "?1"), (TermMode::MOUSE_REPORT_CLICK, "?1000"), (TermMode::MOUSE_DRAG, "?1002"), (TermMode::MOUSE_MOTION, "?1003"), (TermMode::FOCUS_IN_OUT, "?1004"), (TermMode::UTF8_MOUSE, "?1005"), (TermMode::SGR_MOUSE, "?1006"), (TermMode::BRACKETED_PASTE, "?2004"), (TermMode::LINE_WRAP, "?7"), (TermMode::INSERT, "4")] { if m.contains(f) { o.push_str(&format!("\x1b[{n}h")); } }
+        if m.contains(TermMode::APP_KEYPAD) { o.push_str("\x1b="); } let p = g.cursor.point; o.push_str(&format!("{}\x1b[{};{}H\x1b[?25{}", look(&g.cursor.template), p.line.0 + 1, p.column.0 + 1, if m.contains(TermMode::SHOW_CURSOR) { 'h' } else { 'l' })); o
+    }
     /// Every row of the screen as text, without the empty end.
     pub fn lines(&self) -> Vec<String> {
         let g = self.term.grid(); (0..self.term.screen_lines()).map(|r| { let s: String = (0..self.term.columns()).filter(|&c| !g[Line(r as i32)][Column(c)].flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| g[Line(r as i32)][Column(c)].c).collect(); s.trim_end_matches(' ').to_string() }).collect()
@@ -237,5 +263,22 @@ impl Screen {
         let m = bare(&format!("Said before.\n{}\n  {t}", "▔".repeat(60))).expect("no menu"); assert!(m.body.starts_with("Continuing"), "{}", m.body);
         // Quoted in a chat it has the prompt box under it, and any other list without hints is still no menu.
         assert!(bare(&format!("{t}\n\n{b}\n> \n{b}", b = "─".repeat(60))).is_none()); assert!(bare("Which one?\n\n    Tea\n  > Coffee").is_none());
+    }
+}
+#[cfg(test)] mod pictures {
+    use super::*;
+    fn same(a: &Screen, b: &Screen) {
+        assert_eq!(a.lines(), b.lines()); let (g, h) = (a.term.grid(), b.term.grid()); assert_eq!(g.cursor.point, h.cursor.point); assert_eq!(a.term.mode(), b.term.mode()); assert_eq!(look(&g.cursor.template), look(&h.cursor.template));
+        for r in 0..a.term.screen_lines() { for c in 0..a.term.columns() { let (x, y) = (&g[Line(r as i32)][Column(c)], &h[Line(r as i32)][Column(c)]); assert_eq!(look(x), look(y), "{r},{c}"); assert_eq!(x.zerowidth(), y.zerowidth(), "{r},{c}"); } }
+    }
+    /// What a window sees that opens later: whatever stood there before, it has the same screen, and goes on the same.
+    #[test] fn a_window_that_opens_later_has_the_same_screen() {
+        let later = "\x1b[4;3H\x1b[KChanged ✻\x1b[1B\x1b[2Dx\x1b[1;1Hö\n\ny";
+        for start in ["\x1b[?1049h\x1b[?1003h\x1b[?1006h\x1b[?2004h\x1b[?25l", "\x1b[?1h\x1b[?7l", ""] {
+            let mut a = Screen::new(40, 12, true); a.write(start.as_bytes()); for i in 0..30 { a.write(format!("line {i} \x1b[1;38;2;10;200;30mgreen\x1b[0m\n").as_bytes()); }
+            a.write("\x1b[2;5H\x1b[48;5;24;91m Türkçe ❤\u{fe0f} 日本 🎉 ok \x1b[0m\x1b[5;1H\x1b[4:3;2;9mwavy\x1b[0m e\u{301}\x1b[7;30H\x1b[7mto the very edge\x1b[0m\x1b[12;1H\x1b[44mbar\x1b[K\x1b[3;8H\x1b[35;1m".as_bytes());
+            let mut b = Screen::new(40, 12, true); b.write("\x1b[?1049h\x1b[?1000h\x1b[7mold \x1b[3;5r rubbish\n\n\n".as_bytes()); b.write(format!("{PICTURE}{}", a.picture()).as_bytes()); same(&a, &b);
+            a.write(later.as_bytes()); b.write(later.as_bytes()); same(&a, &b);
+        }
     }
 }
