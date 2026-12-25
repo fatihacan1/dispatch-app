@@ -65,7 +65,7 @@ pub fn drawer_in<T: 'static>(fills: bool, words: String, hint: &str, close: AnyE
         .child(div().flex_1().min_h_0().child(view)), "drawer-in", 16., 0, cx).into_any_element()
 }
 
-fn scrim(id: &'static str, dark: f32) -> Stateful<Div> { div().id(id).absolute().inset_0().occlude().bg(black().opacity(dark)) }
+pub fn scrim(id: &'static str, dark: f32) -> Stateful<Div> { div().id(id).absolute().inset_0().occlude().bg(black().opacity(dark)) }
 
 pub fn menu(m: &Menu, window: &Window, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let th = t(cx); let hover = th.hover;

@@ -21,7 +21,7 @@ pub fn access_name(provider: &str, v: &str) -> String {
         ("codex", "danger-full-access" | "bypass") => "Full access", ("codex", "never") => "Never ask", ("antigravity", "bypass") => "YOLO", ("copilot", "bypass") => "Allow all", (_, "autopilot") => "Autopilot", (_, v) => v,
     }.into()
 }
-fn risky(v: &str) -> bool { matches!(v, "bypassPermissions" | "bypass" | "danger-full-access" | "never") }
+pub fn risky(v: &str) -> bool { matches!(v, "bypassPermissions" | "bypass" | "danger-full-access" | "never") }
 /// The levels a model really takes.
 pub fn efforts_for(provider: &str, model: &str, templates: &Value) -> Vec<String> {
     if matches!(provider, "antigravity") { return vec![] }

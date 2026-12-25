@@ -1,3 +1,7 @@
+0.2.44
+- **Model, effort and access are one menu.** One button beside the agent's name says what is chosen and opens all three, so you can set them together; the menu stays open until you click away. The row above the chat has room again, and the button is there in a small window too.
+- **The Mac no longer asks for screen recording again and again.** Every agent asked on its own; now all of them together ask at most once in twelve hours. If the switch is on already, macOS takes it only after Dispatch was quit and opened again, and the agents now say so.
+- **The vault can be read on the phone**, with the next version of the phone app. Only reading: private and archived notes stay on the computer.
 0.2.43
 - **Notifications are short and say what matters.** The title says who and which project, the text is one line of at most 90 letters without Markdown, code or links. When the boss asks you something, the notification is that question; a long answer opens in the chat. The same for the notification of the computer when the boss finishes. An approval says that it waits for your OK, never the command itself.
 0.2.42

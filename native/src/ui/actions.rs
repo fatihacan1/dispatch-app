@@ -18,11 +18,11 @@ impl Shell {
     /// A list that belongs to a field: right under it, with the chosen line in sight.
     pub fn open_list(&mut self, under: Bounds<Pixels>, items: Vec<Item>, cx: &mut Context<Self>) { let now = items.iter().position(|i| i.on); self.open_menu(under.origin, items, cx); if let Some(m) = &mut self.menu { m.under = Some(under); if let Some(i) = now { m.scroll.scroll_to_item(i); } } }
 
-    fn change(&mut self, field: &'static str, value: String, cx: &mut Context<Self>) {
+    pub fn change(&mut self, field: &'static str, value: String, cx: &mut Context<Self>) {
         let store = self.store.read(cx); let Some(a) = store.agents.iter().find(|a| a.name == store.selected).cloned() else { return }; let busy = store.working(&a.name); let name = a.name.clone();
         if value == *match field { "model" => &a.model, "effort" => &a.effort, _ => &a.permission } { return }
         if a.stopped || applies_live(&a.provider, field, &value) { self.store.update(cx, |s, cx| s.set(name, field, value, cx)); return }
-        let me = cx.entity().downgrade();
+        self.setup = false; let me = cx.entity().downgrade();
         self.store.update(cx, |s, cx| s.call("agent:keeps-chat", json!([a.name]), cx, move |_, keeps, cx| { cx.defer(move |cx| { let _ = me.update(cx, |s, cx| {
             let text = format!("{}{}", if busy { "Agent is working; switching now interrupts the current task. " } else { "" }, if keeps == json!(true) { "The agent restarts and continues the conversation." } else { "This provider cannot resume, so the conversation starts fresh." });
             let title = if busy { "Agent is working; switch now?" } else { match field { "model" => "Switch model?", "effort" => "Change effort?", _ => "Change permission mode?" } };
@@ -62,14 +62,6 @@ impl Shell {
             items.push(if k=="antigravity"{item.under(crate::lang::literal("Refresh manually. Each reading lasts until the quota resets.").into())}else{item});
         }
         self.open_list(under,items,cx);
-    }
-    pub fn pick(&mut self, field: &'static str, under: Bounds<Pixels>, cx: &mut Context<Self>) {
-        let store = self.store.read(cx); let Some(a) = store.agents.iter().find(|a| a.name == store.selected) else { return };
-        let (key, now) = match field { "model" => ("models", a.model.clone()), "effort" => ("efforts", a.effort.clone()), _ => ("permissions", a.permission.clone()) };
-        let mut values: Vec<String> = store.templates[key][&a.provider].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
-        if field == "effort" { values = super::picker::efforts_for(&a.provider, &a.model, &store.templates); }
-        if field != "model" { values.insert(0, String::new()); } if !values.contains(&now) { values.push(now.clone()); }
-        let mut items: Vec<Item> = values.into_iter().map(|v| { let on = v == now; Item::new(setting(field, &v), move |s, _, cx| s.change(field, v.clone(), cx)).on(on) }).collect(); if field == "model" && !a.provider.starts_with("local") { items.push(Item::new("Custom…", move |s, w, cx| s.open_sheet(windows::Kind::Model(None), now.clone(), w, cx))); } self.open_list(under, items, cx);
     }
     pub fn new_chat(&mut self, cx: &mut Context<Self>) {
         let n = self.store.read(cx).agents.len(); if n == 0 { return }
@@ -158,6 +150,7 @@ impl Shell {
     pub fn keys(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke; let m = super::kit::app_keys(k.modifiers);
         if k.key == "escape" && self.player.is_some() && self.menu.is_none() { self.player = None; self.focus_body(window, cx); cx.stop_propagation(); cx.notify(); return }
+        if k.key == "escape" && self.setup && self.menu.is_none() && self.confirm.is_none() { self.setup = false; cx.stop_propagation(); cx.notify(); return }
         if k.key == "escape" && (self.menu.is_some() || self.confirm.is_some() || self.enlist.is_some() || self.auto.is_some()) { if self.menu.take().is_none() && self.confirm.take().is_none() { match self.enlist.clone() { Some(e) => if !e.update(cx, |e, cx| e.escape(cx)) { self.enlist = None; self.focus_body(window, cx); }, None => self.auto = None } } cx.stop_propagation(); cx.notify(); return }
         if m.control && k.key == "tab" { self.tab("tabs:step", json!(if m.shift { -1 } else { 1 }), cx); cx.stop_propagation(); return }
         if m.control && !m.alt { let files = self.files.clone(); let open = self.page == "chat" && files.read(cx).open; match k.key.as_str() {

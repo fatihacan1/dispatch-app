@@ -80,7 +80,7 @@ def model():
     # The line under the pointer is the one that is chosen, also when the click comes while the list opens.
     f=f'{A}/.dispatch/operations/11111111-1111-4111-8111-111111111111.json'; now=lambda:json.load(open(f,encoding='utf8'))['agents'][0]['model']
     for i in range(12):
-        want='claude-'+('opus-5-6','sonnet-5-6','opus-5-5')[i%3]; st('click id:agent-model'); st(f'click label:"{want}"'); [time.sleep(.2) for _ in range(25) if now()!=want]; check(f'{want} is what the agent gets',now()==want,now())
+        want='claude-'+('opus-5-6','sonnet-5-6','opus-5-5')[i%3]; st('click id:agent-model'); st(f'click label:"{want}"'); st('key escape'); [time.sleep(.2) for _ in range(25) if now()!=want]; check(f'{want} is what the agent gets',now()==want,now())
     # A model chosen on the start screen stays chosen when another project with other boss templates comes to the front.
     st('click label:"Home"'); st('see id:start'); time.sleep(.5); st('click id:Model'); time.sleep(.6); st('click label:"claude-opus-5-6"'); time.sleep(.4); st('click id:tab-1'); time.sleep(2.5)
     if a.bounds('id:start') is None: st('click label:"Home"')

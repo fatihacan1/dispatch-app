@@ -565,6 +565,20 @@ impl Mobile {
             "brain:skills" => { let r = call("skills:list", json!([]))?; if r.is_array() { r } else if r["skills"].is_array() { r["skills"].clone() } else { json!([]) } }
             "brain:templates" => { let r = call("templates:list", json!([]))?; let l = if r.is_array() { r } else { r["items"].clone() }; l.as_array().into_iter().flatten().map(|t| { let mut o = json!({ "name": s(&t["name"]), "provider": s(&t["provider"]), "scope": str_or(&t["scope"], "project") }); if js::truthy(&t["model"]) { o["model"] = t["model"].clone(); } if js::truthy(&t["description"]) { o["description"] = t["description"].clone(); } o }).collect::<Vec<_>>().into() }
             "brain:memory" => { let r = call("memory:get", json!([]))?; r["scopes"].as_object().into_iter().flatten().flat_map(|(scope, sc)| sc["entities"].as_array().cloned().unwrap_or_default().into_iter().map(move |e| (scope.clone(), e))).map(|(scope, e)| json!({ "name": s(&e["name"]), "scope": scope, "summary": s(&e["summary"]), "entityType": s(&e["entityType"]), "observations": e["observations"].as_array().into_iter().flatten().map(|o| if o.is_string() { o.clone() } else { json!(s(&o["text"])) }).collect::<Vec<_>>() })).collect::<Vec<_>>().into() }
+            // The vault, only to read. Private and archived notes stay on the computer: they are not listed, not found and not opened.
+            "vault:list" => { let r = self.vault_page()?; let mut l = Self::vault_notes(&r); let total = l.len(); l.truncate(VAULT_NOTES); json!({ "state": if r["enabled"] != true { "off" } else if r["missing"] == true { "missing" } else { "on" }, "notes": l, "total": total }) }
+            "vault:search" => {
+                let q = js::cut(js::trim(&s(&a(0))), 200); if q.is_empty() { return Ok(json!([])) } let notes = Self::vault_notes(&self.vault_page()?); if notes.is_empty() { return Ok(json!([])) }
+                let hits = call("vault-ui:search", json!([q]))?; let mut seen = std::collections::HashSet::new();
+                hits.as_array().into_iter().flatten().filter_map(|h| { let mut n = notes.iter().find(|n| n["path"] == h["path"])?.clone(); if !seen.insert(s(&h["path"])) { return None } let line = s(&h["lines"][0]); let line = line.split_once(": ").filter(|(at, _)| at.starts_with('L')).map_or(line.as_str(), |x| x.1); n["line"] = js::cut(line, 200).into(); Some(n) }).collect::<Vec<_>>().into()
+            }
+            "vault:read" => {
+                // Only a path exactly as the list gives it: that shuts out "..", absolute paths and every other spelling.
+                let gone = || anyhow!("This note is not in the vault."); let path = a(0); let mut note = Self::vault_notes(&self.vault_page()?).into_iter().find(|n| path.is_string() && n["path"] == path).ok_or_else(gone)?;
+                let r = call("vault-ui:read", json!([path]))?; if r["path"] != path || r["hidden"] != false || r["archived"] != false { return Err(gone()) } // it may have been hidden since
+                let body = s(&r["body"]); let mut end = body.len().min(VAULT_TEXT); while !body.is_char_boundary(end) { end -= 1; }
+                note["text"] = body[..end].into(); note["cut"] = (end < body.len()).into(); note
+            }
             "more:schedules" => Self::map_schedules(&call("schedules:list", json!([]))?),
             "more:toggleSchedule" => { let id = s(&a(0)); let list = Self::map_schedules(&call("schedules:list", json!([]))?); let x = list.as_array().and_then(|l| l.iter().find(|x| s(&x["id"]) == id).cloned()).ok_or_else(|| anyhow!("Schedule not found"))?; Self::map_schedules(&call("schedules:status", json!([id, if x["paused"] == json!(true) { "active" } else { "paused" }]))?) }
             "more:runSchedule" => { call("schedules:run-now", json!([js::lit(Some(&a(0)))]))?; Self::map_schedules(&call("schedules:list", json!([]))?) }
@@ -586,6 +600,14 @@ impl Mobile {
             "push:register" => self.push.register(device, &a(0))?,
             _ => bail!("Not available on this desktop: {ch}"),
         })
+    }
+    fn vault_page(&self) -> Result<Value> { let r = (self.call)("vault-ui:list", json!([]))?; if js::truthy(&r["error"]) { bail!("{}", s(&r["error"])) } Ok(r) }
+    /// What a phone may see of the vault, pinned first and then the newest. A note that does not say it is open to see counts as private.
+    fn vault_notes(r: &Value) -> Vec<Value> {
+        let mut l: Vec<&Value> = r["notes"].as_array().into_iter().flatten().filter(|n| n["hidden"] == false && n["archived"] == false).collect();
+        l.sort_by(|a, b| (b["pinned"] == true).cmp(&(a["pinned"] == true)).then_with(|| s(&b["updated"]).cmp(&s(&a["updated"]))).then_with(|| b["mtime"].as_f64().unwrap_or(0.).total_cmp(&a["mtime"].as_f64().unwrap_or(0.))));
+        let short = |v: &Value| js::cut(&s(v).split_whitespace().collect::<Vec<_>>().join(" "), 200);
+        l.into_iter().map(|n| json!({ "path": s(&n["path"]), "title": short(&n["title"]), "kind": short(&n["kind"]), "summary": short(&n["summary"]), "project": short(&n["project"]), "pinned": n["pinned"] == true, "updated": s(&n["updated"]) })).collect()
     }
     fn activity(&self, id: &str, cursor: &Value, limit: &Value, p: &Value) -> Result<Value> {
         let max = limit.as_f64().filter(|n| *n != 0.).unwrap_or(60.).clamp(1., 100.) as usize;
@@ -617,6 +639,10 @@ fn qr_png(text: &str) -> Option<String> {
     let img = image::GrayImage::from_fn(size, size, |x, y| { let (mx, my) = ((x / scale) as i64 - 1, (y / scale) as i64 - 1); let dark = mx >= 0 && my >= 0 && (mx as usize) < w && (my as usize) < w && colors[my as usize * w + mx as usize] == qrcode::Color::Dark; image::Luma([if dark { 0 } else { 255 }]) });
     let mut out = std::io::Cursor::new(vec![]); image::DynamicImage::ImageLuma8(img).write_to(&mut out, image::ImageFormat::Png).ok()?; use base64::Engine as _; Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref())))
 }
+
+/// At most so many notes go to the phone's list (its search finds the others), and so many bytes of one note.
+const VAULT_NOTES: usize = 1000;
+const VAULT_TEXT: usize = 200 * 1024;
 
 #[test]
 fn a_notification_is_one_short_line() {
@@ -653,7 +679,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 5); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 6); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]
@@ -706,5 +732,53 @@ fn a_shut_channel_is_asked_for_again_and_old_answers_do_not_count() {
     let say = |event: &str, r: &str| { m.on_socket(json!({ "topic": "realtime:dispatch:d1", "event": event, "ref": r, "payload": { "status": "ok" } })); let st = m.st.lock().unwrap(); (st.chans["d1"].joined, st.chans["d1"].again) };
     assert_eq!(say("phx_reply", "4"), (false, false)); assert_eq!(say("phx_reply", "5"), (true, false));
     assert_eq!(say("phx_close", "4"), (true, false)); assert_eq!(say("phx_close", "5"), (false, true));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A real vault on disk behind the phone's channels, as a tab has it.
+#[cfg(test)]
+fn phone_with_vault(dir: &std::path::Path, on: bool) -> Arc<Mobile> {
+    let (g, root) = (dir.join("global"), dir.join("vault")); std::fs::create_dir_all(&g).unwrap();
+    std::fs::write(g.join("memory-global.json"), json!({ "vaultEnabled": on, "vaultPath": root.to_string_lossy() }).to_string()).unwrap(); let project = dir.join("work").join(".dispatch");
+    Mobile::new(&dir.join("mobile"), Box::new(move |ch, a| {
+        let memory = super::memory::Store::new(super::memory::Options { global_dir: g.clone(), project_dir: project.clone(), log: None, watch_vault: false, session: String::new() }).ok();
+        let ui = super::vault_ui::Ui { memory, workspace: String::new(), home: String::new(), trash: &|_| false };
+        match ch { "vault-ui:list" => Ok(ui.list()), "vault-ui:search" => ui.search(&s(&a[0])), "vault-ui:read" => ui.read(&s(&a[0])), _ => bail!("The phone only reads the vault: {ch}") }
+    }))
+}
+#[cfg(test)]
+fn vault_dir() -> std::path::PathBuf { let d = std::env::temp_dir().join(format!("dispatch-phone-vault-{}", js::hex(6))); std::fs::create_dir_all(&d).unwrap(); d.canonicalize().unwrap() }
+#[test]
+fn a_phone_reads_the_vault_but_not_what_is_private() {
+    let dir = vault_dir(); let put = |p: &str, t: &str| { let f = dir.join("vault").join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, t).unwrap(); };
+    put("projeler/shop/Notlar.md", &format!("---\nupdated: 2026-03-01\nkind: note\nsummary: {}\n---\n# Shop\nThe basket keeps walnuts.\n", "ş".repeat(500)));
+    put("knowledge/new.md", "---\nupdated: 2026-05-01\n---\n# Newer\nWalnuts again.\n"); put("knowledge/pin.md", "---\nupdated: 2025-01-01\npinned: true\n---\n# Pinned\nRules.\n");
+    put("knowledge/secret.md", "---\nvisibility: private\n---\n# Secret\nWalnuts nobody sees.\n"); put("Arsiv/old.md", "# Old\nWalnuts of last year.\n"); std::fs::write(dir.join("outside.md"), "# Outside\n").unwrap();
+    let m = phone_with_vault(&dir, true); let ask = |ch: &str, a: Value| m.api(ch, &a, "phone");
+    let r = ask("vault:list", json!([])).unwrap(); assert_eq!((r["state"].as_str(), r["total"].as_u64()), (Some("on"), Some(3)));
+    let paths = |v: &Value| v.as_array().unwrap().iter().map(|n| s(&n["path"])).collect::<Vec<_>>(); assert_eq!(paths(&r["notes"]), ["knowledge/pin.md", "knowledge/new.md", "projeler/shop/Notlar.md"]);
+    let shop = &r["notes"][2]; assert_eq!((s(&shop["project"]), s(&shop["title"]), js::len(&s(&shop["summary"])), s(&shop["updated"])), ("shop".into(), "Shop".into(), 200, "2026-03-01".into()));
+    let mut keys: Vec<&String> = shop.as_object().unwrap().keys().collect(); keys.sort(); assert_eq!(keys, ["kind", "path", "pinned", "project", "summary", "title", "updated"]);
+    let found = ask("vault:search", json!(["walnuts"])).unwrap(); let mut p = paths(&found); p.sort(); assert_eq!(p, ["knowledge/new.md", "projeler/shop/Notlar.md"]); assert!(found.as_array().unwrap().iter().all(|n| s(&n["line"]).contains("alnuts") && !s(&n["line"]).starts_with('L')), "{found}");
+    assert_eq!(ask("vault:search", json!(["  "])).unwrap(), json!([]));
+    let n = ask("vault:read", json!(["projeler/shop/Notlar.md"])).unwrap(); assert_eq!((s(&n["text"]).trim(), n["cut"].as_bool()), ("# Shop\nThe basket keeps walnuts.", Some(false)));
+    let whole = dir.join("vault/knowledge/new.md").to_string_lossy().into_owned();
+    for bad in [json!("knowledge/secret.md"), json!("Arsiv/old.md"), json!("../outside.md"), json!("knowledge/../../outside.md"), json!("knowledge/../knowledge/new.md"), json!("./knowledge/new.md"), json!(whole), json!("knowledge/none.md"), json!(""), Value::Null, json!(["knowledge/new.md"])] { assert!(ask("vault:read", json!([bad])).is_err(), "{bad}"); }
+    // Made private after the list was read.
+    put("knowledge/new.md", "---\nvisibility: private\n---\n# Newer\nWalnuts again.\n"); assert!(ask("vault:read", json!(["knowledge/new.md"])).is_err());
+    for ch in ["vault:save", "vault:trash", "vault:sync", "vault-ui:save", "vault-ui:read"] { assert!(ask(ch, json!([{}])).is_err(), "{ch}"); }
+    let _ = std::fs::remove_dir_all(dir);
+}
+#[test]
+fn a_very_long_note_is_cut_for_the_phone_and_says_so() {
+    let dir = vault_dir(); std::fs::create_dir_all(dir.join("vault")).unwrap(); std::fs::write(dir.join("vault/long.md"), format!("a{}", "ş".repeat(150_000))).unwrap();
+    let n = phone_with_vault(&dir, true).api("vault:read", &json!(["long.md"]), "phone").unwrap(); let text = s(&n["text"]); assert_eq!(n["cut"], true); assert!(text.len() <= VAULT_TEXT && text.len() > VAULT_TEXT - 4 && text.ends_with('ş'), "{}", text.len());
+    let _ = std::fs::remove_dir_all(dir);
+}
+#[test]
+fn a_phone_hears_when_the_vault_is_off_or_its_folder_is_gone() {
+    let dir = vault_dir(); let off = phone_with_vault(&dir, false); let r = off.api("vault:list", &json!([]), "phone").unwrap(); assert_eq!(r, json!({ "state": "off", "notes": [], "total": 0 }));
+    assert_eq!(off.api("vault:search", &json!(["x"]), "phone").unwrap(), json!([])); assert!(off.api("vault:read", &json!(["a.md"]), "phone").is_err()); drop(off);
+    let r = phone_with_vault(&dir, true).api("vault:list", &json!([]), "phone").unwrap(); assert_eq!(r["state"], "missing"); assert_eq!(PROTOCOL["channels"]["vault:read"]["since"], 6);
     let _ = std::fs::remove_dir_all(dir);
 }

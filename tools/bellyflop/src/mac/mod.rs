@@ -128,19 +128,29 @@ pub fn trusted(ask: bool) -> bool {
 pub fn can_record() -> bool { unsafe { CGPreflightScreenCaptureAccess() != 0 } }
 pub fn ask_record() { unsafe { CGRequestScreenCaptureAccess(); } }
 pub fn open_pane(which: &str) { let _ = std::process::Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?Privacy_{which}")).status(); }
+/// Every agent has a Bellyflop of its own, and each of them asked: the user saw the same window again and again. All of them
+/// together ask once in twelve hours.
+fn may_ask(what: &str) -> bool { let Some(home) = std::env::var_os("HOME") else { return false }; may_ask_at(&std::path::Path::new(&home).join(".dispatch").join(format!("bellyflop-asked-{what}"))) }
+fn may_ask_at(mark: &std::path::Path) -> bool {
+    let age = std::fs::metadata(mark).and_then(|m| m.modified()).ok().map(|t| t.elapsed().unwrap_or_default());
+    if age.is_some_and(|a| a < std::time::Duration::from_secs(12 * 3600)) { return false }
+    if let Some(d) = mark.parent() { let _ = std::fs::create_dir_all(d); } std::fs::write(mark, "").is_ok()
+}
+#[test]
+fn the_permission_is_asked_for_once_by_all_together() { let f = std::env::temp_dir().join(format!("bellyflop-ask-{}", std::process::id())); let _ = std::fs::remove_file(&f); assert!(may_ask_at(&f)); assert!(!may_ask_at(&f)); let _ = std::fs::remove_file(&f); }
 /// What to tell the agent when a permission is missing (the pane is opened for the user once).
 pub fn need_access() -> Option<String> {
     if trusted(false) { return None }
     // Only the system's own question: it has its own button to Settings, and a pane opened as well lay on top of it.
-    static ASKED: std::sync::Once = std::sync::Once::new(); ASKED.call_once(|| { trusted(true); });
+    if may_ask("accessibility") { trusted(true); }
     Some("Bellyflop needs Accessibility access to read and use other apps. Tell the user: System Settings > Privacy & Security > Accessibility, turn on Dispatch (or bellyflop), then try again.".into())
 }
 pub fn need_record() -> Option<String> {
     if can_record() { return None }
     // One question at a time: while Accessibility is still asked for, this one waits, so two windows never lie on each other.
     if !trusted(false) { let _ = need_access(); return Some("Bellyflop needs Accessibility access first. Tell the user: System Settings > Privacy & Security > Accessibility, turn on Dispatch, then try again.".into()) }
-    static ASKED: std::sync::Once = std::sync::Once::new(); ASKED.call_once(|| { ask_record(); });
-    Some("Bellyflop needs Screen Recording access to see the screen. Tell the user: System Settings > Privacy & Security > Screen Recording, turn on Dispatch (or bellyflop), then try again.".into())
+    if may_ask("screen") { ask_record(); }
+    Some("Bellyflop needs Screen Recording access to see the screen. Tell the user: System Settings > Privacy & Security > Screen Recording, turn on Dispatch. If it is on already, macOS takes it only after Dispatch was quit and opened again. Do not try again before that.".into())
 }
 
 pub fn init() {}
