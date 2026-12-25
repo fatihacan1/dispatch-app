@@ -17,7 +17,12 @@ impl Engine {
     pub fn invoke(&mut self, channel: &str, a: Value, reply: Reply) {
         match channel {
             "send" => return self.send_call(a, reply),
-            "question:answer" => { let name = s(&arg(&a, 0)); return self.answer_question(&name, arg(&a, 1), "", Box::new(move |_, r| reply(r))) }
+            "question:answer" => {
+                let name = s(&arg(&a, 0));
+                // Who answers from afar says which question is meant: another one may stand there by now.
+                if let Some(id) = a[2].as_str() && self.agent(&name).and_then(|x| x.question.as_ref()).is_some_and(|q| q["id"] != id) { return reply(Err(anyhow!("{name} asks something else now."))) }
+                return self.answer_question(&name, arg(&a, 1), "", Box::new(move |_, r| reply(r)))
+            }
             "enlist" => {
                 let (name, template, task) = (s(&arg(&a, 0)), arg(&a, 1), s(&arg(&a, 2)));
                 if let Err(e) = self.start_agent(&name, &template, None, false, true) { return reply(Err(e)) }

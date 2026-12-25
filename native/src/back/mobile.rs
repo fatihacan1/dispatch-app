@@ -13,6 +13,8 @@ static PROTOCOL: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_
 static MCP_ICONS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../assets/mcp-icons.json")).unwrap_or_default());
 const PAIR_TTL: Duration = Duration::from_secs(600);
 const SCHEMA: &str = "1";
+/// So long an agent that was told to trust the folder may still show the question.
+const TRUST_WAIT: i64 = 10_000;
 const EVENT_GAP: Duration = Duration::from_millis(700);
 fn s(v: &Value) -> String { js::text(v) }
 fn str_or(v: &Value, d: &str) -> String { v.as_str().map(String::from).unwrap_or_else(|| d.into()) }
@@ -189,7 +191,9 @@ struct MSt { config: Value, state: String, error: String, schema_ok: bool, chans
 pub type Call = dyn Fn(&str, Value) -> Result<Value> + Send + Sync;
 enum Lazy { Value(Value), Api(String, Value) }
 
-pub struct Mobile { me: Weak<Mobile>, dir: PathBuf, file: PathBuf, st: Mutex<MSt>, supa: Mutex<Option<Arc<Supa>>>, call: Box<Call>, listeners: Mutex<Vec<Arc<dyn Fn(Value) + Send + Sync>>>, pub push: Push, pushed: Mutex<HashMap<String, Vec<String>>>, lines: Arc<super::tool_line::Lines> }
+pub struct Mobile { me: Weak<Mobile>, dir: PathBuf, file: PathBuf, st: Mutex<MSt>, supa: Mutex<Option<Arc<Supa>>>, call: Box<Call>, listeners: Mutex<Vec<Arc<dyn Fn(Value) + Send + Sync>>>, pub push: Push, pushed: Mutex<HashMap<String, Vec<String>>>, lines: Arc<super::tool_line::Lines>,
+    /// What a phone did a moment ago. One that heard no answer asks the same again, and two touches come right after each other: done once, it counts once.
+    answers: Mutex<HashMap<String, i64>>, fresh: Mutex<HashMap<String, i64>>, trusted: Mutex<HashMap<String, (i64, Vec<String>)>> }
 /// What a waiting agent asks, as a heading and a line below it.
 fn question_words(q: &Value) -> (String, String) {
     let first = &q["questions"][0]; let pick = |l: &[&Value]| l.iter().map(|x| js::trim(&s(x)).to_string()).find(|x| !x.is_empty());
@@ -219,7 +223,7 @@ fn phone_answer(q: &Value, word: &str, picked: &Value) -> Result<Value> {
 impl Mobile {
     pub fn new(dir: &Path, call: Box<Call>) -> Arc<Self> {
         let file = dir.join("mobile.json"); let config = js::read_json(&file).filter(Value::is_object).unwrap_or_else(|| json!({}));
-        Arc::new_cyclic(|me| Self { me: me.clone(), dir: dir.into(), file, st: Mutex::new(MSt { config, state: "off".into(), ..Default::default() }), supa: Mutex::new(None), call, listeners: Default::default(), push: Push::new(dir), pushed: Default::default(), lines: Default::default() })
+        Arc::new_cyclic(|me| Self { me: me.clone(), dir: dir.into(), file, st: Mutex::new(MSt { config, state: "off".into(), ..Default::default() }), supa: Mutex::new(None), call, listeners: Default::default(), push: Push::new(dir), pushed: Default::default(), lines: Default::default(), answers: Default::default(), fresh: Default::default(), trusted: Default::default() })
     }
     pub fn on_status(&self, f: impl Fn(Value) + Send + Sync + 'static) { self.listeners.lock().unwrap().push(Arc::new(f)); }
     fn save(&self) { let c = self.st.lock().unwrap().config.clone(); let _ = std::fs::create_dir_all(&self.dir); let _ = std::fs::write(&self.file, serde_json::to_string_pretty(&c).unwrap_or_default()); }
@@ -378,7 +382,10 @@ impl Mobile {
         if !open || self.st.lock().unwrap().chans.is_empty() { return }
         let (from, to) = (s(&value["from"]), s(&value["to"]));
         if channel == "message" && ((from == "boss" && to == "you") || (["you", "user"].contains(&from.as_str()) && to == "boss")) { self.event_api("chat:update", &format!("chat:{project}"), "chat:update", json!([project])); }
-        if ["agent-action", "starting", "enlisted", "attention", "question", "activity"].contains(&channel) { self.event_lazy("agents:changed", &format!("agents:{project}"), Lazy::Value(json!({ "projectId": project }))); }
+        // A new chat, started here or on another phone.
+        if channel == "operation-reset" { self.event_api("chat:update", &format!("chat:{project}"), "chat:update", json!([project])); self.event_lazy("approvals:changed", &format!("approvals:{project}"), Lazy::Value(json!({ "projectId": project }))); }
+        if channel == "accounts-changed" { self.event("accounts:changed", json!({ "provider": s(value) })); }
+        if ["agent-action", "starting", "enlisted", "attention", "question", "activity", "operation-reset"].contains(&channel) { self.event_lazy("agents:changed", &format!("agents:{project}"), Lazy::Value(json!({ "projectId": project }))); }
         if channel == "attention" || channel == "question" { self.event_lazy("approvals:changed", &format!("approvals:{project}"), Lazy::Value(json!({ "projectId": project }))); }
         if self.push.registered() > 0 && let Some(me) = self.me.upgrade() { let (p, c, v) = (project.to_string(), channel.to_string(), value.clone()); std::thread::spawn(move || me.push_for(&p, &c, &v)); }
     }
@@ -470,10 +477,10 @@ impl Mobile {
     fn ago(t: &Value) -> String { let ms = t.as_f64().or_else(|| t.as_str().and_then(|x| x.parse::<jiff::Timestamp>().ok()).map(|x| x.as_millisecond() as f64)); let Some(ms) = ms else { return "now".into() }; let s = ((js::now() as f64 - ms) / 1000.).max(0.); if s < 60. { "now".into() } else if s < 3600. { format!("{}m", (s / 60.).round()) } else if s < 86400. { format!("{}h", (s / 3600.).round()) } else { format!("{}d", (s / 86400.).round()) } }
     fn map_chat(m: &Value) -> Value { json!({ "id": if m["id"].is_string() { s(&m["id"]) } else { js::lit(m.get("time")) }, "sender": if m["from"] == "boss" { "boss" } else { "user" }, "time": Self::hhmm(&m["time"]), "text": regex::Regex::new(r"^\[via (?:Telegram|Mobile)[^\]]*\]\s*").unwrap().replace(&s(&m["text"]), "").to_string() }) }
     fn map_schedules(raw: &Value) -> Value { raw.as_array().into_iter().flatten().map(|x| { let paused = x["paused"].as_bool().unwrap_or(x["status"] == "paused"); let mut o = json!({ "id": s(&x["id"]), "title": if js::truthy(&x["title"]) { s(&x["title"]) } else { s(&x["name"]) }, "cron": if js::truthy(&x["cron"]) { s(&x["cron"]) } else { s(&x["every"]) }, "paused": paused, "nextRun": str_or(&x["nextRun"], if paused { "Paused" } else { "Soon" }) }); if js::truthy(&x["lastRun"]) { o["lastRun"] = json!(js::lit(x.get("lastRun"))); } if x["runs"].is_number() { o["runs"] = x["runs"].clone(); } o }).collect::<Vec<_>>().into() }
-    fn map_outputs(raw: &Value) -> Vec<Value> {
+    fn map_outputs(raw: &Value, most: usize) -> Vec<Value> {
         let media = regex::Regex::new(r"(?i)\.(png|jpe?g|webp|gif|mp4|mov|mp3|wav|m4a)$").unwrap();
         let l: Vec<&Value> = raw.as_array().into_iter().flatten().filter(|o| ["image", "video", "audio"].contains(&s(&o["kind"]).as_str()) || (o["kind"] == "file" && media.is_match(&s(&o["file"])))).collect();
-        l[l.len().saturating_sub(100)..].iter().rev().enumerate().map(|(i, o)| { let file = if js::truthy(&o["file"]) { s(&o["file"]) } else { s(&o["path"]) }; let ext = js::ext(&file).to_lowercase(); let k = s(&o["kind"]);
+        l[l.len().saturating_sub(most)..].iter().rev().enumerate().map(|(i, o)| { let file = if js::truthy(&o["file"]) { s(&o["file"]) } else { s(&o["path"]) }; let ext = js::ext(&file).to_lowercase(); let k = s(&o["kind"]);
             let kind = if ["image", "video", "audio"].contains(&k.as_str()) { k } else if regex::Regex::new(r"\.(png|jpe?g|webp|gif)$").unwrap().is_match(&ext) { "image".into() } else if regex::Regex::new(r"\.(mp4|mov)$").unwrap().is_match(&ext) { "video".into() } else { "audio".into() };
             json!({ "id": if js::truthy(&o["id"]) { s(&o["id"]) } else if !file.is_empty() { file.clone() } else { i.to_string() }, "agentName": str_or(&o["agent"], "boss"), "title": if js::truthy(&o["name"]) { s(&o["name"]) } else { let b = js::basename(&file); if b.is_empty() { "Output".into() } else { b } }, "kind": kind, "assetKey": file, "createdAt": if js::truthy(&o["time"]) { Self::ago(&o["time"]) } else { String::new() } }) }).collect()
     }
@@ -514,8 +521,12 @@ impl Mobile {
     }
     fn approvals(&self, p: &Value) -> Value {
         let q = self.on(p, "questions:list", json!([])).unwrap_or(json!({})); let att = self.on(p, "attention:list", json!([])).unwrap_or(json!({})); let mut out = vec![];
-        for (name, question) in q.as_object().into_iter().flatten() { let (title, text) = question_words(question); let mut o = json!({ "id": format!("q:{name}"), "agentName": name, "command": title, "reason": text, "dangerous": false, "createdAt": if question["at"].is_null() { "now".to_string() } else { Self::ago(&question["at"]) } }); let ask = question_choices(question); if !ask.is_empty() { o["ask"] = json!(ask); } out.push(o); }
-        for (name, reason) in att.as_object().into_iter().flatten() { if q[name].is_null() { let r = js::lit(Some(reason)); out.push(json!({ "id": format!("att:{name}"), "agentName": name, "command": r, "reason": "Look at its terminal on the computer.", "answerable": false, "dangerous": false, "createdAt": "" })); } }
+        for (name, question) in q.as_object().into_iter().flatten() { let (title, text) = question_words(question); let mut o = json!({ "id": format!("q:{name}"), "agentName": name, "command": title, "reason": text, "dangerous": false, "createdAt": if question["at"].is_null() { "now".to_string() } else { Self::ago(&question["at"]) } }); let ask = question_choices(question); if !ask.is_empty() { o["ask"] = json!(ask); }
+            if js::truthy(&question["id"]) { o["key"] = question["id"].clone(); } if question["account"] == true { o["kind"] = "account".into(); } else if question["resume"] == true { o["kind"] = "resume".into(); } if question["copies"] == true { o["copies"] = true.into(); } out.push(o); }
+        // Answered agents are left out for ten seconds, as in the window: their screen is still redrawing.
+        let trusted = { let mut t = self.trusted.lock().unwrap(); t.retain(|_, (at, _)| js::now() - *at < TRUST_WAIT); t.get(&s(p)).cloned() };
+        for (name, reason) in att.as_object().into_iter().flatten() { if q[name].is_null() { let r = js::lit(Some(reason)); out.push(json!({ "id": format!("att:{name}"), "agentName": name, "command": r, "reason": "Look at its terminal on the computer.", "answerable": false, "dangerous": false, "createdAt": "" }));
+            if reason == "Trust folder" { let hand = trusted.as_ref().map(|(_, l)| l.contains(name)); if hand == Some(false) { out.pop(); } else if let Some(o) = out.last_mut() { o["kind"] = "trust".into(); if hand.is_some() { o["manual"] = true.into(); } } } } }
         out.into()
     }
     /// The port of a tool's page, when the user lets phones open it.
@@ -558,7 +569,37 @@ impl Mobile {
             "overview:agentActivity" => self.activity(&s(&a(0)), &a(1), &a(2), &a(3))?,
             // Phones from before ask without a word and answer in the project in front, so they see only that one.
             "approvals:list" => if a(0) == "all" { self.all_approvals() } else { self.approvals(&Value::Null) },
-            "approvals:resolve" => { let id = js::lit(Some(&a(0))); let Some(name) = id.strip_prefix("q:") else { bail!("Only questions can be answered from the phone") }; let open = self.on(&a(2), "questions:list", json!([]))?; let answer = phone_answer(&open[name], &s(&a(1)), &a(3))?; self.on(&a(2), "question:answer", json!([name, answer]))?; if args[3].is_null() && args.as_array().is_some_and(|l| l.len() < 4) { self.approvals(&a(2)) } else { self.all_approvals() } }
+            // (approval, word, project, answers, key): the key is the question itself, so an answer that comes late or twice never lands on the next one.
+            "approvals:resolve" => { let id = js::lit(Some(&a(0))); let Some(name) = id.strip_prefix("q:") else { bail!("Only questions can be answered from the phone") };
+                let mut done = self.answers.lock().unwrap(); done.retain(|_, at| js::now() - *at < 600_000); let key = a(4); let mark = format!("{}|{name}|{}", s(&a(2)), s(&key)); if key.is_string() && done.contains_key(&mark) { return Ok(self.all_approvals()) } let open = self.on(&a(2), "questions:list", json!([]))?; if key.is_string() && open[name].is_object() && open[name]["id"] != key { bail!("{name} asks something else now.") }
+                let answer = phone_answer(&open[name], &s(&a(1)), &a(3))?; self.on(&a(2), "question:answer", if key.is_string() { json!([name, answer, key]) } else { json!([name, answer]) })?; if key.is_string() { done.insert(mark, js::now()); } drop(done); if args[3].is_null() && args.as_array().is_some_and(|l| l.len() < 4) { self.approvals(&a(2)) } else { self.all_approvals() } }
+            // (project): every agent of it that asks whether to trust the folder gets its yes. Nobody asks: nothing is trusted.
+            "approvals:trust" => {
+                let mut t = self.trusted.lock().unwrap(); let again = t.get(&s(&a(0))).is_some_and(|(at, _)| js::now() - *at < TRUST_WAIT);
+                if !again && self.on(&a(0), "attention:list", json!([]))?.as_object().is_some_and(|o| o.values().any(|r| r == "Trust folder")) {
+                    let manual = self.on(&a(0), "attention:trust", json!([]))?.as_array().into_iter().flatten().map(s).collect(); t.insert(s(&a(0)), (js::now(), manual));
+                    let (me, p) = (self.me.clone(), a(0)); std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(TRUST_WAIT as u64 + 200)); if let Some(m) = me.upgrade() { m.event_lazy("approvals:changed", &format!("approvals:{}", s(&p)), Lazy::Value(json!({ "projectId": p }))); } });
+                }
+                drop(t); self.all_approvals()
+            }
+            // The accounts of Claude and Codex. Where they lie on this computer is not told.
+            "accounts:list" => Self::map_accounts(&call("accounts:list", json!([]))?),
+            // (provider, account): as Providers > Switch account does it. The one in use already is left alone.
+            "accounts:switch" => {
+                let (p, id) = (s(&a(0)), s(&a(1))); let list = call("accounts:list", json!([p]))?; let x = list.as_array().and_then(|l| l.iter().find(|x| x["provider"] == p.as_str() && x["id"] == id.as_str())).ok_or_else(|| anyhow!("This account is not there any more."))?;
+                if x["active"] != true { call("accounts:activate", json!([p, id]))?; self.event("accounts:changed", json!({ "provider": p })); } Self::map_accounts(&call("accounts:list", json!([]))?)
+            }
+            // (project, key): the same agents, an empty conversation. The same wish again, or another one right behind it, does not clear the new chat too.
+            "chat:new" => {
+                let (p, key) = (s(&a(0)), s(&a(1))); if p.is_empty() || key.is_empty() { bail!("Which project?") }
+                let mut f = self.fresh.lock().unwrap(); let t = js::now(); f.retain(|_, at| t - *at < 600_000); let mark = format!("{p}|{key}");
+                if !f.contains_key(&mark) && f.get(&p).is_none_or(|at| t - *at > 3000) {
+                    let made = self.on(&a(0), "operation:reset", json!([]))?; f.insert(mark.clone(), js::now()); f.insert(p, js::now());
+                    let bad: Vec<String> = made.as_array().into_iter().flatten().filter_map(|x| x["error"].as_str().map(String::from)).collect(); if !bad.is_empty() { bail!("{}", bad.join(" ")) }
+                }
+                // One that was left out counts as done too: asked again later it must not clear what was said since.
+                f.entry(mark).or_insert(t); drop(f); return self.api("chat:list", &json!([null, a(0)]), device)
+            }
             "providers:list" => { let list = call("providers:list", json!([]))?; let usage = call("usage:get", json!([])).unwrap_or(json!({})); let mut by: HashMap<String, Vec<Value>> = HashMap::new(); for u in usage.as_object().into_iter().flatten().map(|(_, u)| u) { if js::truthy(&u["provider"]) { by.entry(s(&u["provider"])).or_default().push(json!({ "plan": u["plan"], "updatedAt": s(&u["updatedAt"]), "windows": if u["windows"].is_array() { u["windows"].clone() } else { json!([]) } })); } }
                 list.as_array().into_iter().flatten().map(|p| { let id = s(&p["id"]); let svg = super::engine_browser::provider_svg(&id); json!({ "id": id, "icon": if svg.is_empty() { Value::Null } else { json!(svg) }, "iconUri": Self::svg_uri(&svg), "models": call("providers:models", json!([id])).ok().filter(|m| m.is_array()).unwrap_or(json!([])), "usage": by.get(&id).cloned().unwrap_or_default() }) }).collect::<Vec<_>>().into() }
             "servers:list" => { let list = call("servers:list", json!([]))?; let vpns = call("vpns:list", json!([])).unwrap_or(json!([])); let by: HashMap<String, Value> = vpns.as_array().into_iter().flatten().map(|v| (s(&v["id"]), v.clone())).collect();
@@ -567,8 +608,8 @@ impl Mobile {
                     if let Some(v) = vpn { o["vpnName"] = json!(s(&v["name"])); o["vpnType"] = json!(s(&v["type"])); } o }).collect::<Vec<_>>().into() }
             // (server, ask again): processor, memory, disk and what was put there last. Only looks.
             "servers:stats" => call("servers:stats", json!([s(&a(0)), js::truthy(&a(1))]))?,
-            "outputs:list" => Self::map_outputs(&call("outputs:list", json!([]))?).into(),
-            "outputs:media" => { let id = js::lit(Some(&a(0))); let Some(item) = Self::map_outputs(&call("outputs:list", json!([]))?).into_iter().find(|o| s(&o["id"]) == id) else { return Ok(Value::Null) }; if item["kind"] != "image" { return Ok(Value::Null) }
+            "outputs:list" => Self::map_outputs(&call("outputs:list", json!([]))?, 100).into(),
+            "outputs:media" => { let id = js::lit(Some(&a(0))); let Some(item) = Self::map_outputs(&call("outputs:list", json!([]))?, usize::MAX).into_iter().find(|o| s(&o["id"]) == id || s(&o["assetKey"]) == id) else { return Ok(Value::Null) }; if item["kind"] != "image" { return Ok(Value::Null) }
                 let f = s(&item["assetKey"]); match std::fs::metadata(&f) { Ok(m) if m.is_file() && m.len() <= 40 * 1024 * 1024 => {} _ => return Ok(Value::Null) }
                 let Ok(img) = image::open(&f) else { return Ok(Value::Null) }; let most = a(1).as_u64().map_or(1600, |w| w.clamp(64, 1600) as u32); let img = if img.width() > most { img.resize(most, u32::MAX, image::imageops::FilterType::Triangle) } else { img }; let mut out = std::io::Cursor::new(vec![]); let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&img.to_rgb8()); use base64::Engine as _; json!(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref()))) }
             "brain:skills" => { let r = call("skills:list", json!([]))?; if r.is_array() { r } else if r["skills"].is_array() { r["skills"].clone() } else { json!([]) } }
@@ -610,6 +651,7 @@ impl Mobile {
             _ => bail!("Not available on this desktop: {ch}"),
         })
     }
+    fn map_accounts(l: &Value) -> Value { l.as_array().into_iter().flatten().map(|x| json!({ "provider": s(&x["provider"]), "id": s(&x["id"]), "label": s(&x["label"]), "email": s(&x["email"]), "plan": s(&x["plan"]), "active": x["active"] == true, "signedIn": x["signedIn"] != false })).collect::<Vec<_>>().into() }
     fn vault_page(&self) -> Result<Value> { let r = (self.call)("vault-ui:list", json!([]))?; if js::truthy(&r["error"]) { bail!("{}", s(&r["error"])) } Ok(r) }
     /// Which of the listed notes point to each other, as their places in the list, each pair once. A link to a note the phone may not see is left out.
     fn vault_links(r: &Value, notes: &[Value]) -> Vec<[usize; 2]> {
@@ -702,7 +744,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 7); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 8); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]
@@ -804,4 +846,67 @@ fn a_phone_hears_when_the_vault_is_off_or_its_folder_is_gone() {
     assert_eq!(off.api("vault:search", &json!(["x"]), "phone").unwrap(), json!([])); assert!(off.api("vault:read", &json!(["a.md"]), "phone").is_err()); drop(off);
     let r = phone_with_vault(&dir, true).api("vault:list", &json!([]), "phone").unwrap(); assert_eq!(r["state"], "missing"); assert_eq!(PROTOCOL["channels"]["vault:read"]["since"], 6);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A desktop with one project behind the phone, that writes down what is asked of it.
+#[cfg(test)]
+fn phone_with(answer: impl Fn(&str, &Value) -> Result<Value> + Send + Sync + 'static) -> (Arc<Mobile>, Arc<Mutex<Vec<(String, Value)>>>) {
+    let log = Arc::new(Mutex::new(vec![])); let l = log.clone();
+    (Mobile::new(&std::env::temp_dir().join("dispatch-no-mobile-asks"), Box::new(move |ch, a| {
+        let ch = ch.rsplit('|').next().unwrap(); if ch == "tabs:list" { return Ok(json!({ "tabs": [{ "id": 1, "path": "/p", "name": "p", "active": true }] })) }
+        l.lock().unwrap().push((ch.to_string(), a.clone())); answer(ch, &a)
+    })), log)
+}
+#[cfg(test)]
+fn times(log: &Arc<Mutex<Vec<(String, Value)>>>, ch: &str) -> usize { log.lock().unwrap().iter().filter(|(c, _)| c == ch).count() }
+#[test]
+fn an_answer_that_comes_twice_or_late_never_lands_on_the_next_question() {
+    let ask = |id: &str| json!({ "id": id, "kind": "menu", "account": true, "copies": true, "question": "Continue?", "options": ["Copy to b@x.y and continue", "Exit Claude Code"] });
+    let open = Arc::new(Mutex::new(json!({ "boss": ask("menu-1") }))); let o = open.clone();
+    let (m, log) = phone_with(move |ch, _| Ok(match ch { "questions:list" => o.lock().unwrap().clone(), "question:answer" => { std::thread::sleep(Duration::from_millis(60)); *o.lock().unwrap() = json!({ "boss": ask("menu-2") }); json!(true) } _ => json!({}) }));
+    let l = m.api("approvals:list", &json!(["all"]), "phone").unwrap(); assert_eq!((l[0]["key"].as_str(), l[0]["kind"].as_str(), l[0]["copies"].as_bool()), (Some("menu-1"), Some("account"), Some(true)));
+    let say = |key: Value| m.api("approvals:resolve", &json!(["q:boss", "yes", "/p", [{ "picks": [0] }], key]), "phone");
+    // Five touches at once, and the same again after the answer was lost on its way back: one answer.
+    std::thread::scope(|sc| { let all: Vec<_> = (0..5).map(|_| sc.spawn(|| say(json!("menu-1")))).collect(); for h in all { let r = h.join().unwrap().unwrap(); assert_eq!(r[0]["key"], "menu-2"); } });
+    assert!(say(json!("menu-1")).is_ok()); assert_eq!(times(&log, "question:answer"), 1); assert_eq!(log.lock().unwrap().iter().find(|(c, _)| c == "question:answer").unwrap().1[2], "menu-1");
+    // One that never was, or is gone.
+    assert!(say(json!("menu-0")).unwrap_err().to_string().contains("something else")); *open.lock().unwrap() = json!({}); assert!(say(json!("menu-2")).unwrap_err().to_string().contains("already")); assert_eq!(times(&log, "question:answer"), 1);
+}
+#[test]
+fn an_answer_that_failed_can_be_given_again() {
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0)); let c = n.clone();
+    let (m, _) = phone_with(move |ch, _| match ch { "questions:list" => Ok(json!({ "boss": { "id": "a", "kind": "menu", "options": ["Yes", "No"] } })), "question:answer" if c.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => bail!("busy"), _ => Ok(json!({})) });
+    let say = || m.api("approvals:resolve", &json!(["q:boss", "yes", "/p", null, "a"]), "phone"); assert!(say().is_err()); assert!(say().is_ok()); assert!(say().is_ok()); assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+#[test]
+fn a_phone_trusts_a_folder_only_when_it_is_asked() {
+    let att = Arc::new(Mutex::new(json!({}))); let t = att.clone();
+    let (m, log) = phone_with(move |ch, _| Ok(match ch { "attention:list" => t.lock().unwrap().clone(), "attention:trust" => json!(["codex"]), _ => json!({}) }));
+    let trust = || m.api("approvals:trust", &json!(["/p"]), "phone").unwrap();
+    assert_eq!(trust(), json!([])); assert_eq!(times(&log, "attention:trust"), 0);
+    *att.lock().unwrap() = json!({ "boss": "Trust folder", "codex": "Trust folder", "two": "Sign in" });
+    let l = m.api("approvals:list", &json!(["all"]), "phone").unwrap(); let kinds: Vec<_> = l.as_array().unwrap().iter().map(|x| s(&x["kind"])).collect(); assert_eq!(kinds, ["trust", "trust", ""]); assert_eq!(l[0]["answerable"], false, "older phones show it without buttons");
+    // Touched four times: told once. The one that took it is gone at once, the other has to be answered in its terminal.
+    for _ in 0..4 { let l = trust(); let names: Vec<_> = l.as_array().unwrap().iter().map(|x| (s(&x["agentName"]), x["manual"] == true)).collect(); assert_eq!(names, [("codex".to_string(), true), ("two".to_string(), false)]); }
+    assert_eq!(times(&log, "attention:trust"), 1); assert!(m.api("approvals:trust", &json!(["/gone"]), "phone").is_err());
+}
+#[test]
+fn a_new_chat_from_the_phone_is_made_once() {
+    let fail = Arc::new(Mutex::new(true)); let f = fail.clone();
+    let (m, log) = phone_with(move |ch, _| match ch { "operation:reset" => { if *f.lock().unwrap() { bail!("No operation is open.") } std::thread::sleep(Duration::from_millis(80)); Ok(json!([{ "name": "boss" }])) } _ => Ok(json!([])) });
+    let new = |key: &str| m.api("chat:new", &json!(["/p", key]), "phone"); assert!(new("").is_err()); assert!(new("a").is_err()); *fail.lock().unwrap() = false;
+    // What failed may be asked again; then a retry, a second touch and a second phone at the same moment change nothing.
+    std::thread::scope(|sc| { for k in ["a", "a", "b", "c"] { let new = &new; sc.spawn(move || assert_eq!(new(k).unwrap(), json!([]))); } });
+    assert_eq!(times(&log, "operation:reset"), 2); m.fresh.lock().unwrap().insert("/p".into(), js::now() - 5000);
+    assert!(new("a").is_ok()); assert_eq!(times(&log, "operation:reset"), 2); assert!(new("d").is_ok()); assert_eq!(times(&log, "operation:reset"), 3);
+}
+#[test]
+fn a_phone_switches_the_account() {
+    let now = Arc::new(Mutex::new("default".to_string())); let n = now.clone();
+    let (m, log) = phone_with(move |ch, a| { let on = n.lock().unwrap().clone(); Ok(match ch {
+        "accounts:list" => ["default", "acc-1"].map(|id| json!({ "provider": "claude", "id": id, "label": id, "dir": "/secret/place", "email": "", "plan": "Max", "active": on == id, "signedIn": true })).to_vec().into(),
+        "accounts:activate" => { *n.lock().unwrap() = s(&a[1]); json!([]) } _ => json!({}) }) });
+    let go = |id: &str| m.api("accounts:switch", &json!(["claude", id]), "phone"); let l = m.api("accounts:list", &json!([]), "phone").unwrap(); assert!(!l.to_string().contains("secret"), "{l}");
+    assert!(go("nobody").is_err()); assert!(go("default").is_ok()); assert_eq!(times(&log, "accounts:activate"), 0);
+    for _ in 0..3 { assert_eq!(go("acc-1").unwrap()[1]["active"], true); } assert_eq!(times(&log, "accounts:activate"), 1);
 }

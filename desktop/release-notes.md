@@ -1,3 +1,7 @@
+0.2.51
+- **The phone can do more, with its next version (1.0.21).** It switches the account of Claude and Codex, starts a new chat, and shows the questions that stop an agent in the middle of the screen: whether to trust a folder, and whether to copy a chat to the other account. Answered on the computer, the question goes away on the phone, and the other way round.
+- **An answer from the phone never lands on the wrong question.** When the line breaks or a button is tapped twice, the same wish is done once, and an answer that comes late does not answer the next question.
+- **Pictures an agent shows in the chat are there on the phone too**, also older ones.
 0.2.50
 - **The effort is a slider, and every level is a scene of its own.** Still water, crossing currents, comets, lightning, the fire of a rocket. Drag the knob, or click the bar or a name; a new level breaks out of the knob as a ring. The effort changes when you let go, not on the way. The form of a new agent has the same slider.
 - **Menus are darker than what lies behind them.** Menus, small windows and notices had the same grey as the messages and ran into them. They are nearly black now.
