@@ -1264,6 +1264,7 @@
 "Update from GitHub": "GitHub’dan güncelle",
 "Refresh skill list": "Beceri listesini yenile",
 "Trust this folder?": "Bu klasöre güvenilsin mi?",
+"The copy takes the whole conversation to that account, with the files Claude read in it.": "Kopya, bütün sohbeti Claude'un okuduğu dosyalarla birlikte o hesaba taşır.",
 "Resuming operation": "İşleme devam ediliyor",
 "Try the image model": "Görsel modelini dene",
 "No templates match.": "Eşleşen şablon yok.",

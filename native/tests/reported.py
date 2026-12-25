@@ -2,7 +2,7 @@
 Off screen, with two made-up projects and stand-in agents; `sh tools/check.sh` runs all of them."""
 import sys,os,time,json,shutil,subprocess
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0,os.path.join(root,'tools'))
-names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','tools-off','model','new-chat','first-look','moving','late-step','leave-new-chat','live-card','account-question','trust']
+names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','tools-off','model','new-chat','first-look','moving','late-step','leave-new-chat','live-card','account-question','long-chat','trust']
 if len(sys.argv)!=2:
     todo=sys.argv[1:] or names; bad=0; runs={}
     while todo or runs:
@@ -130,12 +130,20 @@ def scroll_up():
 def trust():
     st('see id:trust-go'); st('gone id:question-terminal'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/trust.png'); st('click id:trust-go'); st('gone id:trust-go'); say('sonra'); st('key enter'); st('see label:"Received: sonra"')
 def account_question():
-    # Claude asks twice after its account was switched. The second question stayed in the terminal, where Enter goes back and then closes Claude.
-    say('switch account'); st('key enter'); st('see label:"Copy to b@example.com and continue"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/first.png'); st('see id:question-new-chat'); st('click label:"Copy to b@example.com and continue" nth=0'); st('see label:"Go Back"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/second.png'); st('click label:"Continue" nth=0'); st('gone label:"Go Back"'); time.sleep(1)
+    # Claude asks twice after its account was switched, the same thing in other words: one answer is enough, the second question is not shown.
+    say('switch account'); st('key enter'); st('see label:"Copy to b@example.com and continue"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/first.png'); st('see id:question-new-chat'); st('click label:"Copy to b@example.com and continue" nth=0'); st('gone id:question-terminal'); seen=False
+    for _ in range(25): time.sleep(.1); seen|=a.bounds('label:"Go Back"') is not None
+    check('the second question answers itself',not seen); time.sleep(1)
     say('sonra'); st('key enter'); st('see label:"Received: sonra"')
     # And a boss that had stopped comes back with a new chat.
     say('leave now'); st('key enter'); time.sleep(3); op=lambda:[x for x in map(lambda f:json.load(open(f,encoding='utf8')),sorted((os.path.join(A,'.dispatch/operations',f) for f in os.listdir(A+'/.dispatch/operations') if f.endswith('.json')),key=os.path.getmtime))][-1]['agents'][0]
     check('it has stopped',op().get('stopped') is True,op().get('stopped')); st('click id:new-chat'); st('see id:confirm-yes'); st('click id:confirm-yes'); time.sleep(4); check('a new chat starts it',not op().get('stopped')); say('geri'); st('key enter'); st('see label:"Received: geri"')
+def long_chat():
+    # "Resume this conversation? ... about 3% of your limit" was seen in the terminal only, and a message typed into it.
+    say('long chat'); st('key enter'); st('see label:"Resume"'); time.sleep(.6); drive.grab(a.hwnd()).save(H+'/long.png'); st('click label:"Resume" nth=0'); st('gone id:question-terminal'); seen=False
+    for _ in range(30): time.sleep(.1); seen|=a.bounds('id:question-terminal') is not None
+    check('it is asked once',not seen)
+    say('sonra'); st('key enter'); st('see label:"Received: sonra"')
 def live_card():
     # The button to the latest message stands over the card of a tool, not on its "Dismiss", and comes down when the card is gone.
     say('goster'); st('key enter'); st('see id:live-dismiss'); st('scroll 540 400 0 900'); st('see id:jump'); st('away'); time.sleep(1); j,x=(a.bounds('id:'+k) for k in ('jump','live-dismiss')); drive.grab(a.hwnd()).save(H+'/card.png')

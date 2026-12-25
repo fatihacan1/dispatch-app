@@ -123,12 +123,12 @@ pub fn asks_model_switch(menu: Option<&Menu>) -> bool { menu.is_some_and(|m| m.s
     }
 }
 
-/// What a menu is about: "Trust folder", "Approve command" (a yes / no choice), "Account" or "Question" (any other choice).
+/// What a menu is about: "Trust folder", "Approve command" (a yes / no choice), "Account", "Resume" or "Question" (any other choice).
 pub fn menu_kind(menu: Option<&Menu>) -> Option<&'static str> {
     let m = menu?; let all = [m.question.as_str(), &m.body].into_iter().chain(m.options.iter().map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(); let o: Vec<String> = m.options.iter().map(|x| x.to_lowercase()).collect();
     if re!(r"trust (?:the (?:files in|contents of) )?this (?:folder|workspace|directory|project)").is_match(&all) && o.iter().any(|x| re!(r"trust|yes").is_match(x)) && o.iter().any(|x| re!(r"(?-u:\b)no(?-u:\b)|exit|don<.>t|quit").is_match(x)) { return Some("Trust folder") }
     let yes = o.iter().any(|x| re!(r"^(?:yes|allow|approve|accept|proceed|run)(?-u:\b)").is_match(x)); let no = o.iter().any(|x| re!(r"^(?:no|deny|reject|decline|don<.>t|cancel|skip)(?-u:\b)").is_match(x));
-    if yes && no { return Some("Approve command") } if is_account_menu(Some(m)) { return Some("Account") }
+    if yes && no { return Some("Approve command") } if is_account_menu(Some(m)) { return Some("Account") } if is_resume_menu(Some(m)) { return Some("Resume") }
     if m.numbered && !m.question.is_empty() { Some("Question") } else { None }
 }
 /// Claude signed in to another account than the one the conversation began on ("Exit Claude Code / Change login / Copy to x@y.z and continue"), or its
@@ -138,6 +138,13 @@ pub fn is_account_menu(menu: Option<&Menu>) -> bool {
     // Newer Claude Code words it "Copy for this account / this user and continue"; every wording that copies counts.
     (m.options.iter().any(|o| re!(r"(?i)^exit claude code").is_match(o)) && m.options.iter().any(|o| re!(r"(?i)^(?:change login|copy(?-u:\b)|continue(?-u:\b))").is_match(o)))
         || (m.options.iter().any(|o| re!(r"(?i)^go back$").is_match(o)) && re!(r"(?i)copy (?:this|the) (?:session|conversation)(?-u:\b)|(?:another|new|this|other) (?:account|user)(?-u:\b)").is_match(&format!("{} {} {}", m.title, m.question, m.body)))
+}
+/// Claude's second question about the account, right behind "Copy to x@y.z and continue": the row that goes on.
+pub fn copy_confirm(menu: Option<&Menu>) -> Option<usize> { let m = menu.filter(|m| is_account_menu(Some(m)) && m.options.len() == 2 && m.options.iter().any(|o| re!(r"(?i)^go back$").is_match(o)))?; m.options.iter().position(|o| re!(r"(?i)^continue$").is_match(o)) }
+/// Claude before it goes on with a long, old conversation: "Resume this conversation? ... will use about 3% of your 5-hour usage limit.
+/// 1. Resume  2. Start a new conversation", or its other wording, "Resume from summary / Resume full session as-is".
+pub fn is_resume_menu(menu: Option<&Menu>) -> bool {
+    menu.is_some_and(|m| m.numbered && m.options.iter().any(|o| re!(r"(?i)^resume(?-u:\b)").is_match(o)) && (re!(r"(?i)resume this conversation|resuming (?:it|the full session|from a summary)").is_match(&format!("{} {}", m.question, m.body)) || m.options.iter().any(|o| re!(r"(?i)^resume full session").is_match(o))))
 }
 /// Claude out of quota: "What do you want to do?  1. Stop and wait for limit to reset  2. Upgrade your plan".
 pub fn is_limit_menu(menu: Option<&Menu>) -> bool { menu.is_some_and(|m| m.options.iter().any(|o| re!(r"(?i)wait for (?:the |your )?(?:limit|usage|quota)|wait (?:until|for) <.>*reset").is_match(o))) }
@@ -205,6 +212,23 @@ impl Screen {
                   "  Copy this conversation to the new account?\n\n    Continue\n  ❯ Go back"] {
             let m = menu(t); assert!(m.is_some(), "{t}"); assert_eq!(super::menu_kind(m.as_ref()), Some("Account"), "{t}");
         }
+    }
+    #[test] fn only_the_second_account_question_goes_on_by_itself() {
+        let of = |t: &str| super::copy_confirm(menu(t).as_ref());
+        assert_eq!(of("  Copy this session to a@b.co?\n\n    Continue\n  ❯ Go Back"), Some(0));
+        assert_eq!(of("  This session belongs to another account\n\n  ❯ Exit Claude Code\n    Change login\n    Copy to a@b.co and continue"), None);
+    }
+    /// The screens of Claude Code 2.1.358, as it drew them.
+    #[test] fn the_question_before_a_long_chat_goes_on_is_seen() {
+        let bar = "─".repeat(120); let of = |t: &str| super::parse_menu(&format!("✻ Sautéed for 17s · done 16 Ara Çarşamba 13:14\n\n{bar}\n{t}").lines().map(String::from).collect::<Vec<_>>());
+        let m = of("  Resume this conversation?\n  This conversation has been inactive for 8d 21h 55m and is 360.1k tokens long. Resuming it will use about 3% of your\n  5-hour usage limit.\n\n  ❯ 1. Resume\n    2. Start a new conversation  Claude can look this one up if you refer to it later\n\n  enter to confirm · esc to resume").expect("no menu");
+        assert_eq!(super::menu_kind(Some(&m)), Some("Resume")); assert_eq!((m.question.as_str(), m.selected, m.options.len()), ("Resume this conversation?", 0, 2)); assert!(m.body.contains("about 3%"), "{}", m.body);
+        let m = of("  Resuming the full session uses a lot of your usage limits. Resuming from a summary uses less.\n\n  ❯ 1. Resume from summary (instant, recommended)\n    2. Resume full session as-is\n\n  enter to confirm · esc to cancel").expect("no menu"); assert_eq!(super::menu_kind(Some(&m)), Some("Resume"));
+        let m = of("  Which file?\n\n  ❯ 1. resume.pdf\n    2. letter.pdf\n\n  enter to confirm").expect("no menu"); assert_eq!(super::menu_kind(Some(&m)), Some("Question"));
+    }
+    #[test] fn the_trust_question_is_seen() {
+        let m = bare(&format!("{}\n Trust this folder?\n\n C:\\x\\work\n\n Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel", "─".repeat(120))).expect("no menu");
+        assert_eq!(super::menu_kind(Some(&m)), Some("Trust folder")); assert_eq!((m.selected, m.options.len()), (0, 2));
     }
     fn bare(text: &str) -> Option<super::Menu> { super::parse_menu(&text.lines().map(String::from).collect::<Vec<_>>()) }
     #[test] fn the_copy_question_is_seen_without_key_hints() {

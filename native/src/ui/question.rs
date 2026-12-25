@@ -97,7 +97,7 @@ impl Question {
     fn choice(&self, i: usize, label: String, main: bool, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let (off, lit) = (self.sent.is_some(), th.text); let say = label.clone();
         row().id(("menu-option", i)).control(label.clone()).h(px(30.)).px(px(14.)).flex_none().justify_center().rounded_full().text_size(px(13.)).font_weight(FontWeight::MEDIUM).when(main, |d| d.bg(th.primary).text_color(th.on_primary)).when(!main, |d| d.text_color(th.text_2)).when(off && self.sent != Some(i), |d| d.opacity(0.4))
-            .when(!off, |d| d.cursor_pointer().when(!main, |d| d.hover(move |s| s.text_color(lit))).feel(if main { black().opacity(0.14) } else { white().opacity(0.11) }, if main { black().opacity(0.16) } else { white().opacity(0.12) }).on_click(cx.listener(move |s, _, w, cx| s.send(i, json!({ "label": say }), w, cx)))).child(label).into_any_element()
+            .when(!off, |d| d.cursor_pointer().when(!main, |d| d.hover(move |s| s.text_color(lit))).feel(if main { black().opacity(0.14) } else { white().opacity(0.11) }, if main { black().opacity(0.16) } else { white().opacity(0.12) }).on_click(cx.listener(move |s, _, w, cx| s.send(i, json!({ "label": say }), w, cx)))).child(label.split("  ").next().unwrap_or("").to_string()).into_any_element()
     }
     fn field(&self, i: usize, cx: &App) -> AnyElement { let th = t(cx); div().h(px(36.)).px(px(4.)).flex().items_center().rounded(px(th.shape.sm)).bg(th.bg).border_1().border_color(th.line).child(Input::new(&self.boxes[i]).appearance(false).bordered(false)).into_any_element() }
 }
@@ -108,14 +108,16 @@ impl Render for Question {
         let mut card = col().w_full().max_w(px(860.)).px(px(16.)).py(px(14.)).gap(px(14.)).rounded(px(th.shape.md)).bg(th.raised);
         let terminal = button("question-terminal", "Answer in terminal", false, false, cx).when(kind == "menu", |d| d.h(px(30.)).px(px(14.))).on_click(cx.listener(|_, _, _, cx| cx.emit(InTerminal)));
         let mut foot = row().justify_end().gap(px(8.)).child(terminal);
-        if kind == "menu" && q["account"] == json!(true) {
+        if kind == "menu" && (q["account"] == json!(true) || q["resume"] == json!(true)) {
             // Claude's words about the account are prose: no box, and the way on is the main button, not "Exit Claude Code".
-            let labels: Vec<String> = q["options"].as_array().into_iter().flatten().map(|o| o.as_str().unwrap_or("").to_string()).collect(); let on = onward(&labels); let short = labels.iter().map(|l| l.chars().count()).sum::<usize>() < 24;
+            let labels: Vec<String> = q["options"].as_array().into_iter().flatten().map(|o| o.as_str().unwrap_or("").to_string()).collect(); let on = onward(&labels); let short = labels.iter().map(|l| l.split("  ").next().unwrap_or("").chars().count()).sum::<usize>() < 36;
             let (body, ask) = (prose(&g(&q, "message")), g(&q, "question")); let (first, rest) = if ask.is_empty() { body.split_once('\n').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((body, String::new())) } else { (ask, body) };
             card = if self.plain { col().w_full().gap(px(18.)) } else { card.max_w(px(760.)).gap(px(14.)).child(from("is waiting for you".into())) };
             card = card.child(col().gap(px(6.)).child(div().text_size(px(15.)).line_height(relative(1.45)).font_weight(FontWeight::MEDIUM).child(first)).when(!rest.is_empty(), |d| d.child(div().text_size(px(13.5)).line_height(relative(1.55)).text_color(th.text_2).child(rest))));
+            // Claude asks about this only after the choice; here one answer is enough, so it is said before.
+            if q["copies"] == json!(true) { card = card.child(div().text_size(px(13.5)).line_height(relative(1.55)).text_color(th.text_2).child(crate::lang::tr("The copy takes the whole conversation to that account, with the files Claude read in it."))); }
             // In its own window a new chat is the other way on: nothing is copied then.
-            if self.plain { foot = foot.justify_start().child(button("question-new-chat", "New chat", false, off, cx).h(px(30.)).px(px(14.)).when(!off, |d| d.on_click(cx.listener(|_, _, _, cx| cx.emit(NewChat))))); }
+            if self.plain && q["resume"] != json!(true) { foot = foot.justify_start().child(button("question-new-chat", "New chat", false, off, cx).h(px(30.)).px(px(14.)).when(!off, |d| d.on_click(cx.listener(|_, _, _, cx| cx.emit(NewChat))))); }
             let others: Vec<_> = labels.iter().enumerate().filter(|(i, _)| *i != on).map(|(i, l)| self.choice(i, l.clone(), false, cx)).collect(); let main = labels.get(on).map(|l| self.choice(on, l.clone(), true, cx)); let terminal = row().ml(px(-14.)).child(foot);
             foot = if short { row().gap(px(4.)).child(terminal).child(div().flex_1()).children(others).children(main) } else { col().w_full().gap(px(8.)).child(col().w_full().items_stretch().children(main)).child(row().gap(px(4.)).mr(px(-14.)).child(terminal).child(div().flex_1()).children(others)) };
         } else if kind == "menu" {

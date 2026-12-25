@@ -357,6 +357,20 @@ pub fn claude_file(cwd: &str, session: &str, account_dir: Option<&str>) -> PathB
     let slug: String = js::full(cwd).chars().map(|c| if c.is_ascii_alphanumeric() { c.to_string() } else { "-".repeat(c.len_utf16()) }).collect();
     base.join("projects").join(slug).join(format!("{session}.jsonl"))
 }
+/// The copy Claude made of `session` for another account: a new file beside it, begun after `since`, whose messages say where they come from.
+pub fn claude_copy(file: &Path, session: &str, since: i64) -> Option<String> {
+    use std::io::Read as _; let mark = format!("\"forkedFrom\":{{\"sessionId\":\"{session}\"");
+    let born = |p: &Path| std::fs::metadata(p).and_then(|m| m.created().or_else(|_| m.modified())).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+    let mut l: Vec<(i64, PathBuf)> = std::fs::read_dir(file.parent()?).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl") && p != file).map(|p| (born(&p), p)).filter(|(t, _)| *t >= since).collect(); l.sort_by_key(|x| std::cmp::Reverse(x.0));
+    l.into_iter().find(|(_, p)| { let mut b = vec![]; std::fs::File::open(p).and_then(|f| f.take(4 << 20).read_to_end(&mut b)).is_ok() && String::from_utf8_lossy(&b).contains(&mark) }).and_then(|(_, p)| Some(p.file_stem()?.to_str()?.to_string()))
+}
+#[cfg(test)] mod copies {
+    #[test] fn a_copy_is_found_by_what_it_says_of_itself() {
+        let d = std::env::temp_dir().join(format!("dispatch-copy-{}", std::process::id())); let _ = std::fs::create_dir_all(&d); let put = |n: &str, t: &str| std::fs::write(d.join(n), t).unwrap();
+        put("old.jsonl", "{}"); put("other.jsonl", "{\"forkedFrom\":{\"sessionId\":\"else\",\"messageUuid\":\"1\"}}"); let find = |since| super::claude_copy(&d.join("old.jsonl"), "old", since); assert_eq!(find(0), None);
+        put("new.jsonl", "{\"type\":\"session-owner\"}\n{\"forkedFrom\":{\"sessionId\":\"old\",\"messageUuid\":\"1\"}}"); assert_eq!(find(0).as_deref(), Some("new")); assert_eq!(find(i64::MAX), None); let _ = std::fs::remove_dir_all(&d);
+    }
+}
 /// Names of a folder in JavaScript's default sort, newest (largest) first.
 fn names_desc(dir: &Path) -> Option<Vec<String>> {
     let mut n: Vec<String> = fs::read_dir(dir).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();

@@ -159,10 +159,11 @@ impl Shell {
 }
 
 impl Shell {
+    /// Before it goes on with a long chat Claude asks too, saying how much of the limit that takes: the same window.
     /// Claude's question after its account was switched ("copy this conversation to the new account?", then "Continue / Go back")
     /// in the middle of the window, on every page and in the terminal too, so it is not missed. Closing it leaves the card in the chat.
     fn account_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let found = self.store.read(cx).questions.iter().find(|(_, q)| q["account"] == serde_json::json!(true) && !self.account_off.contains(q["id"].as_str().unwrap_or(""))).map(|(a, q)| (a.clone(), q.clone()));
+        let found = self.store.read(cx).questions.iter().find(|(_, q)| (q["account"] == serde_json::json!(true) || q["resume"] == serde_json::json!(true)) && !self.account_off.contains(q["id"].as_str().unwrap_or(""))).map(|(a, q)| (a.clone(), q.clone()));
         let Some((agent, q)) = found else { self.account_ask = None; return None };
         let id = q["id"].as_str().unwrap_or("").to_string();
         if self.account_ask.as_ref().is_none_or(|(i, _, _)| *i != id) {
@@ -174,7 +175,8 @@ impl Shell {
         }
         let e = self.account_ask.as_ref().map(|(_, e, _)| e.clone())?; let me = cx.entity().downgrade();
         let close: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { let _ = me.update(cx, |s, cx| { s.account_off.insert(id.clone()); cx.notify(); }); });
-        Some(overlay::modal("account-question", format!("{agent}: the Claude account changed"), 600., e.into_any_element(), div().into_any_element(), close, window, cx))
+        let long = self.store.read(cx).questions.get(&agent).is_some_and(|q| q["resume"] == serde_json::json!(true));
+        Some(overlay::modal(if long { "resume-question" } else { "account-question" }, if long { format!("{agent}: this chat is long") } else { format!("{agent}: the Claude account changed") }, 600., e.into_any_element(), div().into_any_element(), close, window, cx))
     }
 }
 impl Render for Shell {

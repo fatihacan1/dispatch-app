@@ -40,6 +40,7 @@ pub fn answer() -> bool {
         let (from, id, text) = (m[1].to_string(), m[2].to_string(), m[3].to_string()); let you = from == "you" || from == "user";
         if name == "boss" && !you { prompt(); continue }
         if ci("switch account", &text) { *waiting.lock().unwrap() = "account".into(); out(&format!("\x1b[2J\x1b[H{}\r\n  This session belongs to another account\r\n\r\n  > Exit Claude Code\r\n    Change login\r\n    Copy to b@example.com and continue\r\n\r\n  enter to confirm", "▔".repeat(60))); continue }
+        if ci("long chat", &text) { *waiting.lock().unwrap() = "resume".into(); out(&format!("\x1b[2J\x1b[H{}\r\n  Resume this conversation?\r\n  This conversation has been inactive for 8d 21h 55m and is 360.1k tokens long. Resuming it will use about 3% of your\r\n  5-hour usage limit.\r\n\r\n  \u{276f} 1. Resume\r\n    2. Start a new conversation  Claude can look this one up if you refer to it later\r\n\r\n  enter to confirm · esc to resume", "─".repeat(70))); continue }
         if ci("leave now", &text) { return true }
         // A question as Claude Code draws it, with a clock running above it.
         if ci("ask permission", &text) {

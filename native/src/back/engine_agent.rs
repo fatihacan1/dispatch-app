@@ -40,7 +40,7 @@ pub struct Agent {
     pub turn: bool, pub turn_known: bool, pub had_turn: bool, pub told_you: bool, pub turn_at: i64, pub turn_end_at: i64, pub last_text: String, pub tools_open: i64, pub stall_nudged: bool, pub owes: Option<(String, i64)>, pub compacting: bool,
     pub event_at: i64, pub delivered_at: i64, pub last_from: String, pub unread: String, pub saw_output: bool, pub nudged_at: i64, pub limit_told: bool, pub approve_told_at: i64, pub signin_told: bool, pub gone_at: i64,
     pub tg_approval: Option<TgApproval>, pub tg_sig: String, pub tg_sig_at: i64, pub seen_keys: VecDeque<String>, pub progress_at: i64, pub stall_told_at: i64, pub held_end: Option<(Value, i64)>, pub nudges: i64, pub start_told: bool,
-    pub context: Option<Value>, pub status_at: Option<f64>, pub account_asked_at: i64, pub pending_switches: Option<Map<String, Value>>, pub switch_timer: Option<TimerId>, pub ended: bool,
+    pub context: Option<Value>, pub status_at: Option<f64>, pub account_asked_at: i64, pub copy_chosen_at: i64, pub settling: String, pub copy_looks: u8, pub pending_switches: Option<Map<String, Value>>, pub switch_timer: Option<TimerId>, pub ended: bool,
 }
 impl Agent {
     pub fn kill(&mut self) { self.terminal.kill(); if let Some(w) = self.watch.as_mut() { w.stop(); } }
@@ -77,7 +77,12 @@ fn listed(all: &Value, p: &str, v: &str) -> bool { all[p].as_array().is_some_and
 /// The account an agent was put on when it was made. Without one it uses the active account; so does the boss, always.
 pub fn account_pin<'a>(name: &str, t: &'a Value) -> Option<&'a str> { t["extra"]["dispatch_account"].as_str().filter(|x| name != "boss" && !x.is_empty()) }
 fn auto_approve(t: &Value) -> bool { s(&t["extra"]["dispatch_approve"]).to_lowercase() == "auto" }
-pub fn menu_sig(m: Option<&screen::Menu>) -> String { m.map(|m| { let still = |t: &str| t.lines().filter(|l| !screen::live(l)).collect::<Vec<_>>().join("\n"); let mut p = vec![still(&m.title), if m.code.is_empty() { still(&m.body) } else { m.code.clone() }, m.question.clone()]; p.extend(m.options.iter().cloned()); p.join("|") }).unwrap_or_default() }
+pub fn menu_sig(m: Option<&screen::Menu>) -> String { m.map(|m| {
+    // Claude's own questions stay the same ones when the window gets another width and their lines break elsewhere.
+    if own_question(m) { return format!("{}|{}|{}", m.question, m.body, m.options.join("|")).split_whitespace().collect() }
+    let still = |t: &str| t.lines().filter(|l| !screen::live(l)).collect::<Vec<_>>().join("\n"); let mut p = vec![still(&m.title), if m.code.is_empty() { still(&m.body) } else { m.code.clone() }, m.question.clone()]; p.extend(m.options.iter().cloned()); p.join("|") }).unwrap_or_default() }
+/// What Claude asks before a conversation goes on: about its account, or about its length.
+fn own_question(m: &screen::Menu) -> bool { matches!(screen::menu_kind(Some(m)), Some("Account" | "Resume")) }
 const STALL_THINKING: i64 = 6 * 60000; const STALL_TOOL: i64 = 20 * 60000; const QUIET_IDLE: i64 = 60000; const QUIET_ANY: i64 = 4 * 60000;
 fn strip_ansi(t: &str) -> String { re!(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)").replace_all(t, "").into_owned() }
 
@@ -277,7 +282,7 @@ impl Engine {
             prompt_buffer: String::new(), menu: None, question: None, asked_id: String::new(), answering: false, submitting: false, in_flight: None, ready: false, setup: None, typed_at: 0, codex_state_known: false, server_check: false, server_up_at: 0, server_told: String::new(), screen_state: String::new(), screen_at: 0,
             saw_box: false, box_gone_at: 0, busy_at: 0, spin_at: 0, starting: false, turn: false, turn_known: false, had_turn: false, told_you: false, turn_at: 0, turn_end_at: 0, last_text: String::new(), tools_open: 0, stall_nudged: false, owes: None, compacting: false, event_at: 0, delivered_at: 0,
             last_from: String::new(), unread: String::new(), saw_output: false, nudged_at: 0, limit_told: false, approve_told_at: 0, signin_told: false, gone_at: 0, tg_approval: None, tg_sig: String::new(), tg_sig_at: 0, seen_keys: VecDeque::new(), progress_at: 0, stall_told_at: 0, held_end: None, nudges: 0,
-            start_told: false, context: None, status_at: None, account_asked_at: 0, pending_switches: None, switch_timer: None, ended: false };
+            start_told: false, context: None, status_at: None, account_asked_at: 0, copy_chosen_at: 0, settling: String::new(), copy_looks: 0, pending_switches: None, switch_timer: None, ended: false };
         self.processes.insert(name, agent);
         if provider == "antigravity" && !self.demo { if let Some(a) = self.agent_mut(name) { a.starting = true; } self.notify("starting", json!({ "name": name, "on": true })); }
         // The transcript: live thinking, tool steps and the reply itself.
@@ -421,18 +426,24 @@ impl Engine {
         let working = self.is_working(name);
         { let a = self.agent_mut(name).unwrap(); if !a.had_turn && (a.turn_known || working) { a.had_turn = true; } }
         let (buffer, had_turn) = { let a = self.agent(name).unwrap(); (a.prompt_buffer.clone(), a.had_turn) };
-        let mut detected = attention::from(&buffer, &cli, had_turn).map(String::from);
+        let mut detected = attention::from(&buffer, &cli, had_turn).map(String::from); let own = cli == "claude" && matches!(menu.as_deref(), Some("Account" | "Resume"));
+        // A conversation that goes on prints its old text: words about trust in it are not the menu.
+        if cli == "claude" && !demo && detected.as_deref() == Some("Trust folder") && menu.as_deref() != Some("Trust folder") { detected = None; }
         if cli == "claude" && attention::claude_asks(&lines) { detected = Some("Question".into()); self.read_ask(name); }
         if agy {
             if detected.as_deref().is_some_and(|d| ["Trust folder", "Approve command", "Question", "Plugin question"].contains(&d)) { detected = None; }
             if let Some(m) = &menu && (m != "Question" || self.agent(name).unwrap().turn) { detected = Some(m.clone()); }
         } else if detected.is_none() && menu.as_deref() == Some("Approve command") { detected = menu.clone(); }
-        else if cli == "claude" && menu.as_deref() == Some("Account") { detected = Some("Question".into()); self.agent_mut(name).unwrap().account_asked_at = t; }
+        else if cli == "claude" && own { detected = Some("Question".into()); let a = self.agent_mut(name).unwrap(); a.account_asked_at = t; a.copy_looks = 6; }
         else if detected.as_deref() == Some("Approve command") && !demo && !lines.iter().any(|l| re!(r"^[ │|]*[❯›>●] *[0-9][.)] ").is_match(l)) { detected = None; }
         // Claude asks twice after its account was switched, the second question right behind the first: other words than the answered ones are a new question.
-        let follows = menu.is_some() && (agy || (cli == "claude" && menu.as_deref() == Some("Account")));
-        if follows { let a = self.agent_mut(name).unwrap(); if a.awaiting_answer && (menu_sig(a.menu.as_ref()) != a.answered_sig || t - a.answered_at > 4000) && !a.answering { a.awaiting_answer = false; } }
+        let follows = menu.is_some() && (agy || own);
+        if follows { let a = self.agent_mut(name).unwrap(); if a.awaiting_answer && (menu_sig(a.menu.as_ref()) != a.answered_sig || t - a.answered_at > if own { 15000 } else { 4000 }) && !a.answering { a.awaiting_answer = false; } }
         if follows && self.agent(name).unwrap().awaiting_answer { self.scan_soon(name, serial, if agy { 1500 } else { 500 }); }
+        // "Copy to <account>" was picked here a moment ago: Claude's "Copy this session to <account>?" is the same question again.
+        if own && let Some((m, to)) = { let a = self.agent(name).unwrap(); (t - a.copy_chosen_at < 30000 && !a.awaiting_answer && !a.answering).then(|| a.menu.clone()).flatten().and_then(|m| screen::copy_confirm(Some(&m)).map(|to| (m, to))) } {
+            self.agent_mut(name).unwrap().copy_chosen_at = 0; self.hold(name); self.menu_answered(name); self.type_keys(name, &screen::menu_keys(&m, to), 300);
+        }
         let enlisted = self.agent(name).unwrap().enlisted_by.clone();
         if detected.as_deref() == Some("Limit reached") && !self.agent(name).unwrap().limit_told {
             self.agent_mut(name).unwrap().limit_told = true;
@@ -467,7 +478,7 @@ impl Engine {
             } else {
                 self.set_attention(name, Some(&d));
                 if d == "Trust folder" && self.trusted() { self.answer_trust(name); }
-                if self.agent(name).is_some_and(|a| a.menu.is_some()) && let Some(m) = &menu && m != "Trust folder" && (d == "Approve command" || m == "Account" || (agy && d == "Question")) { self.show_menu(name); }
+                if self.agent(name).is_some_and(|a| a.menu.is_some()) && let Some(m) = &menu && m != "Trust folder" && (d == "Approve command" || own || (agy && d == "Question")) { self.show_menu(name); }
                 if d == "Plugin question" && !self.agent(name).is_some_and(|a| a.question.as_ref().is_some_and(|q| q["kind"] == "plugin")) {
                     let parsed = attention::parse_plugin_question(&self.agent(name).unwrap().prompt_buffer).unwrap_or_else(|| json!({ "server": "", "title": "Plugin requests your input", "message": "", "fields": [], "parseable": false, "totalFields": 0 }));
                     let mut q = json!({ "id": format!("plugin-{}", now()), "kind": "plugin" }); q.as_object_mut().unwrap().extend(parsed.as_object().cloned().unwrap_or_default());
@@ -562,7 +573,7 @@ impl Engine {
     }
     fn trust_keys(&self, name: &str) -> Option<String> {
         let a = self.agent(name)?;
-        if a.provider == "antigravity" && screen::menu_kind(a.menu.as_ref()) == Some("Trust folder") {
+        if (a.provider == "antigravity" || a.engine == "claude") && screen::menu_kind(a.menu.as_ref()) == Some("Trust folder") {
             let m = a.menu.as_ref()?; let yes = m.options.iter().position(|o| re!(r"(?i)^(?:yes|trust)\b").is_match(o) && !re!(r"(?i)parent").is_match(o))?;
             return Some(screen::menu_keys(m, yes))
         }
@@ -579,9 +590,12 @@ impl Engine {
     fn show_menu(&mut self, name: &str) {
         let Some(a) = self.agent(name) else { return }; let sig = menu_sig(a.menu.as_ref());
         if let Some(q) = &a.question && (q["kind"] != "menu" || q["sig"] == sig.as_str()) { return }
-        let m = a.menu.clone().unwrap();
-        let account = screen::is_account_menu(Some(&m));
-        self.show_question(name, json!({ "id": format!("menu-{}", now()), "kind": "menu", "sig": sig, "title": m.title, "message": m.body, "about": m.about, "code": m.code, "note": m.note, "question": m.question, "options": m.options, "account": account }));
+        let m = a.menu.clone().unwrap(); let serial = a.serial;
+        let (account, resume) = (screen::is_account_menu(Some(&m)), screen::is_resume_menu(Some(&m)));
+        // Half drawn it would be one question and whole another: two windows for one. It is asked once it stands still.
+        if own_question(&m) && a.settling != sig { self.agent_mut(name).unwrap().settling = sig; return self.scan_soon(name, serial, 250) }
+        let copies = m.options.iter().any(|o| re!(r"(?i)^copy\b").is_match(o));
+        self.show_question(name, json!({ "id": format!("menu-{}", now()), "kind": "menu", "sig": sig, "title": m.title, "message": m.body, "about": m.about, "code": m.code, "note": m.note, "question": m.question, "options": m.options, "account": account, "resume": resume, "copies": copies }));
     }
     /// Menu keys one at a time, after the menu has settled.
     pub fn type_keys(&mut self, name: &str, keys: &str, first: i64) {
@@ -622,8 +636,9 @@ impl Engine {
         if q["kind"] == "menu" {
             let label = s(&answers["label"]); let menu = screen::parse_menu(&a.view.lines());
             let to = menu.as_ref().and_then(|m| m.options.iter().position(|o| *o == label));
-            let Some(to) = to else { self.clear_question(name); return done(self, Err(anyhow!("{name} is no longer asking this. Look at its terminal."))) };
-            let tm = self.agent_mut(name).unwrap().timer.take(); self.clear(tm); let m = menu.unwrap(); self.agent_mut(name).unwrap().menu = Some(m.clone()); self.menu_answered(name);
+            // The menu may be half drawn, or another by now: what stands there is read again and asked again, not lost.
+            let Some(to) = to else { self.clear_question(name); self.scan_soon(name, serial, 300); return done(self, Err(anyhow!("{name} is no longer asking this. Look at its terminal."))) };
+            let tm = self.agent_mut(name).unwrap().timer.take(); self.clear(tm); let m = menu.unwrap(); { let a = self.agent_mut(name).unwrap(); a.menu = Some(m.clone()); if q["account"] == true && re!(r"(?i)^copy\b").is_match(&label) { a.copy_chosen_at = now(); } } self.menu_answered(name);
             self.type_keys(name, &screen::menu_keys(&m, to), 0);
             self.emit_message("you", name, &say(&label), "send"); self.clear_question(name); return done(self, Ok(true.into()))
         }
@@ -902,7 +917,7 @@ impl Engine {
     }
     pub fn start_intervals(&mut self) {
         let ids = [
-            self.every(1500, |e| { for n in e.processes.keys() { if e.agent(&n).is_some_and(|a| a.provider == "claude" && a.watch.is_some()) { e.read_status(&n); e.read_ask(&n); } } }),
+            self.every(1500, |e| { for n in e.processes.keys() { if e.agent(&n).is_some_and(|a| a.provider == "claude" && a.watch.is_some()) { e.read_status(&n); e.follow_copy(&n); e.read_ask(&n); } } }),
             self.every(400, |e| { for n in e.processes.keys() { e.settle(&n); } }),
             self.every(20000, |e| e.stall_watch()),
             self.every(20000, |e| { e.board_open(); let due = e.board.due_notices(3 * 60000, now()); if !due.is_empty() { e.board_changed(); } for n in due { let l = s(&n["lead"]); if e.processes.has(&l) { e.send_message(&l, &s(&n["text"]), "dispatch", "", |_, _| {}); } } }),
@@ -955,6 +970,13 @@ impl Engine {
         let zero = |v: &Value| { let mut v = v.clone(); if v.is_object() { v["at"] = 0.into(); } v };
         let same = zero(&next) == zero(&prev);
         self.agent_mut(name).unwrap().context = Some(next.clone()); if !same { self.notify("context", json!({ "name": name, "context": next })); }
+    }
+    /// Claude tells the id of a copy once, through its status line. Missed, or with a status line of the user's own, the chat would stay on the
+    /// old conversation, empty, and the account question would come again at every start: the copy itself says what it was made from.
+    fn follow_copy(&mut self, name: &str) {
+        let Some(a) = self.agent_mut(name) else { return }; if a.copy_looks == 0 || a.blocked || now() - a.account_asked_at < 3000 { return } a.copy_looks -= 1;
+        let (serial, since, dir, Some(old)) = (a.serial, a.account_asked_at - 30000, a.account_dir.clone(), a.session.clone()) else { return };
+        if let Some(id) = activity::claude_copy(&activity::claude_file(&self.workspace, &old, dir.as_deref()), &old, since) { self.agent_mut(name).unwrap().copy_looks = 0; self.follow_session(name, serial, &id); }
     }
     fn read_status(&mut self, name: &str) {
         let file = self.status_path(name); let Ok(m) = fs::metadata(&file) else { return };

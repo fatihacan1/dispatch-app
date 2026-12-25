@@ -1,3 +1,7 @@
+0.2.45
+- **Claude's question before a long chat goes on is shown in Dispatch.** "Resuming it will use about 3% of your limit: resume, or start a new conversation?" stood in the terminal only. It now opens as a window, like the question about the account.
+- **After an account switch you answer once.** Claude asks twice whether to copy the conversation; the second time Dispatch answers with what you just chose. A question no longer opens again because the window changed its size or Claude took a moment.
+- **A copied conversation is followed reliably**, so the chat does not stay empty and the same question does not come back at the next start.
 0.2.44
 - **Model, effort and access are one menu.** One button beside the agent's name says what is chosen and opens all three, so you can set them together; the menu stays open until you click away. The row above the chat has room again, and the button is there in a small window too.
 - **The Mac no longer asks for screen recording again and again.** Every agent asked on its own; now all of them together ask at most once in twelve hours. If the switch is on already, macOS takes it only after Dispatch was quit and opened again, and the agents now say so.
