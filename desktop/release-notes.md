@@ -1,3 +1,7 @@
+0.2.50
+- **The effort is a slider, and every level is a scene of its own.** Still water, crossing currents, comets, lightning, the fire of a rocket. Drag the knob, or click the bar or a name; a new level breaks out of the knob as a ring. The effort changes when you let go, not on the way. The form of a new agent has the same slider.
+- **Menus are darker than what lies behind them.** Menus, small windows and notices had the same grey as the messages and ran into them. They are nearly black now.
+- **The access has no long bar behind it any more**; only the chosen one is filled.
 0.2.49
 - **The phone shows the folders you opened before.** The project menu and "Open folder" on the phone had no history, because the computer never sent it. The last folders are listed there now, and one tap opens one on the computer. A folder that is open already, or is gone, is left out. This needs the new phone app (1.0.20).
 0.2.48

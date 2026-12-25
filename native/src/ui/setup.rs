@@ -50,9 +50,14 @@ impl Shell {
     }
     fn setup_row(&self, id: &'static str, label: &'static str, field: &'static str, items: Vec<(String, SharedString)>, now: &str, cx: &mut Context<Self>) -> Div {
         let th = t(cx);
-        let all = items.into_iter().enumerate().map(|(i, (v, name))| { let on = v == now; let look = if field == "model" { glow::effort(level(&v)) } else { glow::of(field, &v) };
+        let all = items.into_iter().enumerate().map(|(i, (v, name))| { let on = v == now; let look = glow::of(field, &v);
             glow::choice((id, i), name, look, on, 26.).on_click(cx.listener(move |s, _, _, cx| s.change(field, v.clone(), cx))) }).collect::<Vec<_>>();
-        col().gap(px(7.)).child(div().pl(px(2.)).text_size(px(12.)).text_color(th.text_3).child(tr(label))).child(row().flex_wrap().p(px(2.)).gap(px(2.)).rounded(px(15.)).bg(th.raised).children(all))
+        col().gap(px(7.)).child(div().pl(px(2.)).text_size(px(12.)).text_color(th.text_3).child(tr(label))).child(row().flex_wrap().ml(px(-8.)).gap(px(2.)).children(all))
+    }
+    /// The effort as a slider; `field` is "model" where every level is a model of its own.
+    fn setup_effort(&self, field: &'static str, items: Vec<(String, String)>, now: &str, cx: &mut Context<Self>) -> Div {
+        let at = items.iter().position(|x| x.0 == now).unwrap_or(0); let (values, stops): (Vec<_>, Vec<_>) = items.into_iter().map(|(v, l)| (v, super::effort::Stop { name: tr(short(&l).to_string()), level: l })).unzip();
+        let bar = super::effort::slider("setup-e", stops, at, cx.listener(move |s, i: &usize, _, cx| s.change(field, values[*i].clone(), cx)), cx); col().gap(px(9.)).child(div().pl(px(2.)).text_size(px(12.)).text_color(t(cx).text_3).child(tr("Effort"))).child(bar)
     }
     pub fn setup_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.setup { return None } let th = t(cx); let hover = th.hover; let hi = th.text; let store = self.store.read(cx); let a = store.agents.iter().find(|a| a.name == store.selected)?.clone(); let tpl = store.templates.clone(); let p = a.provider.clone();
@@ -70,8 +75,8 @@ impl Shell {
         // Under the button over the chat, or over the message box when its line carries the instruments. The dial of the effort opens the effort alone.
         let low = self.setup_low && (!levels.is_empty() || kin.is_some()); let b = placed(if low { "dial-effort" } else { "agent-model" }); let view = window.viewport_size(); let up = b.top() > view.height / 2.; let high = (f32::from(if up { b.top() } else { view.height - b.bottom() }) - 24.).max(160.);
         let mut foot = col().flex_none().px(px(14.)).pt(px(12.)).pb(px(14.)).gap(px(12.)).when(!low, |d| d.border_t_1().border_color(th.line)); let any = !levels.is_empty() || kin.is_some() || !access.is_empty();
-        if let Some((_, l)) = kin { let items = l.into_iter().map(|(x, m)| { let n = tr(effort_name(&x).to_string()); (m, n) }).collect(); foot = foot.child(self.setup_row("setup-e", "Effort", "model", items, &a.model, cx)); }
-        if !levels.is_empty() { let mut l: Vec<String> = std::iter::once(String::new()).chain(levels).collect(); if !l.contains(&a.effort) { l.push(a.effort.clone()); } let items = l.into_iter().map(|x| { let n = tr(effort_name(&x).to_string()); (x, n) }).collect(); foot = foot.child(self.setup_row("setup-e", "Effort", "effort", items, &a.effort, cx)); }
+        if let Some((_, l)) = kin { foot = foot.child(self.setup_effort("model", l.into_iter().map(|(x, m)| (m, x)).collect(), &a.model, cx)); }
+        if !levels.is_empty() { let mut l: Vec<String> = std::iter::once(String::new()).chain(levels).collect(); if !l.contains(&a.effort) { l.push(a.effort.clone()); } foot = foot.child(self.setup_effort("effort", l.into_iter().map(|x| (x.clone(), x)).collect(), &a.effort, cx)); }
         if !access.is_empty() && !low { let items = access_of(&p, access, &a.permission).into_iter().map(|x| { let n = tr(access_name(&p, &x)); (x, n) }).collect(); foot = foot.child(self.setup_row("setup-a", "Access", "permission", items, &a.permission, cx)); }
         let card = col().id("setup").w(px(WIDE)).max_h(px(high.min(560.))).rounded(px(18.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().overflow_hidden().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(!low, |d| d.child(div().id("setup-models").flex_initial().min_h_0().overflow_y_scroll().child(col().p(px(6.)).gap(px(1.)).children(rows).children(own)))).when(any, |d| d.child(foot));

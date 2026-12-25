@@ -13,7 +13,7 @@ pub struct Changed;
 pub struct Picker { store: Entity<Store>, pub value: Choice, open: bool, opens: u64, browse: String, from_below: bool, query: Entity<InputState>, flat: bool, plain: bool, pub health: std::collections::HashMap<String, String>, rail: Rc<Cell<Bounds<Pixels>>>, _sub: Subscription }
 impl EventEmitter<Changed> for Picker {}
 
-pub fn effort_name(v: &str) -> &str { match v { "" => "Auto", "minimal" => "Minimal", "low" => "Low", "medium" => "Medium", "high" => "High", "xhigh" => "Extra high", "max" => "Max", v => v } }
+pub fn effort_name(v: &str) -> &str { match v { "" => "Auto", "minimal" => "Minimal", "low" => "Low", "medium" => "Medium", "high" => "High", "xhigh" => "Extra high", "max" => "Max", "ultra" => "Ultra", "none" => "None", v => v } }
 /// Each CLI's own words for its modes.
 pub fn access_name(provider: &str, v: &str) -> String {
     match (provider, v) {
@@ -83,11 +83,8 @@ impl Picker {
         if levels.is_empty() && access.is_empty() && p != "codex" { self.open = false; }
         self.put(Choice { effort: keep(old.effort, &levels), permission: if same { keep(old.permission, &access) } else { String::new() }, speed: if p == "codex" { old.speed } else { String::new() }, provider: p, model }, cx);
     }
-    /// The level under the pointer.
-    fn slide(&mut self, x: Pixels, levels: &[String], cx: &mut Context<Self>) { let b = self.rail.get(); let v = ((x - b.origin.x) / b.size.width).clamp(0., 1.); let i = (v * levels.len() as f32).round() as usize; let effort = if i == 0 { String::new() } else { levels[i - 1].clone() }; if effort != self.value.effort { self.put(Choice { effort, ..self.value.clone() }, cx); } }
     fn modes(&self, id: &'static str, items: Vec<(String, String)>, now: &str, set: impl Fn(&mut Choice, String) + Clone + 'static, cx: &mut Context<Self>) -> Div {
-        let th = t(cx);
-        row().p(px(2.)).gap(px(2.)).rounded_full().bg(th.raised).children(items.into_iter().enumerate().map(|(i, (v, name))| { let on = v == now; let set = set.clone();
+        row().gap(px(2.)).children(items.into_iter().enumerate().map(|(i, (v, name))| { let on = v == now; let set = set.clone();
             glow::choice((id, i), name.into(), glow::of(id, &v), on, 24.).on_click(cx.listener(move |s, _, _, cx| { let mut c = s.value.clone(); set(&mut c, v.clone()); s.put(c, cx); })) }))
     }
     fn foot(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -97,13 +94,8 @@ impl Picker {
         if levels.is_empty() && access.is_empty() && v.provider != "codex" { return None }
         let label = |x: &'static str, cx: &App| mono(x, 11., cx).w(px(64.)).flex_none().text_color(t(cx).text_3); let mut out = line(col()).gap(px(10.));
         if !levels.is_empty() {
-            let n = levels.len() as f32; let i = levels.iter().position(|x| *x == v.effort).map_or(0, |i| i + 1) as f32; let rail = self.rail.clone(); let (l1, l2) = (levels.clone(), levels.clone());
-            let track = div().id("effort").control("Effort").relative().flex_1().h(px(20.)).cursor_pointer().child(canvas(move |b, _, _| rail.set(b), |_, _, _, _| {}).absolute().inset_0())
-                .child(div().absolute().top(px(8.)).left_0().right_0().h(px(4.)).rounded_full().bg(th.line_strong))
-                .child(div().absolute().top(px(8.)).left_0().h(px(4.)).child(glow::fill_with("effort-glow", glow::effort(&v.effort), 2.)).with_spring(("effort-fill", 0usize), SpringAnimation::new(motion::spring(cx)).to(i / n), |e, v| e.w(relative(v.clamp(0., 1.)))))
-                .child(div().absolute().top(px(2.)).size(px(16.)).ml(px(-8.)).rounded_full().bg(th.text).with_spring(("effort-knob", 0usize), SpringAnimation::new(motion::spring(cx)).to(i / n), |e, v| e.left(relative(v))))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |s, e: &MouseDownEvent, _, cx| { s.slide(e.position.x, &l1, cx); cx.stop_propagation(); })).on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| if e.pressed_button == Some(MouseButton::Left) { s.slide(e.position.x, &l2, cx) }));
-            out = out.child(row().child(label("Effort", cx)).child(track).child(div().w(px(76.)).flex_none().text_align(TextAlign::Right).text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(row().justify_end().child(glow::word("effort-word", effort_name(&v.effort).to_string().into(), glow::effort(&v.effort), 1., Some("picker-effort".into()))))));
+            let l: Vec<String> = std::iter::once(String::new()).chain(levels).collect(); let at = l.iter().position(|x| *x == v.effort).unwrap_or(0); let stops = l.iter().map(|x| super::effort::Stop { level: x.clone(), name: crate::lang::tr(super::setup::short(x).to_string()) }).collect();
+            out = out.child(col().gap(px(8.)).child(label("Effort", cx)).child(super::effort::slider("effort", stops, at, cx.listener(move |s, i: &usize, _, cx| s.put(Choice { effort: l[*i].clone(), ..s.value.clone() }, cx)), cx)));
         }
         if !access.is_empty() { let items = std::iter::once(String::new()).chain(access).map(|x| { let n = access_name(&v.provider, &x); (x, n) }).collect(); out = out.child(row().child(label("Access", cx)).child(self.modes("access", items, &v.permission, |c, v| c.permission = v, cx))); }
         if v.provider == "codex" { let items = [("", "Normal"), ("on", "Fast"), ("ultra", "Ultra")].map(|(a, b)| (a.to_string(), b.to_string())).to_vec(); out = out.child(row().child(label("Speed", cx)).child(self.modes("speed", items, &v.speed, |c, v| c.speed = v, cx))); }

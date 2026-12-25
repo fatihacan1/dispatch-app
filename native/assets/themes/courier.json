@@ -2,7 +2,7 @@
   "id": "courier",
   "name": "Courier",
   "colors": {
-    "bg": "#000000", "surface": "#111113", "raised": "#1c1c1e", "overlay": "#1c1c1e", "hover": "#232325",
+    "bg": "#000000", "surface": "#111113", "raised": "#1c1c1e", "overlay": "#08080a", "hover": "#232325",
     "selected": "#2c2c2e", "line": "#242426", "line_strong": "#2f2f32",
     "text": "#f5f5f7", "text_2": "#a1a1a6", "text_3": "#6e6e73", "on_primary": "#0b0b0c", "primary": "#f5f5f7",
     "danger": "#ff453a", "focus": "#0a84ff", "working": "#30d158", "waiting": "#ff9f0a", "idle": "#6e6e73",
