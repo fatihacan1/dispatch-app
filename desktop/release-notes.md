@@ -1,3 +1,5 @@
+0.2.47
+- **A message you sent no longer comes back at the end of the chat.** Text pasted from Windows is written down with other line breaks. The window then took the written message for another one, kept its own copy and put it last at every look.
 0.2.46
 - **On a Mac Dispatch sees Claude's questions again.** In a Mac's terminal Claude moves the cursor between two words instead of writing a space, and Dispatch read "Trust this folder?" as one long word. So it did not answer for a folder you had trusted, and the chat stayed closed. Questions about commands, sign-ins and plugins are read the same way and are fixed with it.
 0.2.45

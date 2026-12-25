@@ -192,7 +192,7 @@ impl Store {
             "message" => if let Ok(m) = serde_json::from_value::<Message>(v) {
                 if self.messages.iter().any(|x| x.id == m.id) { return }
                 if m.to == "you" && self.trails.get(&m.from).is_some_and(|t| !t.followed) { self.end_turn(&m.from); }
-                match self.messages.iter_mut().find(|x| x.id.starts_with("pending-") && x.to == m.to && x.text == m.text) { Some(p) => *p = m, None => self.messages.push(m) }
+                match self.messages.iter_mut().find(|x| x.id.starts_with("pending-") && x.to == m.to && as_written(&x.text) == as_written(&m.text)) { Some(p) => *p = m, None => self.messages.push(m) }
             },
             "activity" => {
                 let t = self.trails.entry(name).or_insert_with(|| Trail { steps: vec![], live: true, since: Instant::now(), took: None, followed: true });
@@ -251,6 +251,7 @@ impl Store {
         if !self.behind { cx.notify(); }
     }
     pub fn say(&mut self, to: String, text: String, cx: &mut Context<Self>) {
+        let text = as_written(&text);
         self.pending += 1; let id = format!("pending-{}", self.pending);
         self.messages.push(Message { id: id.clone(), from: "you".into(), to: to.clone(), text: text.clone(), time: jiff::Timestamp::now().to_string(), via: None, kind: None });
         self.trails.insert(to.clone(), Trail { steps: vec![], live: true, since: Instant::now(), took: None, followed: false });
@@ -335,7 +336,7 @@ impl Store {
     /// The messages as they are written down; one that is still on its way stays.
     fn take_messages(&mut self, v: &Value) {
         let Ok(mut m) = serde_json::from_value::<Vec<Message>>(v.clone()) else { return };
-        let wait: Vec<_> = std::mem::take(&mut self.messages).into_iter().filter(|x| x.id.starts_with("pending-") && !m.iter().rev().take(20).any(|y| y.to == x.to && y.text == x.text && y.time >= x.time)).collect(); m.extend(wait); self.messages = m;
+        let wait: Vec<_> = std::mem::take(&mut self.messages).into_iter().filter(|x| on_its_way(x, &m, jiff::Timestamp::now())).collect(); m.extend(wait); self.messages = m;
     }
     /// Reads the team and the conversation of the project in front. What is on screen stays when it is still the same one.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
@@ -398,5 +399,24 @@ fn beat(n: u32, shown: bool, back: bool) -> (bool, bool, bool) { let five = n.is
         assert_eq!(r, json!({ "codex": { "windows": [{ "used": 40 }] }, "antigravity": { "windows": [{ "used": 12 }] } }));
         let off = super::keep_usage(&old, json!({ "codex": { "windows": [], "errorCode": "off" } }), true);
         assert_eq!(off["codex"]["errorCode"], "off"); assert_eq!(off["antigravity"]["windows"][0]["used"], 10);
+    }
+}
+/// A message as it is written down: the sender turns the line breaks of Windows into plain ones and cuts the space around the text.
+fn as_written(t: &str) -> String { t.replace("\r\n", "\n").trim().to_string() }
+/// Whether a message shown before it was written down still waits for that. Sending takes a moment and a failure takes the message away,
+/// so an old one was written in other words; kept, it went to the end of the chat again at every look.
+fn on_its_way(x: &Message, written: &[Message], now: jiff::Timestamp) -> bool {
+    x.id.starts_with("pending-") && x.time.parse::<jiff::Timestamp>().is_ok_and(|t| now.as_second() - t.as_second() < 60)
+        && !written.iter().rev().take(20).any(|y| y.to == x.to && as_written(&y.text) == as_written(&x.text) && y.time >= x.time)
+}
+#[cfg(test)] mod sent {
+    use super::{Message, on_its_way};
+    fn m(id: &str, text: &str, time: &str) -> Message { Message { id: id.into(), from: "you".into(), to: "boss".into(), text: text.into(), time: time.into(), via: None, kind: None } }
+    #[test] fn a_sent_message_does_not_stay_twice() {
+        let at = |t: &str| t.parse::<jiff::Timestamp>().unwrap(); let soon = at("2026-12-25T09:29:36Z"); let mine = m("pending-1", "one\r\ntwo", "2026-12-25T09:29:34.1Z");
+        assert!(!on_its_way(&mine, &[m("a", "one\ntwo", "2026-12-25T09:29:34.6Z")], soon)); // pasted from Windows
+        assert!(on_its_way(&mine, &[m("a", "before", "2026-12-25T09:20:00Z")], soon)); // not written yet
+        assert!(!on_its_way(&mine, &[m("a", "in other words", "2026-12-25T09:29:35Z")], at("2026-12-25T09:47:00Z")));
+        assert!(!on_its_way(&m("a", "written", "2026-12-25T09:29:35Z"), &[], soon));
     }
 }
