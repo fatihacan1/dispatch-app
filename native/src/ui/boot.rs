@@ -28,7 +28,7 @@ impl Boot {
     pub fn render(&mut self, text: Option<&'static str>, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         match text {
             Some(x) => { if self.text.is_empty() || self.gone.is_some() { self.turn += 1; } self.text = x; self.gone = None; }
-            None if self.gone.is_none() && !self.text.is_empty() => { self.gone = Some(Instant::now()); cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_millis(600)).await; let _ = this.update(cx, |_, cx| cx.notify()); }).detach(); }
+            None if self.gone.is_none() && !self.text.is_empty() => { self.gone = Some(Instant::now()); if super::dials::begin() { let me = cx.entity().downgrade(); cx.defer(move |cx| { let _ = me.update(cx, |s, cx| s.chat.update(cx, |_, cx| cx.notify())); }); } cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_millis(600)).await; let _ = this.update(cx, |_, cx| cx.notify()); }).detach(); }
             None => if self.gone.is_some_and(|g| g.elapsed() > Duration::from_millis(550)) { self.text = ""; self.gone = None; }
         }
         let th = t(cx); let on = text.is_some(); let words = self.text;

@@ -38,7 +38,7 @@ pub fn glide_y(el: Div, id: &'static str, y: f32, cx: &App) -> impl IntoElement 
 /// How far a hover and a press have faded in, kept between frames.
 struct Fade { v: f32, down: f32, held: bool, last: std::time::Instant }
 /// Follows the pointer over `hit`: 0 is away, 1 is on it; the second number is the same for a held button. Asks for frames only while it moves, and never touches the layout.
-fn follow(key: &'static str, hit: &Hitbox, window: &mut Window) -> (f32, f32) {
+pub fn follow(key: &'static str, hit: &Hitbox, window: &mut Window) -> (f32, f32) {
     let on = hit.is_hovered(window); let goal = if on { 1f32 } else { 0. };
     let ((v, down, held), holding) = window.with_global_id(ElementId::from(key), |id, window| { let hold = window.with_element_state(id, |s: Option<std::rc::Rc<std::cell::Cell<bool>>>, _| { let s = s.unwrap_or_default(); (s.clone(), s) }); (window.with_element_state(id, |s: Option<Fade>, _| {
         let now = std::time::Instant::now(); let mut s = s.unwrap_or(Fade { v: goal, down: 0., held: false, last: now }); let dt = now.duration_since(s.last).as_secs_f32().min(1. / 30.); s.last = now;
@@ -128,8 +128,9 @@ struct Mover { owner: &'static str, id: ElementId, area: Bounds<Pixels>, mask: C
 thread_local! { static LAYER: std::cell::RefCell<Layer> = Default::default(); }
 /// The view that paints the layer.
 pub fn layer_of(frame: EntityId) { LAYER.with_borrow_mut(|l| l.frame = Some(frame)); }
+/// "head" is the row over the chat: the window itself draws it, and tells it anew each time.
 /// Which page is there, and whether anything lies over it. True when that changed: the page has to be drawn again to follow.
-pub fn layer_for(page: &str, free: bool) -> bool { LAYER.with_borrow_mut(|l| { l.movers.retain(|m| m.owner == page); std::mem::replace(&mut l.free, free) != free }) }
+pub fn layer_for(page: &str, free: bool) -> bool { LAYER.with_borrow_mut(|l| { l.movers.retain(|m| m.owner == page || m.owner == "head"); std::mem::replace(&mut l.free, free) != free }) }
 /// A page starts to draw itself: what moves on it is told anew.
 pub fn layer_clear(page: &str) { LAYER.with_borrow_mut(|l| { let now = std::time::Instant::now(); let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut l.movers).into_iter().partition(|m| m.owner == page); l.movers = kept; for m in gone { l.seen.retain(|s| s.0 != m.id); l.seen.push((m.id, m.born, now)); } l.seen.retain(|s| s.2.elapsed() < Duration::from_millis(400)); }) }
 pub fn layer_busy() -> bool { LAYER.with_borrow(|l| !l.movers.is_empty()) }
@@ -150,7 +151,7 @@ pub fn mover(owner: &'static str, id: impl Into<ElementId>, free: bool, paint: i
         if let Some(f) = start { window.on_next_frame(move |_, cx| cx.notify(f)); }
     }, |_, _, _, _| {}).absolute().inset_0().into_any_element()
 }
-fn clock() -> f32 { static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now); (START.elapsed().as_millis() % 26_000) as f32 / 1000. }
+pub fn clock() -> f32 { static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now); (START.elapsed().as_millis() % 26_000) as f32 / 1000. }
 /// A light that runs over a line of text: the same band as gpui-component's ShimmerText. The text itself is drawn by the page.
 pub fn shine(owner: &'static str, text: SharedString, free: bool, cx: &App) -> AnyElement {
     use gpui_kit::component::{ActiveTheme as _, Colorize as _}; const LAYERS: usize = 12; let th = cx.theme(); let dark = th.is_dark(); let (near, far) = if dark { (th.foreground, th.background) } else { (th.background, th.foreground) };
@@ -242,6 +243,19 @@ pub fn snake(owner: &'static str, free: bool, radius: f32, since: std::time::Ins
             let color = Rgba { r: c(0.), g: c(1.), b: c(2.), a: u.powf(0.75) * 0.95 * fade }; let part = Bounds::new(point(b.origin.x + px(x), b.origin.y + px(y)), size(px(cw), px(ch)));
             window.with_content_mask(Some(ContentMask { bounds: part }), |window| window.paint_quad(quad(b, px(r), transparent_black(), px(1.5), color, BorderStyle::Solid)));
         }
+    })
+}
+/// The same light on a line that is not a plain frame: the one with the instruments. It climbs over them on its way.
+pub fn trace(owner: &'static str, free: bool, path: std::rc::Rc<dyn Fn(f32, f32) -> Vec<(f32, f32)>>, since: std::time::Instant) -> AnyElement {
+    use crate::ui::dials::{length, part}; const PIECES: usize = 40;
+    mover(owner, "snake", free, move |b, _, _, shown, window, _| {
+        let time = since.elapsed().as_secs_f32(); let l = path(f32::from(b.size.width) - 1., f32::from(b.size.height) - 1.); let all = length(&l); if all <= 1. { return } let long = (all * 0.24).clamp(140f32.min(all * 0.42), all * 0.42);
+        let tail = (time * 225. - long).rem_euclid(all); let fade = (time * 3.).min(1.) * shown; let o = point(b.left() + px(0.5), b.top() + px(0.5));
+        // Twice the line, so the light can pass the place where it closes.
+        let twice: Vec<(f32, f32)> = l.iter().chain(&l[1..]).copied().collect(); let run = part(&twice, tail, tail + long);
+        for i in 0..PIECES { let k = |i: usize| long * i as f32 / PIECES as f32; let u = (i as f32 + 0.5) / PIECES as f32; let a = (u * 2. + time * 0.6) * std::f32::consts::TAU; let c = |k: f32| (135. + 120. * (a + std::f32::consts::TAU * k / 3.).sin()) / 255.;
+            let color = Rgba { r: c(0.), g: c(1.), b: c(2.), a: u.powf(0.75) * 0.95 * fade }; let piece = part(&run, k(i), k(i + 1)); let Some(first) = piece.first() else { continue };
+            let mut p = PathBuilder::stroke(px(1.5)); p.move_to(point(o.x + px(first.0), o.y + px(first.1))); for q in &piece[1..] { p.line_to(point(o.x + px(q.0), o.y + px(q.1))); } if let Ok(p) = p.build() { window.paint_path(p, color); } }
     })
 }
 /// The frame of a rounded box in pieces that do not lie on each other: x, y, width, height and how far along the edge each is, clockwise

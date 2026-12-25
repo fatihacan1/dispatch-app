@@ -1,0 +1,28 @@
+# The message box carries effort, model, access and context on its line; the plain box is a setting.
+see id:dial-effort
+see id:ctx-ring
+click id:dial-effort
+see label:Max
+click label:Max
+wait 0.6
+key escape
+gone label:Max
+click id:agent-model
+see label:Bypass
+key escape
+gone label:Max
+move id:ctx-ring
+see id:ctx-box
+away
+gone id:ctx-box
+click id:Terminal
+gone id:dial-effort
+see id:agent-model
+click id:Chat
+see id:dial-effort
+click label:Settings
+reach id:set-dials
+click id:set-dials
+click label:Chat
+gone id:dial-effort
+see id:agent-model

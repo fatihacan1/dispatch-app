@@ -1,3 +1,9 @@
+0.2.48
+- **The message box carries two small dials.** Its line rises, draws a dial and goes on: effort on the left, how full the conversation is on the right, the model and the access between them. Click one to change it; rest the pointer on the right one for all the numbers of the context. The box itself stays as empty as it was.
+- **You can turn them off.** Settings, Appearance, "Dials on the message box": the plain box comes back, with everything in the row over the chat.
+- **Every effort and every kind of access has a colour of its own**, in the menu, on the box and in the form of a new agent. Efforts flow through several colours, access has one; both move only while the agent works.
+- **The row over the chat has room again.** Files and New chat are icons, and in a small window several live tools share one button.
+- **Antigravity models that come in levels are one model with an effort**, instead of one line per level.
 0.2.47
 - **A message you sent no longer comes back at the end of the chat.** Text pasted from Windows is written down with other line breaks. The window then took the written message for another one, kept its own copy and put it last at every look.
 0.2.46

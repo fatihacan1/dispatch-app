@@ -19,15 +19,30 @@ fn circle(part: f32, color: Hsla) -> impl IntoElement {
     }).absolute().inset_0()
 }
 
+/// What is known about how full an agent's conversation is: the short word, the sentence for it, and the percentage.
+pub fn said(s: &crate::model::Store, who: &str) -> (String, String, Option<f64>) {
+    let c = s.contexts.get(who).filter(|c| c.is_object()); let p = c.and_then(|c| c["percent"].as_f64()); let used = c.map_or(0., |c| c["used"].as_f64().unwrap_or(0.));
+    let words = match (c, p) { (None, _) => "–".into(), (_, None) => tokens(used), (_, Some(p)) => format!("{p:.0}%") };
+    let label = match (c, p) { (None, _) => "Context: nothing reported yet".to_string(), (_, None) => format!("Context: {} tokens", tokens(used)), (Some(c), Some(p)) => format!("Context: {p:.0}% of {} used", tokens(c["window"].as_f64().unwrap_or(0.))) }; (words, label, p)
+}
+
 impl Shell {
     pub fn ring(&self, cx: &mut Context<Self>) -> AnyElement {
-        let th = t(cx); let s = self.store.read(cx); let c = s.contexts.get(&s.selected).filter(|c| c.is_object()).cloned(); let p = c.as_ref().and_then(|c| c["percent"].as_f64()); let used = c.as_ref().map_or(0., |c| c["used"].as_f64().unwrap_or(0.)); let color = tone(p, cx); let track = th.line_strong;
-        let words = match (&c, p) { (None, _) => "–".into(), (_, None) => tokens(used), (_, Some(p)) => format!("{p:.0}%") };
-        let label = match (&c, p) { (None, _) => "Context: nothing reported yet".to_string(), (_, None) => format!("Context: {} tokens", tokens(used)), (Some(c), Some(p)) => format!("Context: {p:.0}% of {} used", tokens(c["window"].as_f64().unwrap_or(0.))) };
+        let th = t(cx); let s = self.store.read(cx); let c = s.contexts.get(&s.selected).filter(|c| c.is_object()).cloned(); let p = c.as_ref().and_then(|c| c["percent"].as_f64()); let color = tone(p, cx); let track = th.line_strong;
+        let (words, label, _) = said(s, &s.selected);
         row().id("ctx-ring").control(label).relative().flex_none().gap(px(6.)).h(px(30.)).pl(px(7.)).pr(px(10.)).rounded_full().cursor_pointer().soft(th.hover).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(if self.ctx { th.text } else { th.text_2 }).child(place("ctx-ring"))
             .child(div().relative().size(px(18.)).flex_none().child(circle(1., track)).child(div().absolute().inset_0().with_spring("ctx-fill", SpringAnimation::new(SpringConfig::new(90., 18., 1.)).to(p.unwrap_or(0.) as f32 / 100.).from(0f32), move |e, v| e.child(circle(v, color))))).child(words)
-            .on_click(cx.listener(|s, _, _, cx| { s.ctx = !s.ctx; if s.ctx { s.ctx_windows = s.windows_of(cx); } cx.notify(); })).into_any_element()
+            .on_hover(cx.listener(|s, h: &bool, _, cx| s.look_context(Some(*h), cx))).on_click(cx.listener(|s, _, _, cx| s.look_context(None, cx))).into_any_element()
     }
+    /// The pointer came to the dial or left it (or its panel), or it was clicked. The panel opens under the pointer and stays while the
+    /// pointer is on either; a click keeps it open until the next one.
+    pub fn look_context(&mut self, over: Option<bool>, cx: &mut Context<Self>) {
+        self.ctx_turn += 1; let turn = self.ctx_turn;
+        let Some(over) = over else { self.ctx_kept = !(self.ctx && self.ctx_kept); let to = self.ctx_kept; self.show_context(to, cx); return };
+        if over == self.ctx || !over && self.ctx_kept { return }
+        cx.spawn(async move |this, cx| { cx.background_executor().timer(std::time::Duration::from_millis(if over { 140 } else { 260 })).await; let _ = this.update(cx, |s, cx| if s.ctx_turn == turn { s.show_context(over, cx) }); }).detach();
+    }
+    fn show_context(&mut self, on: bool, cx: &mut Context<Self>) { if on && !self.ctx { self.ctx_windows = self.windows_of(cx); } if !on { self.ctx_kept = false; } self.ctx = on; cx.notify(); }
     /// The context sizes the selected agent's CLI can run with, read once when the panel opens.
     fn windows_of(&self, cx: &App) -> (String, Vec<u64>, Option<u64>) {
         let st = self.store.read(cx); let Some(a) = st.agents.iter().find(|a| a.name == st.selected) else { return Default::default() };
@@ -81,8 +96,10 @@ impl Shell {
     }
     fn ctx_place(&self, panel: Stateful<Div>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let r = placed("ctx-ring"); let x = (r.right() - px(320.)).min(window.viewport_size().width - px(328.)).max(px(8.)); let me = cx.entity().downgrade();
-        let panel = panel.on_mouse_down_out(move |e, _, cx| if !placed("ctx-ring").contains(&e.position) { let _ = me.update(cx, |s, cx| { s.ctx = false; cx.notify(); }); });
-        deferred(div().absolute().left(x).top(r.bottom() + px(6.)).child(motion::rise(div().child(panel), "ctx-in", -8., 0, cx))).with_priority(3).into_any_element()
+        let panel = panel.on_mouse_down_out(move |e, _, cx| if !placed("ctx-ring").contains(&e.position) { let _ = me.update(cx, |s, cx| { s.ctx = false; s.ctx_kept = false; cx.notify(); }); });
+        let panel = panel.on_hover(cx.listener(|s, h: &bool, _, cx| s.look_context(Some(*h), cx)));
+        let view = window.viewport_size().height; let up = r.top() > view / 2.; let panel = panel.when(up, |d| d.max_h((r.top() - px(16.)).max(px(160.))));
+        deferred(div().absolute().left(x).map(|d| if up { d.bottom(view - r.top() + px(6.)) } else { d.top(r.bottom() + px(6.)) }).child(motion::rise(div().child(div().id("ctx-box").role(Role::Dialog).aria_label("Context").test_support().child(panel)), "ctx-in", if up { 8. } else { -8. }, 0, cx))).with_priority(3).into_any_element()
     }
 }
 #[cfg(test)]
