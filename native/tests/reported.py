@@ -2,7 +2,7 @@
 Off screen, with two made-up projects and stand-in agents; `sh tools/check.sh` runs all of them."""
 import sys,os,time,json,shutil,subprocess
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0,os.path.join(root,'tools'))
-names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','model','new-chat','first-look','moving','late-step','leave-new-chat','live-card','account-question','trust']
+names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','tools-off','model','new-chat','first-look','moving','late-step','leave-new-chat','live-card','account-question','trust']
 if len(sys.argv)!=2:
     todo=sys.argv[1:] or names; bad=0; runs={}
     while todo or runs:
@@ -51,6 +51,18 @@ if name=='tools':
     os.makedirs(T+'/plain'); git('clone','-q','--depth','3','https://github.com/fatihacan1/dispatch-warden.git',T+'/warden'); newest=git('-C',T+'/warden','rev-parse','HEAD'); git('-C',T+'/warden','reset','-q','--hard','HEAD~1')
     tool=lambda i,n,c,auto:{'id':i,'name':n,'command':c,'cwd':os.path.join(H,'.dispatch','tools-src',i),'note':'n','autostart':auto,'agents':False}
     put(H+'/.dispatch/custom-tools.json',[tool('warden','My Warden','npm run warden',False),tool('plain','Plain','echo started> ran.txt',True)]); os.environ['DISPATCH_TEST_TOOLS']='1'
+if name in('tools','tools-off'):
+    # Tools in git folders of the user's own: one behind, and one behind with work in it. Each says at its start which version it is.
+    own=lambda d,*x:subprocess.run(['git','-C',d,'-c','user.name=t','-c','user.email=t@t',*x],check=True,capture_output=True,text=True,creationflags=subprocess.CREATE_NO_WINDOW)
+    hub=H+'/hub'; put(hub+'/v.txt','old'); own(hub,'init','-q','-b','main'); own(hub,'add','-A'); own(hub,'commit','-qm','old')
+    for n in('own','busy'): own(H,'clone','-q',hub,H+'/my '+n)
+    put(H+'/my busy/v.txt','mine'); put(hub+'/v.txt','new'); own(hub,'commit','-qam','new'); f=H+'/.dispatch/custom-tools.json'; l=json.load(open(f,encoding='utf8')) if os.path.exists(f) else []
+    put(f,l+[{'id':n,'name':n.title(),'command':'node -e "fs.copyFileSync(\'v.txt\',\'ran.txt\')"','cwd':os.path.join(H,'my '+n),'note':'n','autostart':True,'agents':False} for n in('own','busy')]); os.environ['DISPATCH_TEST_TOOLS']='1'
+    if name=='tools-off': put(H+'/.dispatch/ui.json',{'toolUpdates':False})
+def started(n):
+    for _ in range(60):
+        if os.path.exists(f'{H}/my {n}/ran.txt') and open(f'{H}/my {n}/ran.txt').read(): return open(f'{H}/my {n}/ran.txt').read()
+        time.sleep(.5)
 if name=='model': put(A+'/.dispatch/agents/boss.md','---\nname: boss\ndescription: x\nprovider: claude\nmodel: claude-haiku-5-5\nrole: boss\n---\n\nLead.\n')
 if name=='model': put(H+'/.claude/cache/model-catalog/test-cc.json',{'fetchedAt':9e12,'catalog':{'config':{'models':[{'id':'claude-'+m,'section':'main' if i<4 else 'overflow'} for i,m in enumerate(('opus-5-6','sonnet-5-6','fable-5-2','haiku-5-5','opus-5-5','sonnet-5-5','fable-5-1','sonnet-5','opus-5'))]}}})
 import drive
@@ -147,7 +159,9 @@ def question():
     check('it stands still while a clock runs above it',worst==0,worst); check('the command has colours',blue(p)>60,blue(p)); st('click label:"Yes"'); st('gone label:"Answer in terminal"')
 def video():
     say('goster'); st('key enter'); st('see label:"Play Klip"'); time.sleep(2); b=a.bounds('label:"Play Klip"'); n=sum(1 for r,g,b_ in colours(pic(*b)) if r>180 and g<90) if b else 0; check('it shows a picture of the film',n>20000,n); st('click label:"Play Klip"'); st('see label:"Open with default app"')
+def tools_off(): check('with the switch off a tool of a folder starts as it is',started('own')=='old',started('own'))
 def tools():
+    check('a tool in a folder of the user is new before it starts',started('own')=='new',started('own')); check('one with work in it stays as it is, and starts',started('busy')=='mine',started('busy'))
     for _ in range(60):
         if git('-C',T+'/warden','rev-parse','HEAD')==newest and 'note' in open(H+'/.dispatch/custom-tools.json',encoding='utf8').read() and not os.path.exists(T+'/warden/.git/dispatch-unfinished'): break
         time.sleep(.5)

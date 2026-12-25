@@ -1,3 +1,6 @@
+0.2.42
+- **Tools you added from a git folder update themselves too.** When Dispatch opens, each gets what is new on its branch before it starts, private repositories included. A folder with changes or commits of your own is left as it is. The switch "Update tools when Dispatch opens" under Extensions turns it off.
+- **Simulator is in the Market.** An Android phone beside the chat, on Windows and on the Mac, with the iPhone on a Mac as before. On Windows one button installs Android; Android Studio is not needed.
 0.2.41
 - **The phone stays connected.** After about an hour the line to the phone could be shut without being opened again, and the desk stood as "Not reachable" until Dispatch was restarted. It now gets a fresh sign-in in time, and a line that is shut comes back within a second.
 - **Diagrams are drawn to be read on a phone too**: fewer steps side by side and larger words.

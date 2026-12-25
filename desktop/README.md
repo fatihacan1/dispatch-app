@@ -33,3 +33,4 @@ A custom tool (Tools, Add a tool) that serves a local web screen gets a button i
   ```
 
   It is then only hidden, from the first visit until Dispatch closes. `document.hidden` is true meanwhile: pause polling, and refresh on `visibilitychange`. It costs the memory of an open browser tab, so ask only if something would be lost. Each status replaces the one before, so a page that sends other statuses puts `keep: true` in all of them.
+- Tools update when Dispatch opens, before they start (the switch under Extensions, on by default): those from the Market, and those whose folder is a git repository that follows a branch. The latter are only moved forward: a folder with uncommitted changes, or with commits of its own, stays as it is. When the packages changed they are installed again. What happened is in `~/.dispatch/tools/<id>-update.log`.
