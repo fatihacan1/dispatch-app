@@ -433,7 +433,7 @@ impl Engine {
         if agy {
             if detected.as_deref().is_some_and(|d| ["Trust folder", "Approve command", "Question", "Plugin question"].contains(&d)) { detected = None; }
             if let Some(m) = &menu && (m != "Question" || self.agent(name).unwrap().turn) { detected = Some(m.clone()); }
-        } else if detected.is_none() && menu.as_deref() == Some("Approve command") { detected = menu.clone(); }
+        } else if detected.is_none() && (menu.as_deref() == Some("Approve command") || (cli == "claude" && menu.as_deref() == Some("Trust folder"))) { detected = menu.clone(); }
         else if cli == "claude" && own { detected = Some("Question".into()); let a = self.agent_mut(name).unwrap(); a.account_asked_at = t; a.copy_looks = 6; }
         else if detected.as_deref() == Some("Approve command") && !demo && !lines.iter().any(|l| re!(r"^[ │|]*[❯›>●] *[0-9][.)] ").is_match(l)) { detected = None; }
         // Claude asks twice after its account was switched, the second question right behind the first: other words than the answered ones are a new question.

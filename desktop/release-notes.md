@@ -1,3 +1,5 @@
+0.2.46
+- **On a Mac Dispatch sees Claude's questions again.** In a Mac's terminal Claude moves the cursor between two words instead of writing a space, and Dispatch read "Trust this folder?" as one long word. So it did not answer for a folder you had trusted, and the chat stayed closed. Questions about commands, sign-ins and plugins are read the same way and are fixed with it.
 0.2.45
 - **Claude's question before a long chat goes on is shown in Dispatch.** "Resuming it will use about 3% of your limit: resume, or start a new conversation?" stood in the terminal only. It now opens as a window, like the question about the account.
 - **After an account switch you answer once.** Claude asks twice whether to copy the conversation; the second time Dispatch answers with what you just chose. A question no longer opens again because the window changed its size or Claude took a moment.

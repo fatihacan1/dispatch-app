@@ -12,7 +12,7 @@ const LOG_MAX: usize = 200_000; const ICON_MAX: u64 = 256 * 1024;
 macro_rules! re { ($p:expr) => {{ static R: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap()); &*R }}; }
 /// Terminal text as a log keeps it.
 pub fn strip(s: &str) -> String {
-    let t = re!(r"\x1b\][^\x07]*(?:\x07|\x1b\\)").replace_all(s, ""); let t = re!(r"\x1b\[[0-9]*C").replace_all(&t, " "); let t = re!(r"\x1b\[[0-9;?]*[ -/]*[@-~]").replace_all(&t, ""); let t = re!(r"\x1b[()][A-Z0-9]").replace_all(&t, "");
+    let t = re!(r"\x1b\][^\x07]*(?:\x07|\x1b\\)").replace_all(s, ""); let t = re!(r"\x1b\[[0-9]*[CG]").replace_all(&t, " "); let t = re!(r"\x1b\[[0-9;?]*[ -/]*[@-~]").replace_all(&t, ""); let t = re!(r"\x1b[()][A-Z0-9]").replace_all(&t, "");
     let mut o = String::with_capacity(t.len()); let mut c = t.chars().peekable(); while let Some(x) = c.next() { o.push(if x == '\r' && c.peek() != Some(&'\n') { '\n' } else { x }); } o
 }
 pub fn clean_id(s: &str) -> String { let t = s.to_lowercase(); let t = re!("[^a-z0-9]+").replace_all(&t, "-"); t.trim_matches('-').chars().take(40).collect() }

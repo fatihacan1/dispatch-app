@@ -9,8 +9,9 @@ use std::{collections::HashMap, sync::{LazyLock, Mutex}};
 fn re(p: &'static str) -> Regex { static ALL: LazyLock<Mutex<HashMap<&str, Regex>>> = LazyLock::new(Default::default); ALL.lock().unwrap().entry(p).or_insert_with(|| Regex::new(&p.replace(r"\b", r"(?-u:\b)").replace(r"\d", "[0-9]")).expect(p)).clone() }
 fn has(t: &str, p: &'static str) -> bool { re(p).is_match(t) }
 const ASKS: &str = r"(?:do you want to|would you like to) (?:proceed|run|make|create|allow|apply|delete|overwrite|execute|write|edit)[^?]{0,200}\?|allow (?:execution|this|command|tool)[^?]{0,200}\?|apply this change\?";
-/// Terminal text without its colours and cursor moves.
-fn plain(t: &str, also: Option<&'static str>) -> String { let t = re(r"\x1b\[\d*C").replace_all(t, " "); let t = re(r"\x1b\[[0-9;?]*[ -/]*[@-~]").replace_all(&t, ""); let t = re(r"\x1b\][^\x07]*(?:\x07|\x1b\\)").replace_all(&t, ""); match also { Some(p) => re(p).replace_all(&t, " ").into_owned(), None => t.into_owned() } }
+/// Terminal text without its colours and cursor moves. Between two words Claude moves the cursor instead of writing a space: so many on
+/// (C), or, in a real terminal of a Mac, to a column (G). Read as nothing, "Trust this folder?" became "Trustthisfolder?" and was never seen.
+fn plain(t: &str, also: Option<&'static str>) -> String { let t = re(r"\x1b\[\d*[CG]").replace_all(t, " "); let t = re(r"\x1b\[[0-9;?]*[ -/]*[@-~]").replace_all(&t, ""); let t = re(r"\x1b\][^\x07]*(?:\x07|\x1b\\)").replace_all(&t, ""); match also { Some(p) => re(p).replace_all(&t, " ").into_owned(), None => t.into_owned() } }
 fn one_space(t: &str) -> String { re(r"[\s\x{FEFF}]+").replace_all(t, " ").into_owned() }
 pub fn normalize(t: &str) -> String { one_space(&plain(t, None)).to_lowercase() }
 
@@ -128,4 +129,16 @@ pub fn plugin_question_keys(q: &Value, answer: &Value) -> String {
         assert_eq!(super::from("Your login has expired · Please run /login", "claude", false), Some("Sign in")); assert_eq!(super::from("Not logged in · Run /login", "claude", false), Some("Sign in"));
     }
     #[test] fn talk_about_one_is_not_one() { assert!(!super::claude_asks(&l(&format!("{ONE}\n● Düzelttim.\n────\n❯ \n────\n  ⏵⏵ bypass permissions on")))); }
+}
+#[cfg(test)] mod columns {
+    /// Claude Code 2.1.358 in a terminal of a Mac: each word goes to its column, no spaces are written.
+    const TRUST: &str = "\x1b[2G\x1b[38;2;255;193;7m\x1b[1mTrust\x1b[8Gthis\x1b[13Gfolder?\x1b[22m\x1b[39m\r\r\n\r\r\n\x1b[2G\x1b[1m/tmp/new\x1b[22m\r\r\n\r\r\n\x1b[2GFiles\x1b[8Ghere\x1b[13Gcan\x1b[17Grun\x1b[21Gcode\r\r\n\r\r\n\x1b[2G\x1b[38;2;177;185;249m❯\x1b[4GNo,\x1b[8Gexit\x1b[39m\r\r\n\x1b[4GYes,\x1b[9GI\x1b[11Gtrust\x1b[17Gthis\x1b[22Gfolder\r\r\n\r\r\n\x1b[2Genter\x1b[8Gto\x1b[11Gconfirm\x1b[19G·\x1b[21Gesc\x1b[25Gto\x1b[28Gcancel\r\r\n";
+    #[test] fn words_put_at_columns_are_words() {
+        assert_eq!(super::from(TRUST, "claude", false), Some("Trust folder")); assert!(super::trust_answer("claude", TRUST).is_some());
+        assert_eq!(super::from("Do\x1b[5Gyou\x1b[9Gwant\x1b[14Gto\x1b[17Gproceed?\r\n\x1b[2G❯\x1b[4G1.\x1b[7GYes\r\n\x1b[4G2.\x1b[7GNo", "claude", true), Some("Approve command"));
+    }
+    #[test] fn the_screen_shows_the_same_menu() {
+        let mut s = crate::back::screen::Screen::new(100, 30, false); s.write(TRUST.as_bytes()); let m = crate::back::screen::parse_menu(&s.lines()); assert_eq!(crate::back::screen::menu_kind(m.as_ref()), Some("Trust folder"));
+        assert_eq!(crate::back::screen::menu_keys(m.as_ref().unwrap(), 1), "\x1b[B\r");
+    }
 }
