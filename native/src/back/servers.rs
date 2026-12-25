@@ -115,6 +115,43 @@ fn run_plain(file: &str, args: &[String], limit: Duration, env: &[(String, Strin
 }
 fn run(file: &str, args: Vec<String>, secrets: &Secrets, limit: Duration, way: &Way) -> Done { if secrets.any() { run_terminal(file, &args, secrets, limit, &way.env) } else { run_plain(file, &args, limit, &way.env) } }
 pub fn exec(s: &Value, command: &str, limit: Duration, secrets: &Secrets, way: &Way) -> Done { let mut a = ssh_args(s, true, secrets.any(), way); a.push(command.into()); run("ssh", a, secrets, limit, way) }
+/// Only reads. Two looks at the processor a second apart, memory, the main disk, and what was put there last:
+/// Swarm services, containers of their own, and the running ReplicaSets of Kubernetes.
+const LOOK: &str = r#"export LC_ALL=C; echo "cpu0 $(head -1 /proc/stat)"; sleep 1; echo "cpu1 $(head -1 /proc/stat)"; echo "cores $(nproc)"; echo "load $(cat /proc/loadavg)"; echo "up $(cat /proc/uptime)"; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; echo "disk $(df -Pk / | tail -1)"; { if command -v docker >/dev/null; then docker service ls -q | head -60 | xargs -r timeout 6 docker service inspect --format 'put {{json .UpdatedAt}}|{{.Spec.Name}}|'; docker ps -q | head -80 | xargs -r timeout 6 docker inspect --format '{{if not (index .Config.Labels "com.docker.swarm.service.name")}}put {{json .Created}}|{{.Name}}|{{end}}'; fi; if command -v kubectl >/dev/null; then kubectl --request-timeout=5s get rs -A -o jsonpath='{range .items[?(@.status.replicas>0)]}put {.metadata.creationTimestamp}|{.metadata.ownerReferences[0].name}|{.metadata.namespace}{"\n"}{end}' | grep -v '|kube-system$'; fi; } 2>/dev/null; echo looked"#;
+/// What LOOK said, as numbers. What a server does not tell (no /proc, no Docker) is left out.
+pub fn read_look(said: &str) -> Value {
+    let line = |k: &str| said.lines().find_map(|l| l.trim().strip_prefix(k)).map(|l| l.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap_or_default();
+    let num = |l: &[String], i: usize| l.get(i).and_then(|x| x.parse::<f64>().ok());
+    let mut o = json!({});
+    let ticks = |k: &str| { let l = line(k); let n: Vec<f64> = l.iter().skip(1).take(8).filter_map(|x| x.parse().ok()).collect(); (n.len() >= 5).then(|| (n.iter().sum::<f64>(), n[3] + n[4])) };
+    if let (Some(a), Some(b)) = (ticks("cpu0 "), ticks("cpu1 ")) && b.0 > a.0 { o["cpu"] = json!((100. * (1. - (b.1 - a.1) / (b.0 - a.0))).clamp(0., 100.).round()); }
+    if let Some(n) = num(&line("cores "), 0) { o["cores"] = json!(n); }
+    if let Some(n) = num(&line("load "), 0) { o["load"] = json!(n); }
+    if let Some(n) = num(&line("up "), 0) { o["upSeconds"] = json!(n.floor()); }
+    if let (Some(all), Some(free)) = (num(&line("MemTotal:"), 0), num(&line("MemAvailable:"), 0)) && all > 0. { o["ramTotal"] = json!(all * 1024.); o["ramUsed"] = json!((all - free) * 1024.); o["ram"] = json!((100. * (all - free) / all).round()); }
+    let d = line("disk "); if let (Some(used), Some(free)) = (num(&d, 2), num(&d, 3)) && used + free > 0. { o["diskTotal"] = json!((used + free) * 1024.); o["diskUsed"] = json!(used * 1024.); o["disk"] = json!((100. * used / (used + free)).round()); }
+    let mut put: Vec<(String, String, String)> = said.lines().filter_map(|l| { let mut p = l.trim().strip_prefix("put ")?.split('|'); let at = p.next()?.trim_matches('"').get(..19)?.to_string(); let name = p.next()?.trim_start_matches('/').to_string(); (!name.is_empty() && at.as_bytes()[10] == b'T').then(|| (at + "Z", name, p.next().unwrap_or("").to_string())) }).collect();
+    put.sort_by(|a, b| b.cmp(a)); put.truncate(5);
+    o["deploys"] = put.into_iter().map(|(at, name, place)| json!({ "at": at, "name": name, "place": place })).collect::<Vec<_>>().into(); o
+}
+fn shut(s: &Value, open: &Secrets) -> bool { (truthy(&s["secret"]) && open.password.is_empty()) || (truthy(&s["passSecret"]) && open.passphrase.is_empty()) }
+/// How a server is doing. A sign-in it refuses is told apart from silence, so nobody waits for a server that wants another key.
+pub fn look(s: &Value, secrets: &Secrets, way: &Way) -> Value {
+    // A password that was saved but does not open here any more: knocking without it would only be refused.
+    if shut(s, secrets) { return json!({ "error": "locked" }) }
+    let r = exec(s, LOOK, Duration::from_secs(17), secrets, way);
+    if r.output.lines().any(|l| l.trim() == "looked") { return read_look(&r.output) }
+    json!({ "error": if r.output.contains("Permission denied") || r.output.contains("password was rejected") { "signin" } else { "silent" } })
+}
+#[test]
+fn a_look_at_a_server_becomes_numbers() {
+    let v = read_look("Warning: known hosts\r\ncpu0 cpu  100 0 100 800 0 0 0 0 0 0\r\ncpu1 cpu  130 0 120 850 0 0 0 0 0 0\r\ncores 2\r\nload 0.50 0.42 0.43 1/605 21\r\nup 86400.55 1.0\r\nMemTotal:        4000 kB\r\nMemAvailable:    1000 kB\r\ndisk /dev/sda1 1000 650 350 65% /\r\nput 2026-03-29T13:22:09Z|worker|jobs\r\nput \"2026-12-02T12:42:53.123456789Z\"|/api|\r\nput |x|\r\nlooked\r\n");
+    assert_eq!((&v["cpu"], &v["ram"], &v["disk"], &v["cores"], &v["upSeconds"]), (&json!(50.), &json!(75.), &json!(65.), &json!(2.), &json!(86400.)));
+    assert_eq!(v["deploys"], json!([{ "at": "2026-12-02T12:42:53Z", "name": "api", "place": "" }, { "at": "2026-03-29T13:22:09Z", "name": "worker", "place": "jobs" }]));
+    let no = || Secrets { password: String::new(), passphrase: String::new() };
+    assert!(shut(&json!({ "secret": "x" }), &no()) && !shut(&json!({ "key": "/k" }), &no()) && !shut(&json!({ "secret": "x" }), &Secrets { password: "p".into(), passphrase: String::new() }));
+    let none = read_look("looked"); assert!(none["cpu"].is_null() && none["ram"].is_null() && none["deploys"] == json!([]));
+}
 /// Whether the server answers, and what it said.
 pub fn test(s: &Value, secrets: &Secrets, way: &Way) -> (bool, String) { let r = exec(s, "echo dispatch-ok", Duration::from_secs(15), secrets, way); (r.code == 0 && r.output.contains("dispatch-ok"), trim(&r.output).into()) }
 pub fn upload(s: &Value, local: &str, remote: &str, limit: Duration, secrets: &Secrets, way: &Way) -> Done { let mut a = scp_args(s, secrets.any(), way); a.extend([local.into(), remote_spec(s, remote, way)]); run("scp", a, secrets, limit, way) }

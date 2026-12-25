@@ -558,6 +558,8 @@ impl Mobile {
                 list.as_array().into_iter().flatten().map(|x| { let vpn = by.get(&s(&x["vpnId"])).filter(|_| js::truthy(&x["vpnId"])); let auth = if js::truthy(&x["key"]) { if js::truthy(&x["hasPassphrase"]) { "SSH key + passphrase" } else { "SSH key" } } else if js::truthy(&x["hasPassword"]) { "Password" } else { "SSH agent" };
                     let mut o = json!({ "id": s(&x["id"]), "name": s(&x["name"]), "host": s(&x["host"]), "port": x["port"].as_f64().filter(|n| *n != 0.).unwrap_or(22.), "user": s(&x["user"]), "note": s(&x["note"]), "icon": Self::small_icon(&x["icon"]), "access": if x["access"] == "on" || x["access"] == "ask" { x["access"].clone() } else { json!("off") }, "authType": auth });
                     if let Some(v) = vpn { o["vpnName"] = json!(s(&v["name"])); o["vpnType"] = json!(s(&v["type"])); } o }).collect::<Vec<_>>().into() }
+            // (server, ask again): processor, memory, disk and what was put there last. Only looks.
+            "servers:stats" => call("servers:stats", json!([s(&a(0)), js::truthy(&a(1))]))?,
             "outputs:list" => Self::map_outputs(&call("outputs:list", json!([]))?).into(),
             "outputs:media" => { let id = js::lit(Some(&a(0))); let Some(item) = Self::map_outputs(&call("outputs:list", json!([]))?).into_iter().find(|o| s(&o["id"]) == id) else { return Ok(Value::Null) }; if item["kind"] != "image" { return Ok(Value::Null) }
                 let f = s(&item["assetKey"]); match std::fs::metadata(&f) { Ok(m) if m.is_file() && m.len() <= 40 * 1024 * 1024 => {} _ => return Ok(Value::Null) }
@@ -684,7 +686,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 6); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 7); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]

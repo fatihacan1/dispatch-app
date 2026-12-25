@@ -165,6 +165,17 @@ impl Engine {
             }
             "providers:check" => self.provider_check(s(&arg(&a, 0)), reply),
             "providers:models" => { let id = s(&arg(&a, 0)); let o = self.provider_opts(&id, None); go(reply, Box::new(move || Ok(json!(providers::Ctx::real().refresh_models(&|c| providers::resolve_command(c), &id, None, &o)?)))) }
+            // How one server is doing: [id, ask again]. Kept for a while, so that several phones do not knock at once; a refused sign-in longer, because servers lock out who keeps trying.
+            "servers:stats" => {
+                static SEEN: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (std::time::Instant, Value)>>> = std::sync::LazyLock::new(Default::default);
+                let (id, again) = (s(&arg(&a, 0)), js::truthy(&arg(&a, 1))); let seal = self.seal(); let file = self.global_dir().join("servers.json");
+                go(reply, Box::new(move || {
+                    if let Some((at, v)) = SEEN.lock().unwrap().get(&id) && at.elapsed().as_secs() < if again { 5 } else if v["error"].is_null() { 20 } else { 600 } { return Ok(v.clone()) }
+                    let st = servers::Servers::new(&file, Some(&seal)); let Some(x) = st.list().into_iter().find(|x| x["id"] == id.as_str()).and_then(|_| st.get(&id)) else { bail!("This server is no longer there") };
+                    let v = match super::vpns::Vpns::new(&file.with_file_name("vpns.json"), &seal, file.parent().unwrap()).prepare(&x, &st.list()) { Ok(way) => servers::look(&x, &st.secrets(&x), &way), Err(_) => json!({ "error": "silent" }) };
+                    SEEN.lock().unwrap().insert(id, (std::time::Instant::now(), v.clone())); Ok(v)
+                }))
+            }
             "servers:test" => { let x = arg(&a, 0); let seal = self.seal(); let file = self.global_dir().join("servers.json"); go(reply, Box::new(move || { let st = servers::Servers::new(&file, Some(&seal)); let saved = if js::truthy(&x["id"]) { st.get(&s(&x["id"])).map(|v| st.secrets(&v)) } else { None }.unwrap_or(servers::Secrets { password: String::new(), passphrase: String::new() }); let sec = servers::Secrets { password: x["password"].as_str().map(String::from).unwrap_or(saved.password), passphrase: x["passphrase"].as_str().map(String::from).unwrap_or(saved.passphrase) }; let way = match super::vpns::Vpns::new(&file.with_file_name("vpns.json"), &seal, file.parent().unwrap()).prepare(&x, &st.list()) { Ok(w) => w, Err(e) => return Ok(json!({ "ok": false, "message": e.to_string() })) }; let (ok, msg) = servers::test(&x, &sec, &way); Ok(json!({ "ok": ok, "message": msg })) })) } // later (vpns): a server behind a VPN
             // The limits of one account, for an agent that is not on the account in use: [provider, account, ask again]. Only the caller gets them.
             "usage:account" => {
