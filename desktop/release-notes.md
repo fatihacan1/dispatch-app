@@ -1,3 +1,5 @@
+0.2.49
+- **The phone shows the folders you opened before.** The project menu and "Open folder" on the phone had no history, because the computer never sent it. The last folders are listed there now, and one tap opens one on the computer. A folder that is open already, or is gone, is left out. This needs the new phone app (1.0.20).
 0.2.48
 - **The message box carries two small dials.** Its line rises, draws a dial and goes on: effort on the left, how full the conversation is on the right, the model and the access between them. Click one to change it; rest the pointer on the right one for all the numbers of the context. The box itself stays as empty as it was.
 - **You can turn them off.** Settings, Appearance, "Dials on the message box": the plain box comes back, with everything in the row over the chat.

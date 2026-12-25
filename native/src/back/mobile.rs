@@ -459,6 +459,13 @@ impl Mobile {
         json!({ "open": list.iter().map(|t| { let p = s(&t["path"]); json!({ "path": p, "name": if js::truthy(&t["name"]) { s(&t["name"]) } else { p.split(['\\', '/']).next_back().filter(|x| !x.is_empty()).unwrap_or("project").to_string() }, "agentsWorking": t["working"].as_i64().unwrap_or(0) }) }).collect::<Vec<_>>(),
             "active": list.iter().find(|t| t["active"] == json!(true)).or(list.first()).map(|t| s(&t["path"])).unwrap_or_default(), "recent": [] })
     }
+    /// The projects that are open, and under "recent" the folders opened before (the list behind the + of the window), the last one first.
+    fn tabs(&self) -> Result<Value> { let mut v = Self::map_tabs(&(self.call)("tabs:list", json!([]))?); v["recent"] = Self::before(&js::read_json(&self.dir.join("workspaces.json")).unwrap_or_default(), &v["open"]); Ok(v) }
+    fn before(kept: &Value, open: &Value) -> Value {
+        let here: Vec<String> = open.as_array().into_iter().flatten().map(|t| s(&t["path"]).to_lowercase()).collect();
+        kept.as_array().into_iter().flatten().filter_map(Value::as_str).filter(|p| !here.contains(&p.to_lowercase()) && !super::engine::Engine::is_mock(p) && std::path::Path::new(p).is_dir()).take(12)
+            .map(|p| json!({ "path": p, "name": p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(p) })).collect::<Vec<_>>().into()
+    }
     fn hhmm(t: &Value) -> String { let ms = t.as_f64().or_else(|| t.as_str().and_then(|x| x.parse::<jiff::Timestamp>().ok()).map(|x| x.as_millisecond() as f64)).unwrap_or(js::now() as f64); jiff::Timestamp::from_millisecond(ms as i64).ok().map(|x| x.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()).unwrap_or_default() }
     fn ago(t: &Value) -> String { let ms = t.as_f64().or_else(|| t.as_str().and_then(|x| x.parse::<jiff::Timestamp>().ok()).map(|x| x.as_millisecond() as f64)); let Some(ms) = ms else { return "now".into() }; let s = ((js::now() as f64 - ms) / 1000.).max(0.); if s < 60. { "now".into() } else if s < 3600. { format!("{}m", (s / 60.).round()) } else if s < 86400. { format!("{}h", (s / 3600.).round()) } else { format!("{}d", (s / 86400.).round()) } }
     fn map_chat(m: &Value) -> Value { json!({ "id": if m["id"].is_string() { s(&m["id"]) } else { js::lit(m.get("time")) }, "sender": if m["from"] == "boss" { "boss" } else { "user" }, "time": Self::hhmm(&m["time"]), "text": regex::Regex::new(r"^\[via (?:Telegram|Mobile)[^\]]*\]\s*").unwrap().replace(&s(&m["text"]), "").to_string() }) }
@@ -523,10 +530,10 @@ impl Mobile {
         if !PROTOCOL["channels"].as_object().is_some_and(|o| o.contains_key(ch)) { bail!("Not available on this desktop: {ch}") }
         let a = |i: usize| arg(args, i); let call = |c: &str, x: Value| (self.call)(c, x);
         Ok(match ch {
-            "tabs:list" => Self::map_tabs(&call("tabs:list", json!([]))?),
-            "tabs:switch" => { let id = self.tab_id(&a(0)).ok_or_else(|| anyhow!("Project is not open"))?; call("tabs:activate", json!([id]))?; Self::map_tabs(&call("tabs:list", json!([]))?) }
-            "tabs:open" => { call("tabs:open", json!([s(&a(0))]))?; Self::map_tabs(&call("tabs:list", json!([]))?) }
-            "tabs:close" => { if let Some(id) = self.tab_id(&a(0)) { call("tabs:close", json!([id]))?; } Self::map_tabs(&call("tabs:list", json!([]))?) }
+            "tabs:list" => self.tabs()?,
+            "tabs:switch" => { let id = self.tab_id(&a(0)).ok_or_else(|| anyhow!("Project is not open"))?; call("tabs:activate", json!([id]))?; self.tabs()? }
+            "tabs:open" => { call("tabs:open", json!([s(&a(0))]))?; self.tabs()? }
+            "tabs:close" => { if let Some(id) = self.tab_id(&a(0)) { call("tabs:close", json!([id]))?; } self.tabs()? }
             "chat:list" => self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into(),
             "chat:send" => { let t = js::trim(&s(&a(0))).to_string(); if t.is_empty() { bail!("Empty message") } self.on(&a(1), "send", json!(["boss", format!("[via Mobile] {t}")]))?; self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into() }
             // Pictures and files from the phone: copied to the chat's attachments and named in the message, as the window does it.
@@ -664,6 +671,15 @@ fn a_notification_is_one_short_line() {
     let g = gist(&"uzun kelimeler ".repeat(60), NOTICE).0; assert!(js::len(&g) <= NOTICE && g.ends_with("kelimeler…") || g.ends_with("uzun…"), "{g}");
     assert_eq!(asks_for(&json!({ "questions": [{ "question": "Which colour?" }, { "question": "Which size?" }] }), false), "Which colour? (+1)");
     assert_eq!(asks_for(&json!({ "kind": "menu", "code": "curl -H 'key: secret'", "question": "Run?" }), true), "Komut çalıştırmak için onayını bekliyor");
+}
+#[test]
+fn the_phone_hears_which_folders_were_open_before() {
+    let dir = std::env::temp_dir().join(format!("dispatch-before-{}", js::hex(6))); let at = |n: &str| { let p = dir.join(n); std::fs::create_dir_all(&p).unwrap(); p.to_string_lossy().into_owned() };
+    let (open, shop, blog) = (at("open"), at("shop"), at("blog")); let gone = dir.join("gone").to_string_lossy().into_owned();
+    std::fs::write(dir.join("workspaces.json"), json!([open, shop, gone, blog]).to_string()).unwrap(); let here = open.clone();
+    let m = Mobile::new(&dir, Box::new(move |_, _| Ok(json!({ "tabs": [{ "id": 1, "path": here, "name": "open", "active": true, "working": 0 }] }))));
+    let v = m.api("tabs:list", &json!([]), "").unwrap(); assert_eq!(v["active"], json!(open));
+    assert_eq!(v["recent"], json!([{ "path": shop, "name": "shop" }, { "path": blog, "name": "blog" }]), "neither the open one nor one that is gone"); let _ = std::fs::remove_dir_all(&dir);
 }
 #[test]
 fn a_tool_has_its_icon_on_the_phone() {
