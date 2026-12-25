@@ -61,7 +61,7 @@ mod tests {
         // A file git does not know is no reason to stay behind, but is never written over.
         fs::write(dir.join("notes"), "mine").unwrap(); put("v", "4"); assert_eq!(go(), Pulled::New); put("notes", "theirs"); assert!(matches!(go(), Pulled::Kept(_))); assert_eq!(fs::read_to_string(dir.join("notes")).unwrap(), "mine"); fs::remove_file(dir.join("notes")).unwrap(); assert_eq!(go(), Pulled::New);
         // Packages are installed when they changed; a failed one is tried again.
-        pack("node -e process.exit(1)"); assert_eq!(go(), Pulled::Failed("install")); assert_eq!(go(), Pulled::Failed("install"), "tried again"); pack("node -e require('fs').writeFileSync('done','1')"); assert_eq!(go(), Pulled::New, "{}", said()); assert!(dir.join("done").exists(), "{}", said()); assert!(!dir.join("package-lock.json").exists()); assert_eq!(go(), Pulled::Same);
+        pack("node -e process.exit(1)"); assert_eq!(go(), Pulled::Failed("install")); assert_eq!(go(), Pulled::Failed("install"), "tried again"); pack(r#"node -e "require('fs').writeFileSync('done','1')""#); assert_eq!(go(), Pulled::New, "{}", said()); assert!(dir.join("done").exists(), "{}", said()); assert!(!dir.join("package-lock.json").exists()); assert_eq!(go(), Pulled::Same);
         // Commits of the user's own are never merged with others.
         fs::write(dir.join("v"), "own").unwrap(); g(&dir, &["commit", "-qam", "own"]); assert_eq!(go(), Pulled::Same); put("v", "5"); assert!(matches!(go(), Pulled::Kept(_))); assert_eq!(v(), "own");
         let inner = hub.join("tools"); fs::create_dir_all(&inner).unwrap(); assert!(!is_repo(&inner) && !is_repo(Path::new(""))); let _ = fs::remove_dir_all(&base);
