@@ -1,3 +1,5 @@
+0.2.43
+- **Notifications are short and say what matters.** The title says who and which project, the text is one line of at most 90 letters without Markdown, code or links. When the boss asks you something, the notification is that question; a long answer opens in the chat. The same for the notification of the computer when the boss finishes. An approval says that it waits for your OK, never the command itself.
 0.2.42
 - **Tools you added from a git folder update themselves too.** When Dispatch opens, each gets what is new on its branch before it starts, private repositories included. A folder with changes or commits of your own is left as it is. The switch "Update tools when Dispatch opens" under Extensions turns it off.
 - **Simulator is in the Market.** An Android phone beside the chat, on Windows and on the Mac, with the iPhone on a Mac as before. On Windows one button installs Android; Android Studio is not needed.

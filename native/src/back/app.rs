@@ -354,11 +354,10 @@ impl App {
     // ── The voice shortcut and its small window ──
     fn notify_boss_done(&self, id: u64, text: &str) {
         let (focus, active) = { let st = self.st.lock().unwrap(); (st.seen.0, st.active) }; if focus && active == Some(id) { return }
-        let clean = regex::Regex::new(r"[*_`#>]").unwrap().replace_all(text, ""); let line = clean.split('\n').map(str::trim).find(|l| !l.is_empty()).unwrap_or("Finished.").to_string();
-        let body = if js::len(&line) > 140 { format!("{}…", js::cut(&line, 139)) } else { line };
+        let body = super::mobile::finished(text);
         let name = self.tab(id).map(|t| t.name()).unwrap_or_default(); let note = js::uuid();
         { let mut n = self.notes.lock().unwrap(); n.push((note.clone(), id)); if n.len() > 20 { n.remove(0); } }
-        self.tell_desk("note", json!({ "id": note, "title": format!("Boss finished · {name}"), "body": body }));
+        self.tell_desk("note", json!({ "id": note, "title": format!("Boss · {name}"), "body": body }));
     }
     fn voice_key(&self) -> String { voice_key::of(&self.read_ui()) }
     fn on_voice_key(&self, force: bool) {

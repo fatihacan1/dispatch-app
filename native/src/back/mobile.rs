@@ -66,6 +66,43 @@ pub mod wire {
 // ── Push notifications through the user's own Supabase Edge Function (dispatch-push) ──
 const KINDS: [(&str, &str); 5] = [("approval", "notifyApproval"), ("boss", "notifyBossAsks"), ("done", "notifyMissionDone"), ("error", "notifyErrors"), ("output", "notifyNewOutput")];
 fn clip(v: &str, n: usize) -> String { let t = regex::Regex::new(r"\s+").unwrap().replace_all(v, " ").trim().to_string(); if js::len(&t) > n { format!("{}…", js::cut(&t, n - 1)) } else { t } }
+/// What a long answer comes down to on a lock screen: one or two plain sentences of at most `n` letters. A question at its end
+/// comes first, for that is what the user is waited for; true when there is one.
+fn gist(text: &str, n: usize) -> (String, bool) {
+    static RE: std::sync::LazyLock<[regex::Regex; 4]> = std::sync::LazyLock::new(|| [r"^\s*\[via [^\]]*\]\s*", r"!\[[^\]]*\]\([^)]*\)", r"\s*\(?https?://[^\s)]+\)?", r"^\s*(?:[-*•]|\d{1,2}[.)])\s+(?:\[[ xX]\]\s+)?"].map(|r| regex::Regex::new(r).unwrap()));
+    let text = RE[0].replace(super::telegram::asked_long(text).1, ""); let text = RE[1].replace_all(&text, ""); let mut code = false;
+    let bare: Vec<&str> = text.lines().filter(|l| { let x = l.trim(); if x.starts_with("```") || x.starts_with("~~~") { code = !code; return false } !code && !x.starts_with('|') }).collect();
+    let lines: Vec<String> = super::telegram::whole(&bare.join("\n")).lines().map(|l| RE[3].replace(&RE[2].replace_all(l, ""), "").trim().to_string()).filter(|l| l.chars().any(char::is_alphanumeric)).collect();
+    let sentences = |l: &str| { let (mut out, mut from) = (vec![], 0); for (i, m) in l.match_indices(['.', '!', '?', '…']) { let e = i + m.len(); if l[e..].starts_with(' ') { out.push(l[from..e].trim().to_string()); from = e; } } out.push(l[from..].trim().to_string()); out.retain(|x| !x.is_empty()); out };
+    let all: Vec<String> = lines.iter().flat_map(|l| sentences(l)).collect(); let tail: usize = lines.iter().rev().take(2).map(|l| sentences(l).len()).sum();
+    if let Some(i) = (all.len() - tail..all.len()).rev().find(|i| all[*i].ends_with('?')) {
+        // "Shall I?" alone says nothing: what it is about goes before it.
+        let q = &all[i]; let room = n.saturating_sub(js::len(q) + 1); return (if js::len(q) < 25 && i > 0 { format!("{} {q}", short(&all[i - 1], room)) } else { short(q, n) }, true)
+    }
+    let mut out = String::new();
+    for x in all {
+        if out.is_empty() { out = x; } else if js::len(&out) >= 25 { break } else { out = format!("{}{} {x}", out.trim_end_matches(':'), if out.ends_with(['.', '!', '?', '…']) { "" } else { ":" }); }
+    }
+    (short(out.trim_end_matches(':'), n), false)
+}
+/// Cut at the end of a word.
+fn short(v: &str, n: usize) -> String { let t = clip(v, usize::MAX); if js::len(&t) <= n { return t } let c = js::cut(&t, n - 1); format!("{}…", c.rfind(' ').filter(|i| *i > c.len() / 2).map_or(c.as_str(), |i| &c[..i]).trim_end_matches([',', ';', ':', ' ', '.'])) }
+/// The most a notification says.
+const NOTICE: usize = 90;
+/// What an agent waits for, in words for a lock screen.
+fn waits_for(reason: &str, tr: bool) -> String {
+    let (en, t) = match reason { "Approve command" => ("Needs your OK to run a command", "Komut çalıştırmak için onayını bekliyor"), "Question" => ("Has a question for you", "Sana bir sorusu var"), "Sign in" => ("Needs you to sign in again", "Yeniden giriş yapman gerekiyor"),
+        "Trust folder" => ("Asks whether to trust this folder", "Bu klasöre güvenilsin mi diye soruyor"), "Plugin question" => ("A connected app has a question for you", "Bağlı bir uygulama sana soru soruyor"), _ => return short(reason, NOTICE) };
+    if tr { t } else { en }.into()
+}
+/// The question itself, never the command or the file an approval is about.
+fn asks_for(q: &Value, tr: bool) -> String {
+    match q["kind"].as_str() { Some("menu") => return waits_for(if js::truthy(&q["code"]) { "Approve command" } else { "Question" }, tr), Some("plugin") => return waits_for("Plugin question", tr), _ => {} }
+    let all = q["questions"].as_array().map_or(0, Vec::len); let more = if all > 1 { format!(" (+{})", all - 1) } else { String::new() };
+    let one = gist(&s(&q["questions"][0]["question"]), NOTICE - more.len()).0; if one.is_empty() { waits_for("Question", tr) } else { one + &more }
+}
+/// The computer's own note says it the same way.
+pub fn finished(text: &str) -> String { let g = gist(text, NOTICE).0; if g.is_empty() { if crate::lang::turkish() { "Yeni mesaj" } else { "New message" }.into() } else { g } }
 pub struct Push { file: PathBuf, data: Mutex<Value>, last: Mutex<HashMap<String, i64>>, disabled_until: Mutex<i64> }
 impl Push {
     fn new(dir: &Path) -> Self { let file = dir.join("mobile-push.json"); Self { data: Mutex::new(js::read_json(&file).filter(Value::is_object).unwrap_or_else(|| json!({}))), file, last: Default::default(), disabled_until: Mutex::new(0) } }
@@ -350,23 +387,23 @@ impl Mobile {
         let b = js::basename(project_id); let project = if b.is_empty() { "Dispatch".to_string() } else { b }; let data = json!({ "projectId": project_id }); let live = |d: &str| self.live(d);
         let with = |screen: &str| { let mut d = data.clone(); d["screen"] = json!(screen); d };
         let approvals = || self.api("approvals:list", &json!(["all"]), "").ok().and_then(|l| l.as_array().map(|a| a.len()));
-        let text = s(&value["text"]);
+        let text = s(&value["text"]); let tr = crate::lang::turkish(); let who = { let n = s(&value["name"]); format!("{} · {project}", if n == "boss" { "Boss".into() } else { n }) };
         if channel == "message" && value["from"] == "boss" && value["to"] == "you" {
-            let kind = if regex::Regex::new(r"(?i)(done|complete[d]?|finished|shipped)").unwrap().is_match(&js::cut(&text, 200)) { "done" } else { "boss" };
-            let body = regex::Regex::new(r"!\[[^\]]*\]\([^)]*\)").unwrap().replace_all(&regex::Regex::new(r"^\[via [^\]]*\]\s*").unwrap().replace(&text, ""), "").to_string(); let body = js::cut(&body, 140);
-            self.push.notify(kind, &json!({ "title": format!("Boss · {project}"), "body": if body.is_empty() { "New message".into() } else { body }, "data": with("chat") }), self.auth(), &live);
+            let kind = if gist(&text, NOTICE).1 { "boss" } else { "done" };
+            self.push.notify(kind, &json!({ "title": format!("Boss · {project}"), "body": finished(&text), "data": with("chat") }), self.auth(), &live);
         } else if channel == "message" && value["from"] == "dispatch" && value["to"] == "you" && text.contains("exited unexpectedly") {
-            self.push.notify("error", &json!({ "title": format!("Agent stopped · {project}"), "body": js::cut(&text, 100), "data": with("agents") }), self.auth(), &live);
+            self.push.notify("error", &json!({ "title": format!("{} · {project}", text.split(" exited unexpectedly").next().unwrap_or("Dispatch")), "body": if tr { "Beklenmedik şekilde durdu" } else { "Stopped unexpectedly" }, "data": with("agents") }), self.auth(), &live);
         } else if channel == "question" && js::truthy(&value["question"]) {
-            self.push.notify("approval", &json!({ "title": format!("{} needs you", s(&value["name"])), "body": format!("{project}: waiting for your answer"), "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
+            self.push.notify("approval", &json!({ "title": who, "body": asks_for(&value["question"], tr), "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
         } else if channel == "attention" && js::truthy(&value["reason"]) && value["reason"] != "Exited" {
-            self.push.notify("approval", &json!({ "title": format!("{} needs you", s(&value["name"])), "body": format!("{project}: {}", js::cut(&s(&value["reason"]), 80)), "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
+            std::thread::sleep(Duration::from_millis(1500)); // The question itself comes about now and says more: it goes first, and this one is then left out.
+            self.push.notify("approval", &json!({ "title": who, "body": waits_for(&s(&value["reason"]), tr), "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
         } else if channel == "outputs" && let Some(list) = value.as_array() {
             let ids: Vec<String> = list.iter().map(|o| [&o["id"], &o["file"], &o["path"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_default()).collect();
             let seen = self.pushed.lock().unwrap().insert(project_id.into(), ids.clone()); let Some(seen) = seen else { return };
             let fresh: Vec<&Value> = list.iter().zip(&ids).filter(|(_, id)| !seen.contains(id)).map(|(o, _)| o).collect();
             if !fresh.is_empty() { let one = &fresh[0]; let name = if js::truthy(&one["name"]) { s(&one["name"]) } else { js::basename(&[&one["file"], &one["path"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_default()) };
-                self.push.notify("output", &json!({ "title": format!("New output · {project}"), "body": if fresh.len() > 1 { format!("{} new files", fresh.len()) } else if name.is_empty() { "New file".into() } else { js::cut(&name, 80) }, "data": with("outputs") }), self.auth(), &live); }
+                self.push.notify("output", &json!({ "title": project, "body": match (fresh.len(), tr) { (1, false) => format!("New file: {}", short(&name, 70)), (1, true) => format!("Yeni dosya: {}", short(&name, 70)), (n, false) => format!("{n} new files"), (n, true) => format!("{n} yeni dosya") }, "data": with("outputs") }), self.auth(), &live); }
         }
     }
     pub fn pair(&self) -> Result<Value> {
@@ -581,6 +618,20 @@ fn qr_png(text: &str) -> Option<String> {
     let mut out = std::io::Cursor::new(vec![]); image::DynamicImage::ImageLuma8(img).write_to(&mut out, image::ImageFormat::Png).ok()?; use base64::Engine as _; Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref())))
 }
 
+#[test]
+fn a_notification_is_one_short_line() {
+    let long = "**Mac 1.2.3 yayında, şimdi güncelleyebilirsin.** Arkada çalışan derleme yok, güncelleme hiçbir şeyi bölmez.\n\nTelefonda da **Build 17**'ye geç.\n\n- bir\n- iki";
+    assert_eq!(gist(long, NOTICE), ("Mac 1.2.3 yayında, şimdi güncelleyebilirsin.".into(), false));
+    assert_eq!(gist("## Bitti\n\n```sh\nrm -rf x\n```\n| a | b |\n|---|---|\n1. Sepet sayfası hazır.", NOTICE).0, "Bitti: Sepet sayfası hazır.");
+    assert_eq!(gist("Build 17 hazır.\n\n- Ayrıntı burada.\n\nHepsi denendi. Yeni sürümü yayına alayım mı?", NOTICE), ("Yeni sürümü yayına alayım mı?".into(), true));
+    assert_eq!(gist("Üç dosya hazır. Göndereyim mi?", NOTICE), ("Üç dosya hazır. Göndereyim mi?".into(), true));
+    let g = gist("Gitti. Ayşe'ye önce istediğin mesaj, ardından dosya gönderildi, ikisi de iletildi görünüyor ve bir sorun çıkmadı.", NOTICE).0; assert!(g.starts_with("Gitti. Ayşe") && js::len(&g) <= NOTICE, "{g}");
+    assert_eq!(gist("[long] See [the page](https://example.com/a?b=c) now, it has everything you need.", NOTICE).0, "See the page now, it has everything you need.");
+    for x in ["", "![shot](/Users/x/a.png)", "```\ncode\n```"] { assert_eq!(gist(x, NOTICE), (String::new(), false), "{x}"); }
+    let g = gist(&"uzun kelimeler ".repeat(60), NOTICE).0; assert!(js::len(&g) <= NOTICE && g.ends_with("kelimeler…") || g.ends_with("uzun…"), "{g}");
+    assert_eq!(asks_for(&json!({ "questions": [{ "question": "Which colour?" }, { "question": "Which size?" }] }), false), "Which colour? (+1)");
+    assert_eq!(asks_for(&json!({ "kind": "menu", "code": "curl -H 'key: secret'", "question": "Run?" }), true), "Komut çalıştırmak için onayını bekliyor");
+}
 #[test]
 fn a_tool_has_its_icon_on_the_phone() {
     use base64::Engine as _; let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
