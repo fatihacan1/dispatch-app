@@ -1,3 +1,6 @@
+0.2.52
+- **Films and sounds play on the phone, with its next version (1.0.21).** A film in the chat shows its first picture; a tap plays it. It comes straight from this computer over the encrypted line while it plays: nothing is uploaded. On a Mac a large film is made smaller for the way first; the small copy goes after a day.
+- **Pictures of the chat stay on the phone**, so they are there at once, and leave it with a new chat or when the project is closed.
 0.2.51
 - **The phone can do more, with its next version (1.0.21).** It switches the account of Claude and Codex, starts a new chat, and shows the questions that stop an agent in the middle of the screen: whether to trust a folder, and whether to copy a chat to the other account. Answered on the computer, the question goes away on the phone, and the other way round.
 - **An answer from the phone never lands on the wrong question.** When the line breaks or a button is tapped twice, the same wish is done once, and an answer that comes late does not answer the next question.

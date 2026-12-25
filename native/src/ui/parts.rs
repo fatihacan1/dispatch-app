@@ -106,11 +106,11 @@ pub fn picture(file: &Path, box_w: f32, box_h: f32, cover: bool) -> Result<Pic> 
 
 /// A still of a video, as Windows shows it in its folders.
 #[cfg(windows)]
-pub fn still(file: &Path, box_w: f32, box_h: f32) -> Result<Pic> {
+pub fn still_pixels(file: &Path, box_w: f32, box_h: f32) -> Result<RgbaImage> {
     use windows::{Win32::{Foundation::SIZE, Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC}, System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize}, UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY}}, core::HSTRING};
     struct Com(bool); impl Drop for Com { fn drop(&mut self) { if self.0 { unsafe { CoUninitialize() } } } }
     let path = file.to_string_lossy().replace('/', "\\");
-    let p = unsafe {
+    let p: RgbaImage = unsafe {
         let _com = Com(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok()); let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
         let map = item.GetImage(SIZE { cx: (box_w * 2.) as i32, cy: (box_h * 2.) as i32 }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)?;
         let mut b = BITMAP::default(); GetObjectW(map.into(), size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as *mut _)); let (w, h) = (b.bmWidth.max(0), b.bmHeight.abs()); let mut px = vec![0u8; w as usize * h as usize * 4];
@@ -118,22 +118,25 @@ pub fn still(file: &Path, box_w: f32, box_h: f32) -> Result<Pic> {
         let dc = GetDC(None); let rows = GetDIBits(dc, map, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS); ReleaseDC(None, dc); let _ = DeleteObject(map.into());
         if rows == 0 || w == 0 { anyhow::bail!("no still") } for x in px.chunks_exact_mut(4) { x.swap(0, 2); x[3] = 255; } RgbaImage::from_raw(w as u32, h as u32, px).ok_or_else(|| anyhow::anyhow!("no still"))?
     };
-    // A small video is shown as large as the others: its still is only there to be clicked.
-    let (w, h) = (p.width() as f32, p.height() as f32); let k = (box_w / w).min(box_h / h); Ok(Pic { image: Drawn::Still(frame(p)), w: w * k, h: h * k, full: file.into(), big: false })
+    Ok(p)
 }
 /// The same as the mac shows it in the Finder: Quick Look draws it into a folder of its own, which goes away again.
 #[cfg(target_os = "macos")]
-pub fn still(file: &Path, box_w: f32, box_h: f32) -> Result<Pic> {
+pub fn still_pixels(file: &Path, box_w: f32, box_h: f32) -> Result<RgbaImage> {
     struct Gone(PathBuf); impl Drop for Gone { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
     let dir = Gone(std::env::temp_dir().join(format!("dispatch-still-{}", crate::back::js::uuid()))); std::fs::create_dir_all(&dir.0)?; let quiet = std::process::Stdio::null;
     let mut c = std::process::Command::new("/usr/bin/qlmanage").args(["-t", "-s", &format!("{}", (box_w.max(box_h) * 2.) as u32), "-o"]).arg(&dir.0).arg(file).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn()?;
     // Quick Look can hang on a file it does not know.
     let from = std::time::Instant::now(); while c.try_wait()?.is_none() { if from.elapsed().as_secs() >= 5 { let _ = c.kill(); let _ = c.wait(); anyhow::bail!("no still") } std::thread::sleep(std::time::Duration::from_millis(30)); }
     let made = std::fs::read_dir(&dir.0)?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "png")).context("no still")?; let p = ImageReader::open(made)?.with_guessed_format()?.decode()?.into_rgba8();
-    let (w, h) = (p.width() as f32, p.height() as f32); let k = (box_w / w).min(box_h / h); Ok(Pic { image: Drawn::Still(frame(p)), w: w * k, h: h * k, full: file.into(), big: false })
+    Ok(p)
 }
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn still(_: &Path, _: f32, _: f32) -> Result<Pic> { anyhow::bail!("no still") }
+pub fn still_pixels(_: &Path, _: f32, _: f32) -> Result<RgbaImage> { anyhow::bail!("no still") }
+/// A small video is shown as large as the others: its still is only there to be clicked.
+pub fn still(file: &Path, box_w: f32, box_h: f32) -> Result<Pic> {
+    let p = still_pixels(file, box_w, box_h)?; let (w, h) = (p.width() as f32, p.height() as f32); let k = (box_w / w).min(box_h / h); Ok(Pic { image: Drawn::Still(frame(p)), w: w * k, h: h * k, full: file.into(), big: false })
+}
 
 /// The custom properties of a style sheet. Rules for a light screen are left out: the app is dark.
 fn vars(css: &str) -> HashMap<String, String> {

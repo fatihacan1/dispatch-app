@@ -1822,7 +1822,7 @@ dependencies = [
 
 [[package]]
 name = "dispatch-native"
-version = "0.2.51"
+version = "0.2.52"
 dependencies = [
  "aes-gcm",
  "alacritty_terminal",

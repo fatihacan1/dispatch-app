@@ -191,6 +191,8 @@ struct MSt { config: Value, state: String, error: String, schema_ok: bool, chans
 pub type Call = dyn Fn(&str, Value) -> Result<Value> + Send + Sync;
 enum Lazy { Value(Value), Api(String, Value) }
 
+/// In the place of a tool's id: a file is played. No tool has such an id.
+const OUTPUT: &str = "output:";
 pub struct Mobile { me: Weak<Mobile>, dir: PathBuf, file: PathBuf, st: Mutex<MSt>, supa: Mutex<Option<Arc<Supa>>>, call: Box<Call>, listeners: Mutex<Vec<Arc<dyn Fn(Value) + Send + Sync>>>, pub push: Push, pushed: Mutex<HashMap<String, Vec<String>>>, lines: Arc<super::tool_line::Lines>,
     /// What a phone did a moment ago. One that heard no answer asks the same again, and two touches come right after each other: done once, it counts once.
     answers: Mutex<HashMap<String, i64>>, fresh: Mutex<HashMap<String, i64>>, trusted: Mutex<HashMap<String, (i64, Vec<String>)>> }
@@ -482,7 +484,7 @@ impl Mobile {
         let l: Vec<&Value> = raw.as_array().into_iter().flatten().filter(|o| ["image", "video", "audio"].contains(&s(&o["kind"]).as_str()) || (o["kind"] == "file" && media.is_match(&s(&o["file"])))).collect();
         l[l.len().saturating_sub(most)..].iter().rev().enumerate().map(|(i, o)| { let file = if js::truthy(&o["file"]) { s(&o["file"]) } else { s(&o["path"]) }; let ext = js::ext(&file).to_lowercase(); let k = s(&o["kind"]);
             let kind = if ["image", "video", "audio"].contains(&k.as_str()) { k } else if regex::Regex::new(r"\.(png|jpe?g|webp|gif)$").unwrap().is_match(&ext) { "image".into() } else if regex::Regex::new(r"\.(mp4|mov)$").unwrap().is_match(&ext) { "video".into() } else { "audio".into() };
-            json!({ "id": if js::truthy(&o["id"]) { s(&o["id"]) } else if !file.is_empty() { file.clone() } else { i.to_string() }, "agentName": str_or(&o["agent"], "boss"), "title": if js::truthy(&o["name"]) { s(&o["name"]) } else { let b = js::basename(&file); if b.is_empty() { "Output".into() } else { b } }, "kind": kind, "assetKey": file, "createdAt": if js::truthy(&o["time"]) { Self::ago(&o["time"]) } else { String::new() } }) }).collect()
+            json!({ "id": if js::truthy(&o["id"]) { s(&o["id"]) } else if !file.is_empty() { file.clone() } else { i.to_string() }, "agentName": str_or(&o["agent"], "boss"), "title": if js::truthy(&o["name"]) { s(&o["name"]) } else { let b = js::basename(&file); if b.is_empty() { "Output".into() } else { b } }, "kind": kind, "assetKey": file, "stamp": js::lit(o.get("time")), "createdAt": if js::truthy(&o["time"]) { Self::ago(&o["time"]) } else { String::new() } }) }).collect()
     }
     fn small_icon(v: &Value) -> Value { let Some(x) = v.as_str() else { return if js::truthy(v) { v.clone() } else { json!("") } }; if x.starts_with("data:image/") || x.to_lowercase().starts_with("https://") { return json!(x) } match std::fs::metadata(x) { Ok(m) if m.is_file() && m.len() <= 2 * 1024 * 1024 => json!(super::app::image_url(x, 96).unwrap_or_default()), _ => json!("") } }
     /// The icon a tool has in the rail, small enough for the phone, and what it is doing right now (its dispatch.json) while it runs.
@@ -609,9 +611,15 @@ impl Mobile {
             // (server, ask again): processor, memory, disk and what was put there last. Only looks.
             "servers:stats" => call("servers:stats", json!([s(&a(0)), js::truthy(&a(1))]))?,
             "outputs:list" => Self::map_outputs(&call("outputs:list", json!([]))?, 100).into(),
-            "outputs:media" => { let id = js::lit(Some(&a(0))); let Some(item) = Self::map_outputs(&call("outputs:list", json!([]))?, usize::MAX).into_iter().find(|o| s(&o["id"]) == id || s(&o["assetKey"]) == id) else { return Ok(Value::Null) }; if item["kind"] != "image" { return Ok(Value::Null) }
-                let f = s(&item["assetKey"]); match std::fs::metadata(&f) { Ok(m) if m.is_file() && m.len() <= 40 * 1024 * 1024 => {} _ => return Ok(Value::Null) }
-                let Ok(img) = image::open(&f) else { return Ok(Value::Null) }; let most = a(1).as_u64().map_or(1600, |w| w.clamp(64, 1600) as u32); let img = if img.width() > most { img.resize(most, u32::MAX, image::imageops::FilterType::Triangle) } else { img }; let mut out = std::io::Cursor::new(vec![]); let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&img.to_rgb8()); use base64::Engine as _; json!(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref()))) }
+            "outputs:media" => { let id = js::lit(Some(&a(0))); let Some(item) = Self::map_outputs(&call("outputs:list", json!([]))?, usize::MAX).into_iter().find(|o| s(&o["id"]) == id || s(&o["assetKey"]) == id) else { return Ok(Value::Null) }; if item["kind"] == "audio" { return Ok(Value::Null) }
+                let f = s(&item["assetKey"]); match std::fs::metadata(&f) { Ok(m) if m.is_file() && m.len() <= 40 * 1024 * 1024 || item["kind"] == "video" => {} _ => return Ok(Value::Null) }
+                // Of a film its first picture.
+                let Some(img) = (if item["kind"] == "video" { crate::ui::parts::still_pixels(std::path::Path::new(&f), 480., 480.).ok().map(image::DynamicImage::ImageRgba8) } else { image::open(&f).ok() }) else { return Ok(Value::Null) }; let most = a(1).as_u64().map_or(1600, |w| w.clamp(64, 1600) as u32); let img = if img.width() > most { img.resize(most, u32::MAX, image::imageops::FilterType::Triangle) } else { img }; let mut out = std::io::Cursor::new(vec![]); let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&img.to_rgb8()); use base64::Engine as _; json!(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.get_ref()))) }
+            // (output): a film or a sound, read piece by piece while it plays. The pass is as for the page of a tool.
+            "outputs:play" => {
+                let id = js::lit(Some(&a(0))); let item = Self::map_outputs(&call("outputs:list", json!([]))?, usize::MAX).into_iter().find(|o| s(&o["id"]) == id || s(&o["assetKey"]) == id).filter(|o| o["kind"] != "image").ok_or_else(|| anyhow!("This file is not there any more"))?;
+                let (port, path) = super::media_door::offer(&super::media_door::light(std::path::Path::new(&s(&item["assetKey"]))))?; let mut o = self.lines.open(device, OUTPUT, port); o["path"] = path.into(); o
+            }
             "brain:skills" => { let r = call("skills:list", json!([]))?; if r.is_array() { r } else if r["skills"].is_array() { r["skills"].clone() } else { json!([]) } }
             "brain:templates" => { let r = call("templates:list", json!([]))?; let l = if r.is_array() { r } else { r["items"].clone() }; l.as_array().into_iter().flatten().map(|t| { let mut o = json!({ "name": s(&t["name"]), "provider": s(&t["provider"]), "scope": str_or(&t["scope"], "project") }); if js::truthy(&t["model"]) { o["model"] = t["model"].clone(); } if js::truthy(&t["description"]) { o["description"] = t["description"].clone(); } o }).collect::<Vec<_>>().into() }
             "brain:memory" => { let r = call("memory:get", json!([]))?; r["scopes"].as_object().into_iter().flatten().flat_map(|(scope, sc)| sc["entities"].as_array().cloned().unwrap_or_default().into_iter().map(move |e| (scope.clone(), e))).map(|(scope, e)| json!({ "name": s(&e["name"]), "scope": scope, "summary": s(&e["summary"]), "entityType": s(&e["entityType"]), "observations": e["observations"].as_array().into_iter().flatten().map(|o| if o.is_string() { o.clone() } else { json!(s(&o["text"])) }).collect::<Vec<_>>() })).collect::<Vec<_>>().into() }
@@ -638,7 +646,7 @@ impl Mobile {
             // The drawing itself, in the colours of the message it stands in; only files the chat may show.
             "chat:diagram" => { let paper = s(&a(1)); let paper = if paper.len() == 7 && paper.starts_with('#') && paper[1..].bytes().all(|c| c.is_ascii_hexdigit()) { paper } else { "#1c1c1e".into() }; let d = call("chat:diagram", json!([s(&a(0))]))?; match d["text"].as_str().and_then(|t| crate::ui::parts::drawing(t, &paper)) { Some(svg) if svg.len() <= 1 << 20 => json!({ "svg": svg }), _ => Value::Null } }
             "tools:open" => { let id = js::lit(Some(&a(0))); let (port, path) = self.phone_tool(&id)?; let mut o = self.lines.open(device, &id, port); o["path"] = path.into(); o }
-            "tools:renew" => { let pass = s(&a(0)); self.phone_tool(&self.lines.tool(device, &pass)?)?; self.lines.renew(device, &pass)? }
+            "tools:renew" => { let pass = s(&a(0)); let t = self.lines.tool(device, &pass)?; if t != OUTPUT { self.phone_tool(&t)?; } self.lines.renew(device, &pass)? }
             "tools:close" => { self.lines.close(device, &s(&a(0))); Value::Null }
             "tools:took" => { self.lines.took(device, &s(&a(0)), &s(&a(1)), a(2).as_u64().unwrap_or(0)); Value::Null }
             "tools:data" => { let (me, d) = (self.me.clone(), device.to_string()); self.lines.data(device, &s(&a(0)), &s(&a(1)), a(2).as_u64().unwrap_or(0), a(3).as_str().unwrap_or(""), a(4) == true, Arc::new(move |v| me.upgrade().is_some_and(|m| m.send_to(&d, &json!({ "t": "evt", "ch": "tools:data", "data": v })).is_ok())))?; Value::Null }
@@ -744,7 +752,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 8); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 9); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]
