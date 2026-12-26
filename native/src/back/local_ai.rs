@@ -5,7 +5,7 @@ use super::{js::{self, compare, lit, read_json, text, trim, truthy}, net, small:
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::{Arc, LazyLock, Mutex, RwLock, Weak}, time::Duration};
+use std::{collections::HashSet, path::PathBuf, sync::{Arc, LazyLock, Mutex, RwLock, Weak}, time::Duration};
 
 const LOCAL_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 pub const PROVIDER_ENV: &str = "DISPATCH_PROVIDER_KEY";
@@ -59,9 +59,8 @@ fn router(model: &str) -> bool { re!(r"(?i)^(auto|router|default|best)$").is_mat
 pub struct LocalAi { vault: RwLock<Vault>, measured: Mutex<Arc<dyn Fn() + Send + Sync>>, me: Weak<LocalAi> }
 impl LocalAi {
     pub fn new(vault: Vault) -> Arc<Self> { Arc::new_cyclic(|me| Self { vault: RwLock::new(vault), measured: Mutex::new(Arc::new(|| {})), me: me.clone() }) }
-    pub fn set_vault(&self, v: Vault) { *self.vault.write().unwrap() = v; }
-    /// Told when a window size was read from a server after the fact.
-    pub fn on_measured(&self, f: impl Fn() + Send + Sync + 'static) { *self.measured.lock().unwrap() = Arc::new(f); }
+
+
     fn raw(&self) -> Vec<Value> {
         let items = match read_json(&file()) { Some(Value::Array(a)) => a, Some(x) => vec![x], None => return vec![] }; let mut out = vec![];
         for item in &items { let Ok(mut m) = validate(item) else { return vec![] }; if truthy(&item["key"]) { m.insert("key".into(), lit(Some(&item["key"])).into()); } out.push(m.into()); } out
@@ -97,21 +96,8 @@ impl LocalAi {
         let mut r = net::agent(limit).post(&format!("{}/responses", text(&v["baseURL"]))).header("content-type", "application/json"); if !key.is_empty() { r = r.header("authorization", format!("Bearer {key}")); }
         match r.send(body.as_bytes()) { Ok(mut a) => { let s = a.status().as_u16(); let _ = a.body_mut().read_to_vec(); (200..300).contains(&s) } Err(_) => false }
     }
-    /// Probed once, when saved: 'responses' or 'chat' (the caller's own wins).
-    pub fn detect_api(&self, c: &Value) -> &'static str { match c["api"].as_str() { Some("responses") => "responses", Some("chat") => "chat", _ => if self.probe_responses(c) { "responses" } else { "chat" } } }
-    /// Entries saved by older versions were never probed, and some never had their window read: done once, now, and kept.
-    pub fn redetect(&self) -> Result<bool> {
-        let mut items = self.raw(); let mut changed = false; let mut done: HashMap<String, &str> = HashMap::new(); let mut sizes: HashMap<String, Option<Map<String, Value>>> = HashMap::new();
-        for i in 0..items.len() { if truthy(&items[i]["probed"]) || !truthy(&items[i]["key"]) { continue } let base = text(&items[i]["baseURL"]);
-            if !done.contains_key(&base) { let mut c = items[i].clone(); c["apiKey"] = self.api_key(&text(&c["model"])).into(); done.insert(base.clone(), if self.probe_responses(&c) { "responses" } else { "chat" }); }
-            items[i]["api"] = done[&base].into(); items[i]["probed"] = true.into(); changed = true; }
-        // A server on this computer may be off at start: it is asked again on every start until it answers.
-        let todo: Vec<usize> = (0..items.len()).filter(|&i| !truthy(&items[i]["context"]) && (is_local(&text(&items[i]["baseURL"])) || !truthy(&items[i]["sized"]))).collect();
-        for i in todo { let base = text(&items[i]["baseURL"]);
-            if !sizes.contains_key(&base) { let mut c = items[i].clone(); c["apiKey"] = self.api_key(&text(&c["model"])).into(); let r = self.check(&c).ok(); sizes.insert(base.clone(), r.filter(|r| r["ok"] == true).map(|r| r["contexts"].as_object().cloned().unwrap_or_default())); }
-            let Some(found) = &sizes[&base] else { continue }; if let Some(n) = found.get(&text(&items[i]["model"])).filter(|n| truthy(n)) { items[i]["context"] = n.clone(); } items[i]["sized"] = true.into(); changed = true; }
-        if changed { self.write(&items)?; } Ok(changed)
-    }
+
+
     /// The Codex way: a provider of its own for each run. The key stays in the child's environment (DISPATCH_PROVIDER_KEY).
     pub fn via_codex(item: &Value) -> bool { item["api"] == "responses" }
     /// A router model ("auto") answers with whichever model the server picks and /models gives it the smallest window (EVREN: 32K), so

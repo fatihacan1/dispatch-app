@@ -38,7 +38,7 @@ pub fn template(base: Option<&Value>, name: &str, identity: &str, c: &Choice, to
 impl Enlist {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         store.update(cx, |s, cx| { s.load_page("connectors:list", cx); s.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); });
-        let first = strings(&store.read(cx).templates["models"]["claude"]).first().cloned().unwrap_or_default(); let s2 = store.clone();
+        let first = super::picker::usual("claude", &strings(&store.read(cx).templates["models"]["claude"])).unwrap_or_default(); let s2 = store.clone();
         let picker = cx.new(|cx| Picker::new(s2, Choice { provider: "claude".into(), model: first, ..Default::default() }, window, cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(crate::lang::literal("Filter templates"))); let name = cx.new(|cx| InputState::new(window, cx));
         let identity = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 7));

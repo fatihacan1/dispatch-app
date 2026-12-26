@@ -71,7 +71,8 @@ fn shown(s: &Store, a: &Agent) -> Shown {
     let (words, label, p) = super::context::said(s, &a.name); let name = model_name(kin.as_ref().map_or(a.model.as_str(), |k| k.0.as_str())).into();
     Shown { strength, effort, name, access, full: p.map(|p| (p as f32 / 100.).clamp(0., 1.)), words, label }
 }
-fn wide(text: &SharedString, window: &Window, cx: &App) -> f32 { let font = Font { weight: FontWeight::MEDIUM, ..font(t(cx).fonts.ui.clone()) }; f32::from(window.text_system().shape_line(text.clone(), px(12.), &[TextRun { len: text.len(), font, color: white(), background_color: None, underline: None, strikethrough: None }], None).width()) }
+/// How wide a word of 12 points is.
+pub fn wide(text: &SharedString, window: &Window, cx: &App) -> f32 { let font = Font { weight: FontWeight::MEDIUM, ..font(t(cx).fonts.ui.clone()) }; f32::from(window.text_system().shape_line(text.clone(), px(12.), &[TextRun { len: text.len(), font, color: white(), background_color: None, underline: None, strikethrough: None }], None).width()) }
 
 /// The line, for the light that runs along it while an agent works.
 pub type Line = Rc<dyn Fn(f32, f32) -> Vec<(f32, f32)>>;

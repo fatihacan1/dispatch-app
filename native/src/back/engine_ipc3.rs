@@ -1,6 +1,6 @@
 //! The engine's calls for the Files panel and editor, chat media and attachments, outputs, the music scene, the side chat and the
 //! tool market.
-use super::{chat_image, engine::{Engine, Reply}, files, js, lint, lsp, market, media, side_chat};
+use super::{chat_image, engine::{Engine, Reply}, files, js, lint, lsp, media, side_chat};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{fs, path::Path, sync::Arc};

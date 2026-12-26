@@ -67,7 +67,7 @@ pub fn pieces(text: &str, mine: bool) -> Vec<Piece> {
     let text = text.replace("\r\n", "\n"); let mut files = vec![]; let mut words = text.as_str();
     if mine && let Some(i) = text.rfind(MARK) { let l: Vec<_> = text[i + MARK.len()..].split('\n').collect(); if l.iter().all(|x| x.strip_prefix("- ").is_some_and(full)) { for x in l { let p = x[2..].to_string(); if !files.contains(&p) { files.push(p); } } words = text[..i].trim_end(); } }
     let mut out = vec![]; let mut run = String::new(); let mut fence = false;
-    let mut flush = |run: &mut String, out: &mut Vec<Piece>| { let x = run.trim_matches('\n'); if !x.trim().is_empty() { out.push(Piece::Text(x.to_string())); } run.clear(); };
+    let flush = |run: &mut String, out: &mut Vec<Piece>| { let x = run.trim_matches('\n'); if !x.trim().is_empty() { out.push(Piece::Text(x.to_string())); } run.clear(); };
     for line in words.split('\n') {
         if line.trim_start().starts_with("```") { fence = !fence; } else if !fence {
             if let Some(p) = media_at(line).or_else(|| picture_at(line)) { flush(&mut run, &mut out); out.push(p); continue }

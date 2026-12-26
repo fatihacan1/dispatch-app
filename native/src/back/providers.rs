@@ -7,9 +7,11 @@ use crate::back::js::Quiet as _;
 use std::{collections::{HashMap, HashSet}, fs, io::Read as _, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
 
 pub struct Provider { pub id: &'static str, pub name: &'static str, pub bin: &'static str, pub pkg: Option<&'static str>, pub update: Option<&'static str>, pub status: Option<&'static [&'static str]>, pub login: &'static [&'static str], pub logout: Option<&'static [&'static str]>, pub models: Option<&'static [&'static str]>, pub install: &'static str, pub uninstall: &'static str, pub known: &'static [&'static str] }
+/// Codex' own installer: one program, no Node needed. A Codex that came with npm is updated by npm (`action_spec`).
+const CODEX: &str = "irm https://chatgpt.com/codex/install.ps1 | iex"; const CODEX_NPM: &str = "npm install -g @openai/codex@latest";
 pub const ALL: [Provider; 7] = [
     Provider { id: "claude", name: "Claude Code", bin: "claude", pkg: Some("@anthropic-ai/claude-code"), update: Some("claude update"), status: Some(&["auth", "status", "--json"]), login: &["auth", "login"], logout: Some(&["auth", "logout"]), models: None, install: "irm https://claude.ai/install.ps1 | iex", uninstall: "npm uninstall -g @anthropic-ai/claude-code", known: &["claude-fable-5-2", "claude-mythos-5-2", "claude-mythos-5-1", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] },
-    Provider { id: "codex", name: "Codex", bin: "codex", pkg: Some("@openai/codex"), update: Some("npm install -g @openai/codex@latest"), status: Some(&["login", "status"]), login: &["login"], logout: Some(&["logout"]), models: None, install: "npm install -g @openai/codex", uninstall: "npm uninstall -g @openai/codex", known: &["gpt-6.1-terra", "gpt-6.1-sol"] },
+    Provider { id: "codex", name: "Codex", bin: "codex", pkg: Some("@openai/codex"), update: Some(CODEX), status: Some(&["login", "status"]), login: &["login"], logout: Some(&["logout"]), models: None, install: CODEX, uninstall: "npm uninstall -g @openai/codex", known: &["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] },
     Provider { id: "antigravity", name: "Antigravity", bin: "agy", pkg: None, update: Some("agy update"), status: Some(&["models"]), login: &[], logout: None, models: Some(&["models"]), install: "irm https://antigravity.google/cli/install.ps1 | iex", uninstall: "Remove-Item -Recurse -Force \"$env:LOCALAPPDATA\\agy\"", known: &["default"] },
     Provider { id: "opencode", name: "OpenCode", bin: "opencode", pkg: Some("opencode-ai"), update: Some("npm install -g opencode-ai@latest"), status: Some(&["auth", "list"]), login: &["auth", "login"], logout: Some(&["auth", "logout"]), models: Some(&["models"]), install: "npm install -g opencode-ai", uninstall: "npm uninstall -g opencode-ai", known: &["default"] },
     Provider { id: "qoder", name: "Qoder", bin: "qodercli", pkg: Some("@qoder-ai/qodercli"), update: Some("npm install -g @qoder-ai/qodercli@latest"), status: Some(&["status", "--output", "json"]), login: &["login"], logout: None, models: Some(&["--list-models"]), install: "npm install -g @qoder-ai/qodercli", uninstall: "npm uninstall -g @qoder-ai/qodercli", known: &["default"] },
@@ -44,7 +46,7 @@ pub fn resolve_command(cmd: &str) -> Result<Spec> {
         bail!("\"{cmd}\" was not found. Install it or set its path in Settings.")
     }
     let t = tools_home(); let mut dirs: Vec<String> = vec![js::join(&t.to_string_lossy(), "bin"), js::join(&t.to_string_lossy(), "ddgs\\Scripts")]; dirs.extend(env("PATH").split(';').map(String::from));
-    dirs.extend([js::join(&env("LOCALAPPDATA"), "agy\\bin"), js::join(&env("APPDATA"), "npm"), js::join(&env("USERPROFILE"), ".local\\bin")]);
+    dirs.extend(super::runtimes::usual_dirs().into_iter().map(|d| d.to_string_lossy().into_owned()));
     for d in dirs.iter().filter(|d| !d.is_empty()) { for ext in [".exe", ".cmd", ".bat", ".ps1"] { let full = js::join(d, &format!("{cmd}{ext}")); if !Path::new(&full).exists() { continue }
         return Ok(match ext { ".cmd" | ".bat" => Spec { file: std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into()), args: vec!["/d".into(), "/s".into(), "/c".into(), full], env: None }, ".ps1" => Spec { file: "powershell.exe".into(), args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"].iter().map(|x| x.to_string()).chain([full]).collect(), env: None }, _ => Spec { file: full, args: vec![], env: None } }) } }
     bail!("\"{cmd}\" was not found. Install it or set its path in Settings.")
@@ -73,7 +75,9 @@ impl Ctx {
     pub fn codex_cached_models(&self, dir: Option<&str>) -> Vec<Value> {
         let d = dir.map(PathBuf::from).or_else(|| self.var("CODEX_HOME").map(PathBuf::from)).unwrap_or_else(|| self.home.join(".codex")); let Some(j) = js::read_json(&d.join("models_cache.json")) else { return vec![] };
         let l = if j.is_array() { j.clone() } else { [&j["models"], &j["data"]].into_iter().find(|x| truthy(x)).cloned().unwrap_or(json!([])) }; let Some(l) = l.as_array() else { return vec![] };
-        dedupe(l.iter().map(|m| if m.is_string() { m.clone() } else { first(m, &["slug", "id", "name"]) }).filter(truthy).collect())
+        // Codex' own helpers (its reviewer, its reserve) are in the list too, marked as hidden. An older model it hides can still be used.
+        let inner = |m: &Value| m["visibility"] == "hide" && tier("codex", &lit(Some(&first(m, &["slug", "id", "name"])))).is_none();
+        dedupe(l.iter().filter(|m| !inner(m)).map(|m| if m.is_string() { m.clone() } else { first(m, &["slug", "id", "name"]) }).filter(truthy).collect())
     }
     /// Claude Code's own /model list, cached per account; the newest catalog of all accounts wins, main models first.
     pub fn claude_catalog_models(&self, dirs: Option<Vec<PathBuf>>) -> Vec<Value> {
@@ -130,21 +134,21 @@ impl Ctx {
         if let Some(st) = p.status { if id == "antigravity" { let tmp = std::env::temp_dir().join(format!("dispatch-agy-check-{}-{}.log", std::process::id(), js::now())); let mut a = vec!["--log-file".into(), tmp.to_string_lossy().into_owned()]; a.extend(own(st)); let mut r = run(&spec, &a, 12000, &o.env); r.log = fs::read_to_string(&tmp).ok(); let _ = fs::remove_file(&tmp); status = Some(r); } else { let mut a = o.args.clone().unwrap_or_default(); a.extend(own(st)); status = Some(run(&spec, &a, 12000, &o.env)); } }
         let none = Ran { ok: true, code: json!(0), out: String::new(), log: None }; let a = self.parse_auth(p, status.as_ref().unwrap_or(&none), o);
         let cache = self.read_cache(); let codex = if id == "codex" { self.codex_cached_models(o.account_dir.as_deref()) } else { vec![] };
-        let base = self.cached(&cache, id).unwrap_or_else(|| if !codex.is_empty() { codex.clone() } else { known(p) }); let catalog = if id == "claude" { self.claude_catalog_models(None) } else { vec![] };
-        let mut models = if !catalog.is_empty() { catalog } else { with_known(p, &if id == "claude" { self.claude_bundle_models(None).into_iter().chain(base).collect() } else { base }) };
+        let base = if !codex.is_empty() { codex.clone() } else { self.cached(&cache, id).unwrap_or_else(|| known(p)) }; let catalog = if id == "claude" { self.claude_catalog_models(None) } else { vec![] };
+        let mut models = if !catalog.is_empty() { catalog } else if !codex.is_empty() { codex } else { with_known(p, &if id == "claude" { self.claude_bundle_models(None).into_iter().chain(base).collect() } else { base }) };
         if a["auth"] == "signed-in" && p.models.is_some() { models = self.refresh_models(resolve, id, if id == "antigravity" { status.as_ref() } else { None }, o)?; }
         let mut out = json!({ "id": id, "name": p.name, "installed": true, "version": version, "path": spec.args.last().cloned().filter(|x| !x.is_empty()).unwrap_or(spec.file.clone()) }); for (k, v) in a.as_object().unwrap() { out[k] = v.clone(); }
-        out["models"] = models.into(); out["canLogout"] = (p.logout.is_some() || id == "antigravity").into(); Ok(out)
+        out["models"] = strongest_first(id, models).into(); out["canLogout"] = (p.logout.is_some() || id == "antigravity").into(); Ok(out)
     }
     pub fn refresh_models(&self, resolve: Resolve, id: &str, recorded: Option<&Ran>, o: &Opts) -> Result<Vec<Value>> {
         let p = find(id)?; let mut models = vec![]; if id == "codex" { models = self.codex_cached_models(o.account_dir.as_deref()); } if id == "claude" { let c = self.claude_catalog_models(None); models = if c.is_empty() { with_known(p, &self.claude_bundle_models(None)) } else { c }; }
         if models.is_empty() && let Some(m) = p.models { models = match recorded { Some(r) => parse_models(id, r), None => match resolve(p.bin) { Ok(s) => { let mut a = o.args.clone().unwrap_or_default(); a.extend(m.iter().map(|x| x.to_string())); parse_models(id, &run(&s, &a, 20000, &o.env)) } Err(_) => vec![] } }; }
-        if models.is_empty() { models = known(p); } let mut c = self.read_cache(); let mut e = c.get(id).and_then(Value::as_object).cloned().unwrap_or_default(); e.insert("models".into(), models.clone().into()); e.insert("updated".into(), js::iso(js::now()).into()); c.insert(id.into(), e.into()); self.write_cache(&c); Ok(models)
+        if models.is_empty() { models = known(p); } models = strongest_first(id, models); let mut c = self.read_cache(); let mut e = c.get(id).and_then(Value::as_object).cloned().unwrap_or_default(); e.insert("models".into(), models.clone().into()); e.insert("updated".into(), js::iso(js::now()).into()); c.insert(id.into(), e.into()); self.write_cache(&c); Ok(models)
     }
     pub fn all_models(&self) -> Value {
         let c = self.read_cache(); let mut out = Map::new();
-        for p in &ALL { let cached = self.cached(&c, p.id).unwrap_or_else(|| { let x = if p.id == "codex" { self.codex_cached_models(None) } else { vec![] }; if x.is_empty() { known(p) } else { x } }); let catalog = if p.id == "claude" { self.claude_catalog_models(None) } else { vec![] };
-            out.insert(p.id.into(), (if !catalog.is_empty() { catalog } else { with_known(p, &if p.id == "claude" { self.claude_bundle_models(None).into_iter().chain(cached).collect() } else { cached }) }).into()); }
+        for p in &ALL { let cached = self.cached(&c, p.id).unwrap_or_else(|| known(p)); let catalog = match p.id { "claude" => self.claude_catalog_models(None), "codex" => self.codex_cached_models(None), _ => vec![] };
+            out.insert(p.id.into(), strongest_first(p.id, if !catalog.is_empty() { catalog } else { with_known(p, &if p.id == "claude" { self.claude_bundle_models(None).into_iter().chain(cached).collect() } else { cached }) }).into()); }
         out.into()
     }
 }
@@ -153,6 +157,27 @@ impl Opts { pub fn from(v: &Value) -> Self { Self { env: v["env"].as_object().cl
 fn first(v: &Value, ks: &[&str]) -> Value { ks.iter().map(|k| &v[*k]).find(|x| truthy(x)).cloned().unwrap_or(Value::Null) }
 fn dedupe(l: Vec<Value>) -> Vec<Value> { let mut seen = HashSet::new(); l.into_iter().filter(|x| seen.insert(x.to_string())).collect() }
 fn known(p: &Provider) -> Vec<Value> { p.known.iter().map(|x| Value::from(*x)).collect() }
+/// How strong a model is within its provider, 0 first. The names are the makers' own ladders (platform.claude.com, developers.openai.com/codex/models,
+/// blog.google); which models there are always comes from the CLIs.
+fn tier(provider: &str, model: &str) -> Option<usize> {
+    let ladder: &[&str] = match provider { "claude" => &["fable", "mythos", "opus", "sonnet", "haiku"], "codex" => &["astra", "sol", "terra", "luna"], "antigravity" => &["fable", "opus", "neon", "sonnet", "helium", "hydrogen", "argon", "flash", "haiku", "gpt"], _ => &[] };
+    let m = model.to_lowercase(); let words: Vec<&str> = m.split('-').collect(); ladder.iter().position(|x| words.contains(x))
+}
+/// The strongest and newest on top: first the newest of every family, strongest family first; then the older ones, newest first. A model with
+/// one name per effort goes from much to little.
+pub fn strongest_first(provider: &str, models: Vec<Value>) -> Vec<Value> {
+    if !["claude", "codex", "antigravity"].contains(&provider) { return models }
+    struct Row { v: Value, tier: usize, ver: (u32, u32), level: usize }
+    let rows: Vec<Row> = models.into_iter().map(|v| { let id = lit(Some(&v)).to_lowercase();
+        // 5-6, 6.1 and 4 are versions; 20251001 is a date. Google left the number out with Helium: no number is the newest.
+        let n: Vec<u32> = id.split(['-', '.']).filter(|x| x.len() < 3).filter_map(|x| x.parse().ok()).collect(); let ver = match n[..] { [] => (u32::MAX, 0), [a] => (a, 0), [a, b, ..] => (a, b) };
+        let level = ["max", "xhigh", "high", "medium", "low", "minimal"].iter().position(|l| id.ends_with(&format!("-{l}"))).unwrap_or(0);
+        // A name nobody knows yet: Google's list holds only real models, so a new one is worth seeing; elsewhere it goes under the known ones.
+        Row { tier: tier(provider, &id).map_or(if provider == "antigravity" { 0 } else { 99 }, |t| t + 1), ver, level, v } }).collect();
+    let newest: HashMap<usize, (u32, u32)> = rows.iter().fold(HashMap::new(), |mut m, r| { let x = m.entry(r.tier).or_insert(r.ver); *x = (*x).max(r.ver); m });
+    let mut keyed: Vec<_> = rows.into_iter().map(|r| { let old = r.ver < newest[&r.tier]; ((r.v != "default", old, if old { (u32::MAX - r.ver.0, u32::MAX - r.ver.1) } else { (0, 0) }, r.tier, r.level), r.v) }).collect();
+    keyed.sort_by_key(|x| x.0); keyed.into_iter().map(|x| x.1).collect()
+}
 /// Models a CLI reported earlier stay, and the known ones are always added.
 pub fn with_known(p: &Provider, models: &[Value]) -> Vec<Value> { dedupe(p.known.iter().filter(|m| **m != "default" || models.is_empty()).map(|x| Value::from(*x)).chain(models.iter().cloned()).collect()) }
 /// Current-generation Claude model ids (5.x and newer), newest first; dated, -v1 and older ids go.
@@ -198,7 +223,10 @@ pub fn action_spec(resolve: Resolve, id: &str, kind: &str, o: &Opts) -> Result<S
     if kind == "logout" && id == "antigravity" { return Ok(shell(r#"if security delete-generic-password -s "gemini:antigravity" >/dev/null 2>&1; then echo "Signed out of Antigravity."; else echo "No saved Antigravity sign-in found."; fi"#, None)) }
     if kind == "repair" && id == "opencode" { return Ok(shell(r#"$base = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $env:USERPROFILE ".local\share" }; $target = Join-Path $base "opencode"; if (Test-Path -LiteralPath $target) { $backup = "$target.backup-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString("N"))"; Move-Item -LiteralPath $target -Destination $backup -ErrorAction Stop; Write-Host "Backed up OpenCode data to $backup" } else { Write-Host "OpenCode data directory not found" }"#, None)) }
     if kind == "logout" && id == "antigravity" { return Ok(shell(r#"cmdkey /delete:gemini:antigravity; if ($LASTEXITCODE -eq 0) { Write-Host "Signed out of Antigravity." } else { Write-Host "No saved Antigravity sign-in found." }"#, None)) }
-    let npm = |c: &str| p.pkg.filter(|_| re!(r"^npm\s+install\b").is_match(c)).map(allow_scripts);
+    let env_of = |c: &str| if c == CODEX { Some([("CODEX_NON_INTERACTIVE".to_string(), Value::from("1"))].into_iter().collect()) } else { p.pkg.filter(|_| re!(r"^npm\s+install\b").is_match(c)).map(allow_scripts) };
+    let line = |c: &str| { #[cfg(windows)] if c.starts_with("npm ") { return super::runtimes::npm_script(c) } c.to_string() };
+    // Whose Codex is it? Its own installer keeps it in a folder of its own; anything else came with npm.
+    let codex_own = id == "codex" && resolve(p.bin).is_ok_and(|s| { let f = s.args.last().filter(|x| !x.is_empty()).unwrap_or(&s.file).to_lowercase(); if cfg!(windows) { f.starts_with(&super::runtimes::codex_dir().to_string_lossy().to_lowercase()) } else { js::real(&f).is_some_and(|r| r.contains("packages/standalone")) } });
     if kind == "switch" {
         let bin = resolve(p.bin)?;
         let q = |s: &str| if cfg!(windows) { format!("'{}'", s.replace('\'', "''")) } else { format!("'{}'", s.replace('\'', "'\\''")) };
@@ -206,9 +234,22 @@ pub fn action_spec(resolve: Resolve, id: &str, kind: &str, o: &Opts) -> Result<S
         let out = if id == "antigravity" { if cfg!(windows) { "cmdkey /delete:gemini:antigravity | Out-Null".to_string() } else { "security delete-generic-password -s gemini:antigravity >/dev/null 2>&1".to_string() } } else { p.logout.map(call).unwrap_or_default() }; let login = if id == "antigravity" { call(&["login"]) } else { call(p.login) };
         return Ok(shell(&[out, login].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("; "), None))
     }
-    if kind == "install" { return Ok(shell(p.install, npm(p.install))) } if kind == "uninstall" { return Ok(shell(p.uninstall, None)) }
-    if kind == "update" { let c = p.update.unwrap_or(p.install); return Ok(shell(c, npm(c))) }
+    if kind == "install" { return Ok(shell(&line(p.install), env_of(p.install))) }
+    if kind == "uninstall" && codex_own { return Ok(shell(if cfg!(windows) { r#"$h = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }; $l = Join-Path $env:LOCALAPPDATA 'Programs\OpenAI\Codex\bin'; if (Test-Path -LiteralPath $l) { cmd.exe /c rmdir "$l" }; $s = Join-Path $h 'packages\standalone'; if (Test-Path -LiteralPath $s) { Remove-Item -LiteralPath $s -Recurse -Force -ErrorAction Stop }; Write-Host 'Codex removed.'"# } else { r#"l=$(command -v codex); rm -rf "${CODEX_HOME:-$HOME/.codex}/packages/standalone"; [ -n "$l" ] && rm -f "$l"; echo "Codex removed.""# }, None)) }
+    if kind == "uninstall" { return Ok(shell(&line(p.uninstall), None)) }
+    if kind == "update" { let c = if id == "codex" && !codex_own && resolve(p.bin).is_ok() { CODEX_NPM } else { p.update.unwrap_or(p.install) }; return Ok(shell(&line(c), env_of(c))) }
     let base = resolve(p.bin)?; let a: &[&str] = match kind { "login" => p.login, "logout" => p.logout.unwrap_or(&[]), _ => &[] };
     let acc = if let Some(a) = &o.args { a.clone() } else { o.account.as_ref().map(|x| accounts::args_for(id, x)).unwrap_or_default() };
     Ok(Spec { file: base.file, args: base.args.into_iter().chain(acc).chain(a.iter().map(|x| x.to_string())).collect(), env: None })
+}
+
+#[cfg(test)] mod order {
+    use super::*;
+    fn sorted(p: &str, l: &[&str]) -> Vec<String> { strongest_first(p, l.iter().map(|x| Value::from(*x)).collect()).iter().map(|x| lit(Some(x))).collect() }
+    #[test] fn the_strongest_and_newest_is_on_top() {
+        assert_eq!(sorted("claude", &["claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-haiku-4-5-20251001", "claude-opus-4-8"]), ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-opus-4-8", "claude-haiku-4-5-20251001"]);
+        assert_eq!(sorted("codex", &["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.1-terra", "gpt-6.3-astra", "gpt-6.2-sol", "default"]), ["default", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"]);
+        assert_eq!(sorted("antigravity", &["gemini-4-hydrogen-low", "gemini-helium-high", "gemini-helium-xhigh", "gemini-4-neon-high"]), ["gemini-4-neon-high", "gemini-helium-xhigh", "gemini-helium-high", "gemini-4-hydrogen-low"]);
+        assert_eq!(sorted("opencode", &["b/x", "a/y"]), ["b/x", "a/y"]);
+    }
 }

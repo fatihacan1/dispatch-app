@@ -73,5 +73,5 @@ pub fn watch(ws: &Path, key: &str, opts: &Value, send: impl Fn(Vec<Value>) + Sen
     });
 }
 pub fn unwatch(key: &str) { if let Some(s) = WATCHERS.lock().unwrap().remove(key) { s.store(true, Ordering::Relaxed); } }
-pub fn unwatch_all() { for (_, s) in WATCHERS.lock().unwrap().drain() { s.store(true, Ordering::Relaxed); } }
+
 pub fn watching(key: &str) -> bool { WATCHERS.lock().unwrap().contains_key(key) }

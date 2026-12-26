@@ -40,7 +40,7 @@ pub struct Agent {
     pub turn: bool, pub turn_known: bool, pub had_turn: bool, pub told_you: bool, pub turn_at: i64, pub turn_end_at: i64, pub last_text: String, pub tools_open: i64, pub stall_nudged: bool, pub owes: Option<(String, i64)>, pub compacting: bool,
     pub event_at: i64, pub delivered_at: i64, pub last_from: String, pub unread: String, pub saw_output: bool, pub nudged_at: i64, pub limit_told: bool, pub approve_told_at: i64, pub signin_told: bool, pub gone_at: i64,
     pub tg_approval: Option<TgApproval>, pub tg_sig: String, pub tg_sig_at: i64, pub seen_keys: VecDeque<String>, pub progress_at: i64, pub stall_told_at: i64, pub held_end: Option<(Value, i64)>, pub nudges: i64, pub start_told: bool,
-    pub context: Option<Value>, pub status_at: Option<f64>, pub account_asked_at: i64, pub copy_chosen_at: i64, pub settling: String, pub copy_looks: u8, pub pending_switches: Option<Map<String, Value>>, pub switch_timer: Option<TimerId>, pub ended: bool,
+    pub context: Option<Value>, pub status_at: Option<f64>, pub account_asked_at: i64, pub copy_chosen_at: i64, pub settling: String, pub copy_looks: u8, pub pending_switches: Option<Map<String, Value>>, pub may_bypass: bool, /* a mode the keys did not reach: it takes a restart, so the work goes on until its end */ pub mode_waits: bool, pub switch_timer: Option<TimerId>, pub ended: bool,
 }
 impl Agent {
     pub fn kill(&mut self) { self.terminal.kill(); if let Some(w) = self.watch.as_mut() { w.stop(); } }
@@ -91,7 +91,6 @@ impl Engine {
     pub fn agent_mut(&mut self, name: &str) -> Option<&mut Agent> { self.processes.get_mut(name) }
     /// The agent of this name is still the one a job was made for.
     pub fn same(&self, name: &str, serial: u64) -> bool { self.processes.get(name).is_some_and(|a| a.serial == serial) }
-    fn serial_of(&self, name: &str) -> u64 { self.processes.get(name).map_or(0, |a| a.serial) }
     pub fn diagram_help(&self) -> String {
         let skill = self.global_dir().join("skills").join("skills").join("diagram-design").join("SKILL.md"); let has = skill.exists();
         format!("Diagrams: draw one when a picture teaches more than a few sentences would: how parts connect, a flow or sequence, states, and after research a small chart of the numbers that decide (only real, sourced ones). Many replies need none; never draw one for lists, short answers or status reports, and at most one per reply. Draw it for the chat, small: a self-contained .html with one inline SVG, viewBox about 440 wide and 160-360 high, 3-6 nodes, more than three steps go down and not across, words at least 14 high (it is read on a phone too), short labels, no title, eyebrow, subtitle or legend (your message says what it shows), no dashed or dotted lines, no background rect (the chat puts it on the message background; fill nodes with var(--color-paper), ink var(--color-ink), one accent). Save it in your outputs folder and show it on its own line as ![short title](<full path>.html). Only a genuinely big diagram (a whole system) may be drawn full size; the chat then shows it small with an \"Open full size\" link.{}",
@@ -235,13 +234,18 @@ impl Engine {
                 _ => {}
             }
         }
-        if provider == "claude" && !args.iter().any(|a| a == "--dangerously-skip-permissions" || a == "--allow-dangerously-skip-permissions") { args.push("--allow-dangerously-skip-permissions".into()); }
+        // Bypass stays one of the modes Shift+Tab reaches, but only for who has said yes to it: with this flag Claude opens on a new computer
+        // with a warning whose first answer is "No, exit". Without the flag a change to bypass restarts Claude in the same conversation.
+        let may_bypass = provider == "claude" && (permission == "bypassPermissions" || args.iter().any(|a| a == "--dangerously-skip-permissions") || self.bypass_accepted(account_dir.as_deref()));
+        if may_bypass && !args.iter().any(|a| a == "--dangerously-skip-permissions" || a == "--allow-dangerously-skip-permissions") { args.push("--allow-dangerously-skip-permissions".into()); }
         if provider == "claude" && !self.demo { let sk = self.skills(); if name == "boss" || js::truthy(&sk.settings().get("claudeAgents").cloned().unwrap_or_default()) { for d in sk.plugin_dirs().unwrap_or_default() { args.extend(["--plugin-dir".into(), d]); } } }
         if provider == "claude" && !self.demo {
             let own = self.own_status_line(account_dir.as_deref()); let file = dot.join(if own { "claude-hooks.json" } else { "claude-statusline.json" }); let _ = fs::create_dir_all(&dot);
             // Started directly, not through a shell: a hook whose shell fails would block the question.
             let mut set = json!({ "hooks": { "PreToolUse": [{ "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": self.bin().to_string_lossy(), "args": ["asks"], "timeout": 5 }] }] } });
             if !own { set["statusLine"] = json!({ "type": "command", "command": "dispatch statusline", "padding": 0 }); }
+            // Chosen in Dispatch, in red: the warning about it would only hold the agent up at its start.
+            if permission == "bypassPermissions" || args.iter().any(|a| a == "--dangerously-skip-permissions") { set["skipDangerousModePermissionPrompt"] = true.into(); }
             if fs::write(&file, set.to_string()).is_ok() { if !own { let _ = fs::remove_file(self.status_path(name)); } let _ = fs::remove_file(self.ask_path(name)); args.extend(["--settings".into(), file.to_string_lossy().into_owned()]); }
         }
         if provider == "claude" {
@@ -282,7 +286,7 @@ impl Engine {
             prompt_buffer: String::new(), menu: None, question: None, asked_id: String::new(), answering: false, submitting: false, in_flight: None, ready: false, setup: None, typed_at: 0, codex_state_known: false, server_check: false, server_up_at: 0, server_told: String::new(), screen_state: String::new(), screen_at: 0,
             saw_box: false, box_gone_at: 0, busy_at: 0, spin_at: 0, starting: false, turn: false, turn_known: false, had_turn: false, told_you: false, turn_at: 0, turn_end_at: 0, last_text: String::new(), tools_open: 0, stall_nudged: false, owes: None, compacting: false, event_at: 0, delivered_at: 0,
             last_from: String::new(), unread: String::new(), saw_output: false, nudged_at: 0, limit_told: false, approve_told_at: 0, signin_told: false, gone_at: 0, tg_approval: None, tg_sig: String::new(), tg_sig_at: 0, seen_keys: VecDeque::new(), progress_at: 0, stall_told_at: 0, held_end: None, nudges: 0,
-            start_told: false, context: None, status_at: None, account_asked_at: 0, copy_chosen_at: 0, settling: String::new(), copy_looks: 0, pending_switches: None, switch_timer: None, ended: false };
+            start_told: false, context: None, status_at: None, account_asked_at: 0, copy_chosen_at: 0, settling: String::new(), copy_looks: 0, pending_switches: None, switch_timer: None, may_bypass, mode_waits: false, ended: false };
         self.processes.insert(name, agent);
         if provider == "antigravity" && !self.demo { if let Some(a) = self.agent_mut(name) { a.starting = true; } self.notify("starting", json!({ "name": name, "on": true })); }
         // The transcript: live thinking, tool steps and the reply itself.
@@ -317,6 +321,11 @@ impl Engine {
         std::thread::spawn(move || { let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(0) as i64; let _ = a.join(); let _ = b.join(); say(Err(code)); });
         Ok(Terminal::Demo(stdin, pid))
     }
+    /// Claude's warning about bypass was answered with yes on this computer, by this account.
+    fn bypass_accepted(&self, account_dir: Option<&str>) -> bool {
+        let base = account_dir.map(PathBuf::from).or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)).unwrap_or_else(|| self.user_home().join(".claude"));
+        js::read_json(&base.join("settings.json")).is_some_and(|v| v["skipDangerousModePermissionPrompt"] == json!(true))
+    }
     fn own_status_line(&self, account_dir: Option<&str>) -> bool {
         let base = account_dir.map(PathBuf::from).or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)).unwrap_or_else(|| self.user_home().join(".claude"));
         [base.join("settings.json"), Path::new(&self.workspace).join(".claude").join("settings.json"), Path::new(&self.workspace).join(".claude").join("settings.local.json")].iter().any(|f| js::read_json(f).is_some_and(|v| js::truthy(&v["statusLine"])))
@@ -328,7 +337,8 @@ impl Engine {
         let Some(a) = self.processes.get(name) else { return };
         let ms = match a.engine.as_str() { "antigravity" => 1000, "codex" | "claude" => 700, _ => 900 };
         let mut w = activity::Watch::new(&a.engine, &self.workspace, session, name, a.account_dir.as_deref(), true);
-        let first = w.tick();
+        // What the conversation ran with before this start is old: the agent was just started with the mode the user chose.
+        let mut first = w.tick(); for x in &mut first { if let activity::Seen::Live(l) = x && let Some(m) = l.as_object_mut() { m.shift_remove("permission"); } }
         if let Some(a) = self.agent_mut(name) { if let Some(old) = a.watch.as_mut() { old.stop(); } a.watch = Some(w); }
         let n = name.to_string(); let old = self.agent(name).and_then(|a| a.watch_timer); self.clear(old);
         let id = self.every(ms, move |e| e.poll_activity(&n, serial)); if let Some(a) = self.agent_mut(name) { a.watch_timer = Some(id); }

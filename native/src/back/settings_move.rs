@@ -337,7 +337,7 @@ pub fn repo_tools_state(g: &Path, tools: &Value) -> Vec<Value> {
     let have: HashMap<String, Value> = read_json(&g.join("custom-tools.json")).and_then(|v| v.as_array().cloned()).unwrap_or_default().into_iter().filter(|x| js::truthy(&x["id"])).map(|x| (s(&x["id"]), x)).collect();
     clean_tools(tools).into_iter().map(|t| { let cmd = s(&t["command"]); let status = if !cmd.is_empty() && portable_command(&cmd).is_none() { "manual" } else if have.get(&s(&t["id"])).is_some_and(|h| js::truthy(&h["cwd"]) && is_dir(Path::new(&s(&h["cwd"])))) { "added" } else { "waiting" }; json!({ "id": t["id"], "name": t["name"], "command": t["command"], "repo": t["repo"], "status": status }) }).collect()
 }
-pub fn repo_list(p: &Pkg) -> Vec<Value> { p.json("repos.json").map(|v| repos::clean(&v["repos"])).unwrap_or_default() }
+
 
 #[cfg(test)]
 mod tests {

@@ -552,7 +552,7 @@ fn new_agy_db(cwd: &str, since: i64, name: &str, account_dir: Option<&str>, memo
 // ── OpenCode (also every custom / local AI): one SQLite database for all sessions, ~/.local/share/opencode/opencode.db.
 pub fn opencode_db() -> PathBuf { std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| js::home().join(".local").join("share")).join("opencode").join("opencode.db") }
 fn same_path(p: &str) -> String { p.replace('\\', "/").trim_end_matches('/').to_lowercase() }
-pub fn opencode_has(session: &str) -> bool { open_db(&opencode_db()).ok().is_some_and(|db| db.query_row("select 1 from session where id = ?", [session], |_| Ok(())).is_ok()) }
+
 /// One assistant message with its parts → steps not seen yet, and how the turn stands.
 pub fn parse_opencode(data: &Value, parts: &[(String, Value)], seen: &mut HashSet<String>) -> Value {
     let mut out = Map::new(); let mut steps = vec![]; let mut results: Option<Vec<Value>> = None;

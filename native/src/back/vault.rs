@@ -9,9 +9,8 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use std::{collections::{HashMap, HashSet}, fs, io::ErrorKind, path::{Path, PathBuf}, sync::{Arc, LazyLock, Mutex, atomic::{AtomicU32, Ordering}}, time::{Duration, Instant, SystemTime}};
+use std::{collections::{HashMap, HashSet}, fs, io::ErrorKind, path::{Path, PathBuf}, sync::{Arc, LazyLock, Mutex, atomic::{AtomicU32, Ordering}}, time::{Duration, Instant}};
 
-pub const COMPANION_FILES: [&str; 6] = ["Core.md", "Kurallar.md", "Kurallar-Detay.md", "Threads.md", "Last-Session.md", "Journal.md"];
 pub const PROJECT_FILES: [&str; 6] = ["Core.md", "Kurallar.md", "Kararlar.md", "Olgular.md", "Threads.md", "Last-Session.md"];
 const RETIRED: [&str; 12] = ["archived", "retired", "superseded", "deprecated", "obsolete", "replaced", "arsiv", "arşiv", "eski", "emekli", "gecersiz", "geçersiz"];
 macro_rules! re { ($p:expr) => {{ static R: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap()); &*R }}; }
@@ -76,7 +75,7 @@ pub fn sections(t: &str, title: &str) -> Vec<Section> {
 
 // ── Files and their bounds ──
 fn beside(f: &Path) -> PathBuf { f.with_file_name(format!(".{}.{}.tmp", f.file_name().unwrap_or_default().to_string_lossy(), js::hex(6))) }
-pub fn atomic_write(f: &Path, t: &str) -> Result<()> { if let Some(d) = f.parent() { fs::create_dir_all(d)?; } let tmp = beside(f); let r = fs::write(&tmp, t).and_then(|_| fs::rename(&tmp, f)); if r.is_err() { let _ = fs::remove_file(&tmp); } Ok(r?) }
+pub fn atomic_write(f: &Path, t: &str) -> Result<()> { if let Some(d) = f.parent() { fs::create_dir_all(d)?; } let tmp = beside(f); let r = fs::write(&tmp, t).and_then(|_| super::js::put_in_place(&tmp, f)); if r.is_err() { let _ = fs::remove_file(&tmp); } Ok(r?) }
 /// Fails with AlreadyExists instead of replacing a file: a hard link of the finished one, or a plain exclusive write where links are not possible.
 pub fn create_exclusive(f: &Path, t: &str) -> std::io::Result<()> {
     if let Some(d) = f.parent() { fs::create_dir_all(d)?; } let tmp = beside(f); fs::write(&tmp, t)?; let r = match fs::hard_link(&tmp, f) { Err(e) if e.kind() != ErrorKind::AlreadyExists => fs::OpenOptions::new().write(true).create_new(true).open(f).and_then(|mut x| std::io::Write::write_all(&mut x, t.as_bytes())), r => r }; let _ = fs::remove_file(&tmp); r
@@ -403,5 +402,3 @@ impl Memory for Notes {
     fn load(&self) -> Result<Data> { Ok(self.load_all()?.0) }
     fn change(&self, f: &mut dyn FnMut(&mut Data) -> Result<Value>) -> Result<Value> { self.vault.locked(|| { let (mut d, was) = self.load_all()?; let r = f(&mut d)?; self.save(&d, &was)?; Ok(r) }) }
 }
-/// Whether a file was changed within the last while, for whoever waits for a note to settle.
-pub fn changed_within(f: &Path, d: Duration) -> bool { fs::metadata(f).and_then(|m| m.modified()).is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|x| x < d)) }

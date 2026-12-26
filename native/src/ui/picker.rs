@@ -49,6 +49,12 @@ pub struct Hint(SharedString);
 /// A small note under the mouse.
 pub fn hint(text: impl Into<SharedString>, cx: &mut App) -> AnyView { let text = text.into(); cx.new(|_| Hint(text)).into() }
 impl Render for Hint { fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement { let th = t(cx); motion::rise(div().max_w(px(280.)).px(px(10.)).py(px(8.)).rounded(px(8.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().text_color(th.text_2).text_size(px(12.)).line_height(relative(1.45)).child(self.0.clone()), "hint-in", 4., 0, cx) } }
+/// The model to begin with, out of a list that has the strongest on top: the one meant for everyday work, not the dearest.
+pub fn usual(provider: &str, models: &[String]) -> Option<String> {
+    let has = |w: &str| models.iter().find(|m| m.split('-').any(|x| x == w)); match provider { "claude" => has("opus"), "codex" => has("sol").or_else(|| has("terra")), "antigravity" => has("high"), _ => None }.or(models.first()).cloned()
+}
+/// How wide a panel must be for these buttons to stand in one line; it wraps only when the window has no room for that.
+pub fn line_of(names: impl IntoIterator<Item = SharedString>, window: &Window, cx: &App) -> f32 { names.into_iter().map(|n| super::dials::wide(&n, window, cx) + 23.).sum::<f32>() + 4. }
 pub fn strings(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() }
 
 impl Picker {
@@ -84,7 +90,7 @@ impl Picker {
         self.put(Choice { effort: keep(old.effort, &levels), permission: if same { keep(old.permission, &access) } else { String::new() }, speed: if p == "codex" { old.speed } else { String::new() }, provider: p, model }, cx);
     }
     fn modes(&self, id: &'static str, items: Vec<(String, String)>, now: &str, set: impl Fn(&mut Choice, String) + Clone + 'static, cx: &mut Context<Self>) -> Div {
-        row().gap(px(2.)).children(items.into_iter().enumerate().map(|(i, (v, name))| { let on = v == now; let set = set.clone();
+        row().flex_1().min_w_0().flex_wrap().gap(px(2.)).children(items.into_iter().enumerate().map(|(i, (v, name))| { let on = v == now; let set = set.clone();
             glow::choice((id, i), name.into(), glow::of(id, &v), on, 24.).on_click(cx.listener(move |s, _, _, cx| { let mut c = s.value.clone(); set(&mut c, v.clone()); s.put(c, cx); })) }))
     }
     fn foot(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -101,7 +107,13 @@ impl Picker {
         if v.provider == "codex" { let items = [("", "Normal"), ("on", "Fast"), ("ultra", "Ultra")].map(|(a, b)| (a.to_string(), b.to_string())).to_vec(); out = out.child(row().child(label("Speed", cx)).child(self.modes("speed", items, &v.speed, |c, v| c.speed = v, cx))); }
         Some(out.into_any_element())
     }
-    fn panel(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Wide enough for the access modes of the chosen provider side by side.
+    fn width(&self, window: &Window, cx: &App) -> f32 {
+        let v = &self.value; let l = self.list("permissions", &v.provider, cx); if l.is_empty() { return 480. }
+        let names = std::iter::once(String::new()).chain(l.into_iter().filter(|x| v.provider != "codex" || matches!(x.as_str(), "read-only" | "bypass") || *x == v.permission)).map(|x| SharedString::from(access_name(&v.provider, &x)));
+        (line_of(names, window, cx) + 64. + 36. + 10.).clamp(480., 680.)
+    }
+    fn panel(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let hover = th.hover; let hi = th.text; let q = self.query.read(cx).value().trim().to_lowercase(); let all = self.models(&self.browse, cx); let tpl = self.store.read(cx).templates.clone(); let added = self.browse.starts_with("local:"); let many = all.len() > 1; let list: Vec<_> = all.into_iter().filter(|m| q.is_empty() || m.to_lowercase().contains(&q)).collect(); let dx = if self.from_below { 14. } else { -14. };
         let left = col().id("mp-providers").w(px(190.)).flex_none().h_full().p(px(8.)).gap(px(2.)).border_r_1().border_color(th.line).overflow_y_scroll().children(self.providers(cx).into_iter().enumerate().map(|(i, (p, n))| { let on = self.same(&self.browse, &p, cx); let health = self.health.get(&p).cloned();
             row().id(("mp-p", i)).control(n.clone()).min_h(px(42.)).flex_none().px(px(10.)).gap(px(10.)).rounded(px(12.)).cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(if on { th.text } else { th.text_2 }).when(on, |d| d.bg(th.selected)).when(!on, |d| d.soft(hover).hover(move |s| s.text_color(hi))).child(provider(&p, 22.)).child(col().min_w_0().child(div().truncate().child(n)).children(health.map(|h| div().text_size(px(11.)).font_weight(FontWeight::NORMAL).text_color(th.text_3).child(h)))).on_click(cx.listener(move |s, _, w, cx| s.look(&p, w, cx))) }));
@@ -115,13 +127,13 @@ impl Picker {
             let pills = row().flex_wrap().gap(px(6.)).children(self.providers(cx).into_iter().enumerate().map(|(i, (p, n))| { let on = self.same(&self.browse, &p, cx); row().id(("mp-pill", i)).control(n.clone()).h(px(30.)).pl(px(7.)).pr(px(11.)).gap(px(7.)).rounded_full().cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).bg(if on { th.text } else { th.raised }).text_color(if on { th.bg } else { th.text_2 }).when(!on, |d| d.soft(hover).hover(move |s| s.text_color(hi))).child(provider(&p, 18.)).child(n).on_click(cx.listener(move |s, _, w, cx| s.look(&p, w, cx))) }));
             return col().w_full().gap(px(10.)).child(pills).child(div().flex().h(px(230.)).min_h_0().child(right)).children(self.foot(cx)).into_any_element()
         }
-        col().id("mp").w(px(480.)).rounded(px(18.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().overflow_hidden().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, _, cx| { if !s.rail.get().contains(&e.position) { s.open = false; cx.notify(); } }))
+        col().id("mp").w(px(self.width(window, cx))).rounded(px(18.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().overflow_hidden().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, _, cx| { if !s.rail.get().contains(&e.position) { s.open = false; cx.notify(); } }))
             .child(div().flex().h(px(300.)).min_h_0().child(left).child(right)).children(self.foot(cx)).into_any_element()
     }
 }
 impl Render for Picker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.flat { return div().w_full().child(self.panel(cx)) }
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.flat { return div().w_full().child(self.panel(window, cx)) }
         let th = t(cx); let v = self.value.clone(); let line = th.text_3; let open = self.open;
         let tag = |x: String, warn: bool| row().h(px(22.)).px(px(9.)).flex_none().rounded_full().bg(if warn { th.waiting } else { th.raised }).text_color(if warn { rgb(0x1a1205).into() } else { th.text_2 }).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child(x);
         let chev = icon("chevron-down", 14., th.text_3).with_spring(("mp-chev", 0usize), SpringAnimation::new(motion::spring(cx)).to(if open { 180f32 } else { 0f32 }), |e, v| e.with_transformation(Transformation::rotate(radians(v.to_radians()))));
@@ -129,7 +141,7 @@ impl Render for Picker {
             .child(col().flex_1().min_w_0().child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(self.name(&v.provider, cx))).child(row().min_w_0().child(mono(if v.model.is_empty() { "default".into() } else { v.model.clone() }, 11., cx).min_w_0().text_color(th.text_3).truncate()).children(small_window(&self.store.read(cx).templates, &v.provider, &v.model, "mp-ctx-now"))))
             .when(v.speed == "on" || v.speed == "ultra", |d| d.child(tag(if v.speed == "on" { "Fast".into() } else { "Ultrafast".into() }, false))).when(!v.permission.is_empty(), |d| d.child(tag(access_name(&v.provider, &v.permission), risky(&v.permission)))).when(!v.effort.is_empty(), |d| d.child(tag(effort_name(&v.effort).into(), false))).child(chev)
             .on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
-        div().relative().w_full().child(trigger).when(open, |d| d.child(div().absolute().top(px(54.)).left_0().child(deferred(anchored().snap_to_window_with_margin(px(12.)).child(motion::rise(div().child(self.panel(cx)), "mp-open", -6., 0, cx))).with_priority(2))))
+        div().relative().w_full().child(trigger).when(open, |d| d.child(div().absolute().top(px(54.)).left_0().child(deferred(anchored().snap_to_window_with_margin(px(12.)).child(motion::rise(div().child(self.panel(window, cx)), "mp-open", -6., 0, cx))).with_priority(2))))
     }
 }
 
@@ -139,5 +151,6 @@ mod tests {
     #[::core::prelude::v1::test] fn levels_come_from_the_selected_model() { let t = serde_json::json!({"effortsByModel":{"claude":{"claude-haiku-5-5":["low","high"],"claude-sonnet-5-5":["high","xhigh","max"]},"codex":{"gpt-5.6-terra":["low","medium","high","xhigh","max","ultra"]}}}); assert_eq!(efforts_for("claude","claude-haiku-5-5",&t),["low","high"]); assert_eq!(efforts_for("claude","claude-sonnet-5-5",&t).len(),3); assert_eq!(efforts_for("codex","gpt-5.6-terra",&t).len(),6); assert!(efforts_for("antigravity","gemini-high",&t).is_empty()); }
     #[::core::prelude::v1::test] fn small_windows_are_marked() { assert!(window_warning(16 * 1024, true).is_some_and(|w| w.0 && w.1.contains("16K"))); assert!(window_warning(200_000, false).is_some_and(|w| !w.0)); assert!(window_warning(1 << 20, false).is_none()); assert!(window_warning(0, false).is_none()); }
     #[::core::prelude::v1::test] fn one_row_per_added_provider() { let v = serde_json::json!({ "localProviders": [{ "id": "local:a", "name": "Evren · a", "group": "Evren", "model": "a" }, { "id": "local:b", "name": "Evren · b", "model": "b" }] }); assert!(own_models(&v).iter().all(|p| p.1 == "Evren")); }
+    #[::core::prelude::v1::test] fn the_dearest_model_is_not_the_first_choice() { let l = |x: &[&str]| x.iter().map(|m| m.to_string()).collect::<Vec<_>>(); assert_eq!(usual("claude", &l(&["claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5"])).unwrap(), "claude-opus-5-6"); assert_eq!(usual("antigravity", &l(&["gemini-helium-xhigh", "gemini-helium-high"])).unwrap(), "gemini-helium-high"); assert_eq!(usual("codex", &l(&["gpt-6-luna"])).unwrap(), "gpt-6-luna"); assert_eq!(usual("qoder", &[]), None); }
     #[::core::prelude::v1::test] fn modes_use_each_cli_s_words() { assert_eq!(access_name("antigravity", "bypass"), "YOLO"); assert_eq!(access_name("codex", ""), "Auto"); assert_eq!(access_name("claude", "bypassPermissions"), "Bypass"); }
 }

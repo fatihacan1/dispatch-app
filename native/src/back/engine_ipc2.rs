@@ -21,7 +21,6 @@ pub struct Shell { pub terminal: Arc<pty::Term>, pub output: String, pub cwd: St
 fn live_usage() -> &'static usage::Usage { USAGE.get_or_init(|| { let u = usage::Usage::new("https://api.anthropic.com/api/oauth/usage"); u.set_cache_file(Some(&js::dispatch_home().join("usage.json"))); u }) }
 impl Engine {
     pub fn seal(&self) -> Arc<Seal> { Arc::new(Seal::new(&self.global_dir())) }
-    pub fn local_vault(&self) { let a = self.seal(); let b = a.clone(); self.local.set_vault(local_ai::Vault { seal: Box::new(move |t| a.seal(t)), open: Box::new(move |t| b.open(t)) }); }
     pub fn ui_file(&self) -> std::path::PathBuf { self.global_dir().join("ui.json") }
     pub fn usage_tracking(&self) -> bool { self.ui().get("usageTracking") == Some(&json!(true)) }
     pub fn provider_opts(&self, id: &str, account: Option<Value>) -> providers::Opts {
@@ -260,7 +259,7 @@ impl Engine {
         let me = self.me.clone(); let n = name.to_string(); let exit = Arc::new(Mutex::new(Some(on_exit))); let writer: Arc<Mutex<Option<Arc<pty::Term>>>> = Default::default(); let w2 = writer.clone();
         let t = pty::spawn(&pty::Start { file: file.into(), args, line: None, cwd: cwd.into(), env, without: vec![], cols: 100, rows: 24 }, move |x| match x {
             pty::Said::Text(d) => { if let Some(a) = answer.as_mut() && let servers::Say::Type(k) = a.hear(&d) && let Some(t) = w2.lock().unwrap().as_ref() { t.write(&k); } let n = n.clone(); me.post(move |e| { let limit = if e.shells.get(&n).is_some_and(|x| x.listed) { (600000, 400000) } else { (300000, 200000) }; if let Some(x) = e.shells.get_mut(&n) { x.output.push_str(&d); if js::len(&x.output) > limit.0 { x.output = js::last(&x.output, limit.1).to_string(); } } e.terminal_out(&n, &d); }) }
-            pty::Said::Exit(c) => { let n = n.clone(); let f = exit.lock().unwrap().take(); me.post(move |e| { if let Some(x) = e.shells.get_mut(&n) { x.exited = true; } if let Some(f) = f { f(e, c) } }) }
+            pty::Said::Exit(c) => { super::runtimes::refresh_path(); /* it may have installed something */ let n = n.clone(); let f = exit.lock().unwrap().take(); me.post(move |e| { if let Some(x) = e.shells.get_mut(&n) { x.exited = true; } if let Some(f) = f { f(e, c) } }) }
         })?;
         *writer.lock().unwrap() = Some(t.clone());
         self.shells.insert(name, Shell { terminal: t, output: String::new(), cwd: cwd.into(), title: title.into(), exited: false, server, listed });

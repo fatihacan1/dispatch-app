@@ -2,7 +2,7 @@
 //! running while another tab is in front. Everything an engine owns lives on one thread of its own, like the old core's event loop: calls,
 //! terminal output, file changes and timers all arrive there as jobs, one after the other, so no state is ever shared between threads.
 use super::{js, small::parse_message, tasks};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use serde_json::{Map, Value, json};
 use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::{Arc, mpsc}, time::{Duration, Instant}};
 
@@ -431,7 +431,7 @@ impl Engine {
         if !file.ends_with(".json") || !self.added.insert(file.to_lowercase()) { return }
         self.inbox_file(&file);
     }
-    pub fn file_gone(&mut self, file: &str) { let _ = fs::remove_file(file); }
+
 
     // ── Odds and ends the old engine kept in small helpers ──
     /// Files the user sent: named in a message of theirs.

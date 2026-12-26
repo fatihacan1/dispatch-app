@@ -10,6 +10,9 @@ fn arg(a: &Value, i: usize) -> Value { a.get(i).cloned().unwrap_or(Value::Null) 
 fn write_pretty(f: &Path, v: &Value) -> Result<()> { if let Some(d) = f.parent() { fs::create_dir_all(d)?; } fs::write(f, serde_json::to_string_pretty(v)?)?; Ok(()) }
 fn listed(all: &Value, p: &str, v: &str) -> bool { all[p].as_array().is_some_and(|l| l.iter().any(|x| x == v)) }
 const LIVE_SLASH: [&str; 1] = ["claude"];
+/// Nothing runs and nothing is asked. Claude tells itself when a turn begins and ends; its screen ends with a footer, never with the prompt.
+fn rests(x: &super::engine_agent::Agent, provider: &str) -> bool { !x.submitting && x.in_flight.is_none() && x.ready && !x.answering && !x.blocked && if provider == "claude" { !x.turn } else { x.at_prompt } }
+fn wants_bypass(permission: &str) -> bool { matches!(permission, "bypass" | "bypassPermissions") }
 fn live_permission(provider: &str, permission: &str) -> bool { !permission.is_empty() && (provider == "claude" || (provider == "antigravity" && permission != "bypass")) }
 
 impl Engine {
@@ -334,7 +337,7 @@ impl Engine {
         let Some(x) = self.agent(name) else { return reply(Ok(json!({ "mode": "saved" }))) }; if stopped { return reply(Ok(json!({ "mode": "saved" }))) }
         let provider = s(&self.saved(name).unwrap()["template"]["provider"]); let serial = x.serial;
         let menu = self.own_menu(name); let can_slash = !menu && x.ready && !x.submitting && !x.answering && !x.blocked; let timer = x.switch_timer.is_some();
-        let idle = !x.submitting && x.in_flight.is_none() && x.ready && x.at_prompt && !x.answering && !x.blocked;
+        let idle = rests(x, &provider);
         if field == "model" || field == "effort" {
             if LIVE_SLASH.contains(&provider.as_str()) {
                 if can_slash && !timer { self.apply_slash(name, field, value); return reply(Ok(json!({ "mode": "applied" }))) }
@@ -343,12 +346,17 @@ impl Engine {
             return reply(self.switch_restart(name))
         }
         if live_permission(&provider, value) {
+            self.agent_mut(name).unwrap().mode_waits = false; let x = self.agent(name).unwrap();
+            // A Claude started without bypass cannot reach it with Shift+Tab. It restarts, once it is idle.
+            if provider == "claude" && wants_bypass(value) && !x.may_bypass { if idle && !timer { return reply(self.switch_restart(name)) } self.queue_switch(name, "permission", value); return reply(Ok(json!({ "mode": "queued" }))) }
             let agy_ready = provider != "antigravity" || ["idle", "busy"].contains(&x.screen_state.as_str());
-            if idle && agy_ready && !timer {
-                let (n, v) = (name.to_string(), value.to_string());
+            // Claude takes Shift+Tab also while it works.
+            if (idle || (provider == "claude" && can_slash)) && agy_ready && !timer {
+                let (n, v, p) = (name.to_string(), value.to_string(), provider.clone());
                 return self.live_mode(name, &provider, value, Box::new(move |e: &mut Engine, ok| {
                     if ok { e.notify("agent-setting-applied", json!({ "name": n, "field": "permission", "value": v })); return reply(Ok(json!({ "mode": "applied" }))) }
                     if !e.same(&n, serial) { return reply(Ok(json!({ "mode": "saved" }))) }
+                    if !e.agent(&n).is_some_and(|x| rests(x, &p)) { e.agent_mut(&n).unwrap().mode_waits = true; e.queue_switch(&n, "permission", &v); return reply(Ok(json!({ "mode": "queued" }))) }
                     reply(e.switch_restart(&n))
                 }))
             }
@@ -396,18 +404,21 @@ impl Engine {
             let x = e.agent(&n).unwrap(); let Some(pending) = x.pending_switches.clone() else { e.clear_switches(&n); return };
             let provider = s(&e.saved(&n).unwrap()["template"]["provider"]);
             let slash_now = LIVE_SLASH.contains(&provider.as_str()) && x.ready && !x.submitting && !x.answering && !x.blocked;
-            let idle = !x.submitting && x.in_flight.is_none() && x.ready && x.at_prompt && !x.answering && !x.blocked;
-            if !idle && !(slash_now && (pending.contains_key("model") || pending.contains_key("effort"))) { return }
-            let Some(field) = ["model", "effort", "permission"].into_iter().find(|f| pending.contains_key(*f)) else { e.clear_switches(&n); return };
+            let idle = rests(x, &provider);
+            let mode_now = slash_now && !x.mode_waits && pending.get("permission").is_some_and(|v| x.may_bypass || !wants_bypass(&s(v)));
+            if !idle && !mode_now && !(slash_now && (pending.contains_key("model") || pending.contains_key("effort"))) { return }
+            let Some(field) = ["model", "effort", "permission"].into_iter().find(|f| pending.contains_key(*f) && (*f != "permission" || idle || mode_now)) else { e.clear_switches(&n); return };
             let value = s(&pending[field]);
             let left = { let x = e.agent_mut(&n).unwrap(); let p = x.pending_switches.as_mut().unwrap(); p.shift_remove(field); p.is_empty() };
             if left { e.clear_switches(&n); }
             if field != "permission" { e.apply_slash(&n, field, &value); return }
             draining.store(true, SeqCst); let d = draining.clone(); let n2 = n.clone();
-            let v2 = value.clone(); e.live_mode(&n, &provider, &v2, Box::new(move |e: &mut Engine, ok| {
+            let v2 = value.clone(); let p = provider.clone(); e.live_mode(&n, &provider, &v2, Box::new(move |e: &mut Engine, ok| {
                 d.store(false, SeqCst);
                 if ok { e.notify("agent-setting-applied", json!({ "name": n2, "field": "permission", "value": value })); }
-                else if e.same(&n2, serial) { e.clear_switches(&n2); let _ = e.switch_restart(&n2); }
+                else if !e.same(&n2, serial) {}
+                else if !e.agent(&n2).is_some_and(|x| rests(x, &p)) { e.agent_mut(&n2).unwrap().mode_waits = true; e.queue_switch(&n2, "permission", &value); }
+                else { e.clear_switches(&n2); if e.switch_restart(&n2).is_ok() { e.notify("agent-setting-applied", json!({ "name": n2, "field": "permission", "value": value })); } }
             }));
         });
         if let Some(x) = self.agent_mut(name) { x.switch_timer = Some(id); }
@@ -418,15 +429,17 @@ impl Engine {
         if self.demo || !live_permission(provider, permission) || !x.ready || x.blocked || x.submitting || x.answering || (provider == "antigravity" && !["idle", "busy"].contains(&x.screen_state.as_str())) { return done(self, false) }
         let target = if provider == "claude" && permission == "bypass" { "bypassPermissions".to_string() } else { permission.to_string() };
         self.agent_mut(name).unwrap().answering = true; let serial = self.agent(name).unwrap().serial;
-        self.mode_step(name.to_string(), serial, provider.to_string(), target, 0, done);
+        self.mode_step(name.to_string(), serial, provider.to_string(), target, (0, 0, String::new()), done);
     }
-    fn mode_step(&mut self, name: String, serial: u64, provider: String, target: String, i: u32, done: Box<dyn FnOnce(&mut Engine, bool) + Send>) {
+    /// `at`: how often the key was pressed, how long the screen has not answered it, and what it showed before. Pressed again before a slow
+    /// computer has drawn the new mode, the right one is passed by.
+    fn mode_step(&mut self, name: String, serial: u64, provider: String, target: String, at: (u32, u32, String), done: Box<dyn FnOnce(&mut Engine, bool) + Send>) {
         let finish = |e: &mut Engine, ok: bool, done: Box<dyn FnOnce(&mut Engine, bool) + Send>| { if let Some(x) = e.agent_mut(&name).filter(|x| x.serial == serial) { x.answering = false; if !x.queue.is_empty() { e.deliver(&name); } } done(e, ok) };
         let Some(x) = self.agent(&name).filter(|x| x.serial == serial) else { return finish(self, false, done) };
-        if super::screen::shown_mode(&provider, &x.view.lines()) == target { return finish(self, true, done) }
-        if i == 5 { return finish(self, false, done) }
-        x.terminal.write("\x1b[Z");
-        self.later(500, move |e| e.mode_step(name, serial, provider, target, i + 1, done));
+        let shown = super::screen::shown_mode(&provider, &x.view.lines()); let (pressed, waited, before) = at;
+        if shown == target { return finish(self, true, done) }
+        let next = if pressed > 0 && shown == before && waited < 15 { (pressed, waited + 1, before) } else if pressed == 6 { return finish(self, false, done) } else { x.terminal.write("\x1b[Z"); (pressed + 1, 0, shown) };
+        self.later(150, move |e| e.mode_step(name, serial, provider, target, next, done));
     }
 }
 

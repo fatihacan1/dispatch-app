@@ -10,7 +10,7 @@ use std::{collections::HashMap, io::{BufRead as _, Read as _, Write as _}, path:
 mod copilot_usage;
 pub const AUTO: [&str; 3] = ["claude", "codex", "copilot"];
 pub const SUPPORTED: [&str; 4] = ["claude", "codex", "antigravity", "copilot"];
-const TTL: Duration = Duration::from_secs(60); pub const CLAUDE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
+const TTL: Duration = Duration::from_secs(60); 
 /// How to start a program: the file and the arguments in front of its own.
 #[derive(Clone)] pub struct Spec { pub file: String, pub args: Vec<String> }
 pub type Resolve<'a> = &'a (dyn Fn(&str) -> anyhow::Result<Spec> + Sync);

@@ -68,11 +68,7 @@ impl Engine {
         let _ = fs::create_dir_all(&dir); for ext in ["pid", "port", "stream", "target", "engine", "version", "config"] { let _ = fs::remove_file(file(ext)); }
         if let Ok(c) = Command::new(&ab).env("AGENT_BROWSER_DAEMON", "1").env("AGENT_BROWSER_SESSION", &session).env("AGENT_BROWSER_IDLE_TIMEOUT_MS", "0").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW | DETACHED).spawn() { DAEMONS.lock().unwrap().insert(session.clone(), c); let _ = fs::write(file("config"), DAEMON_CONFIG); }
     }
-    pub fn browser_start(&self) -> Result<String> {
-        let s = browser_relay::status();
-        if s["mode"] == "extension" { return Ok(format!("The user's {} is connected through the Dispatch extension (with their sign-ins). Your tabs open in a separate Dispatch window there.{}", js::text(&s["browser"]), if js::truthy(&s["paused"]) { " The user has paused agents in the browser: commands wait until they resume." } else { "" })) }
-        ensure_dispatch_chrome(&self.global_dir())
-    }
+
     /// The agent's browser settings: its own session, the Dispatch overlay as an init script, and the relay endpoint.
     pub fn browser_env(&self, name: &str, provider: &str) -> Vec<(String, String)> {
         if !self.agent_browser().exists() { return vec![] } let session = session_of(name);

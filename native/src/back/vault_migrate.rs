@@ -94,7 +94,7 @@ pub fn plan(a: &Ask) -> Result<Value> {
     let (mut steps, mut warnings, mut projects, mut used): (Vec<Value>, Vec<String>, Vec<Value>, HashSet<String>) = Default::default();
     let ws_list = match &a.workspaces { Some(l) => l.clone(), None => match read_json(&Path::new(&global).join("workspaces.json")) { Some(Value::Array(l)) => l.iter().map(|x| lit(Some(x))).collect(), Some(Value::Null) | None => vec![], Some(_) => bail!("(workspaces || readJson(...) || []).map is not a function") } };
     let mut seen = HashSet::new(); let list: Vec<String> = ws_list.iter().map(|w| resolve(w)).filter(|w| seen.insert(w.clone())).collect();
-    let mut entity_steps = |from: &str, to: &str, label: &str, steps: &mut Vec<Value>, warnings: &mut Vec<String>| {
+    let entity_steps = |from: &str, to: &str, label: &str, steps: &mut Vec<Value>, warnings: &mut Vec<String>| {
         let notes: Vec<Note> = notes_of(from).into_iter().filter(|n| !already_there(Path::new(to), n)).collect(); if notes.is_empty() { return }
         let skip: Vec<&Note> = notes.iter().filter(|n| find_secret(&n.text).is_some()).collect();
         for n in &skip { warnings.push(format!("{label}: a memory entry (\"{}\") looks like it holds a password, token or key; it stays only in {from}.", js::cut(&mask_secrets(&n.name), 60))); }

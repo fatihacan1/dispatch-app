@@ -247,8 +247,7 @@ pub fn tool_install(id: &str) -> Result<Option<String>> {
             "Write-Host \"Downloading RustXNG $($rel.tag_name)...\"; $f=Join-Path $bin 'rustxng.download'; Invoke-WebRequest $a.browser_download_url -OutFile $f".into(),
             "$want=((Invoke-RestMethod $s.browser_download_url) -split '\\s+')[0].ToLower(); $got=(Get-FileHash $f -Algorithm SHA256).Hash.ToLower()".into(),
             "if ($want -ne $got) { Remove-Item $f; throw 'Checksum mismatch, download removed.' }".into(), "Move-Item $f (Join-Path $bin 'rustxng.exe') -Force; Write-Host 'RustXNG installed, checksum verified.'".into()].join("; "),
-        "ddgs" => [format!("$ErrorActionPreference='Stop'; $venv='{}'", q(&p(&tools_home().join("ddgs")))), "$py=(Get-Command py -ErrorAction SilentlyContinue).Source; $pyArgs=@('-3'); if (-not $py) { $py=(Get-Command python -ErrorAction Stop).Source; $pyArgs=@() }".into(),
-            "Write-Host 'Creating environment...'; & $py @pyArgs -m venv $venv".into(), "& (Join-Path $venv 'Scripts\\python.exe') -m pip install -U 'ddgs[mcp]'".into(), "Write-Host 'DDGS installed.'".into()].join("; "),
+        "ddgs" => { let venv = p(&tools_home().join("ddgs")); format!("{}; & '{}' -m pip install -U 'ddgs[mcp]'; if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; Write-Host 'DDGS installed.'", super::runtimes::python_env(&venv), q(&p(&Path::new(&venv).join("Scripts").join("python.exe")))) }
         "voicestudio" => "$ErrorActionPreference='Stop'; Write-Host 'Running the official VoiceStudio installer (voicestudio.sh). Finish the setup wizard when it opens.'; irm https://voicestudio.sh/install.ps1 | iex".into(),
         "blender" => blender_install_script()?,
         "whisper" => super::whisper::install_script(&vulkan_dir()),

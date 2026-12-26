@@ -3,7 +3,7 @@ use crate::pic::img;
 use super::{kit::*, overlay::{Ask, Confirm, drawer_in, modal}};
 use crate::{model::{Feed, Store}, motion::{self, Soft as _}, term::TerminalView, theme::t};
 use base64::Engine as _;
-use gpui_kit::{component::input::{Input, InputEvent, InputState, Textarea, TextareaState}, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::input::{Input, InputEvent, InputState, TextareaState}, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc, sync::Arc, time::{Duration, Instant}};
 

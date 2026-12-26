@@ -3,7 +3,7 @@
 //! Markdown task line in the day's file under "## Gelen kutusu"; a trace is built from the session transcript without any model.
 //! Writers outside the app (the Go CLI, the Claude Code and Codex hooks) never touch the vault: they drop a JSON request into
 //! <globalDir>/vault-inbox/, and drain() applies it here through the vault's own lock, secret filter and atomic writes.
-use super::{js::{self, cut, len, lit, text, trim}, memory_graph, vault::{Vault, frontmatter, sha256}, vault_tools::{base36_of, clamp, days_ago, stamp}};
+use super::{js::{self, cut, len, lit, text, trim}, memory_graph, vault::{Vault, frontmatter, sha256}, vault_tools::{base36_of, days_ago, stamp}};
 use anyhow::{Result, bail};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -159,6 +159,5 @@ pub fn inbox(global: &Path) -> Value {
     rejected.sort_by(|a, b| js::compare(&lit(Some(&b["at"])), &lit(Some(&a["at"])))); let claims = js::names(&dir, ".claimed").map_or(0, |l| l.len()); json!({ "waiting": list("").len() + claims, "rejected": rejected })
 }
 pub fn dismiss(global: &Path, file: &str) -> Result<bool> { let name = Path::new(file).file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default(); if !re!(r"^[A-Za-z0-9_.-]+\.json$").is_match(&name) { bail!("Not a request file.") } match fs::remove_file(inbox_dir(global).join("rejected").join(name)) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()), _ => Ok(true) } }
-pub fn enqueue(global: &Path, req: &Value) -> Result<String> { let id = safe_id(&if js::truthy(&req["id"]) { lit(Some(&req["id"])) } else { format!("{}-{}", base36_of(js::now()), js::hex(4)) }, usize::MAX); let mut r = req.clone(); r["id"] = id.clone().into(); write_json(&inbox_dir(global).join(format!("{id}.json")), &r)?; Ok(id) }
-/// For the triage report.
-pub fn pending_days(a: &Value) -> f64 { clamp(a, 30., 1., 366.) }
+
+

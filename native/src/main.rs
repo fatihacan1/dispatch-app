@@ -6,6 +6,7 @@ use std::time::Instant;
 
 fn main() {
     #[cfg(target_os = "macos")] back::js::mac_env();
+    back::runtimes::refresh_path(); // before any thread starts
     if back::fake::answer() { return }
     #[cfg(windows)] if let Some(code) = back::take_over::run() { std::process::exit(code) }
     if let Some(code) = back::proxy_tunnel::run().or_else(back::pty::end_console).or_else(back::mcp::run) { std::process::exit(code) }

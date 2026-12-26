@@ -130,10 +130,7 @@ impl Engine {
         if !yes && name != "boss" { let lead = lead.filter(|l| self.processes.has(l)).or_else(|| self.processes.has("boss").then(|| "boss".to_string())); if let Some(l) = lead { self.send_message(&l, &format!("{name}: the user denied its command from Telegram ({first}). It has stopped; give it new instructions."), "dispatch", "", |_, _| {}); } }
         let w = if yes { "Approved" } else { "Denied" }; Some(json!({ "toast": w, "text": format!("{head}\n{summary}\n\n{w} from Telegram.") }))
     }
-    /// One line per agent for /status on Telegram.
-    pub fn team_status_lines(&self) -> Value {
-        self.operation.as_ref().and_then(|o| o["agents"].as_array()).into_iter().flatten().map(|a| { let n = s(&a["name"]); let st = match self.agent(&n) { Some(p) => p.attention.as_ref().map(|x| x.to_lowercase()).unwrap_or_else(|| if self.is_working(&n) { "working".into() } else { "idle".into() }), None => "stopped".into() }; json!({ "name": n, "state": st }) }).collect::<Vec<_>>().into()
-    }
+
     /// A question shown in the chat is asked on the phone too while a conversation from there goes on with this agent.
     pub fn tg_ask(&mut self, name: &str, ask: &Value) {
         if ask["kind"] == "menu" || !self.tg_connected() || self.owner() != name || now() - self.tg_waiting >= 30 * 60000 { return }

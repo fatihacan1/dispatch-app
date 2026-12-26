@@ -1,3 +1,8 @@
+0.2.55
+- **A new Windows computer needs nothing prepared.** Codex comes with its own installer. Where OpenCode, Gemini, Copilot, Qoder, web search or a skill needs Node.js, Git or Python, Dispatch fetches it into its own folder, without administrator rights. What was just installed is found without a restart.
+- **Bypass is there when you choose it.** On a new computer Claude asked a hidden question first, and after a restart the window showed the mode of the old conversation. The window and the terminal now say the same, and the other modes of Claude change also while it works.
+- **The strongest and newest models are on top** for Claude, Codex and Antigravity; older ones follow below. Which models there are still comes from the programs themselves. A new boss starts with the model for everyday work, not with the dearest one.
+- **All access modes stand in one line** in the model menu, in every language.
 0.2.54
 - **The boss draws a small diagram or chart when it says more than words,** for example after research with numbers to compare. Short answers and lists stay as they are.
 - **The phone learns that the boss works also while a notice waits on its screen,** so its stop button stays (with the phone app 1.0.24).

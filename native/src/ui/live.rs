@@ -8,7 +8,7 @@
 //! and the other slide in, in the same place.
 use crate::pic::img;
 use super::{kit::*, tools::{Tools, address}, web};
-use crate::{model::Store, motion::{self, Soft as _}, theme::t};
+use crate::{model::Store, motion, theme::t};
 use futures::{StreamExt as _, channel::mpsc::{UnboundedSender, unbounded}};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use gpui_webview::WebView;

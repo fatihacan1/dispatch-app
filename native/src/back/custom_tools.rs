@@ -120,7 +120,7 @@ impl Tools {
     /// A newer search for the same tool ends an older one.
     fn next_look(&self, id: &str) -> u64 { let mut l = self.looking.lock().unwrap(); let n = l.entry(id.into()).or_default(); *n += 1; *n }
     fn look(&self, id: &str, retry: bool) { let run = self.next_look(id); if let Some(me) = self.me.upgrade() { let id = id.to_string(); std::thread::spawn(move || me.search(&id, retry, run)); } }
-    pub fn detect(&self, id: &str, retry: bool) -> Option<(String, String)> { let run = self.next_look(id); self.search(id, retry, run) }
+
     fn search(&self, id: &str, retry: bool, run: u64) -> Option<(String, String)> {
         let begun = Instant::now(); let mine = || self.looking.lock().unwrap().get(id) == Some(&run);
         for i in 0.. {

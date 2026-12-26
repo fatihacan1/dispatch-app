@@ -35,7 +35,7 @@ impl Bellyflop {
     fn shown_as(&self, who: String, model: String, cx: &App) -> Choice { let provider = if matches!(who.as_str(), "claude" | "codex") { who } else { self.locals(cx).iter().find(|p| g(p, "model") == model).map(|p| g(p, "id")).unwrap_or(who) }; Choice { provider, model, ..Default::default() } }
     fn saved_as(&self, c: &Choice, cx: &App) -> Option<(String, String)> {
         if c.provider.starts_with("local:") { let all = self.locals(cx); let p = all.iter().find(|p| g(p, "id") == c.provider)?; return Some((or(g(p, "group"), &g(p, "name")), c.model.clone())) }
-        let model = if c.model.is_empty() { self.store.read(cx).templates["models"][&c.provider][0].as_str()?.to_string() } else { c.model.clone() }; Some((c.provider.clone(), model))
+        let model = if c.model.is_empty() { super::picker::usual(&c.provider, &super::picker::strings(&self.store.read(cx).templates["models"][&c.provider]))? } else { c.model.clone() }; Some((c.provider.clone(), model))
     }
     fn save(&mut self, patch: Value, window: &mut Window, cx: &mut Context<Self>) {
         self.error.clear(); if let Some(p) = patch.as_object() { for (k, v) in p { self.s[k] = v.clone(); } } cx.notify();

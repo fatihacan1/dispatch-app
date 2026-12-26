@@ -1,6 +1,6 @@
 //! Model, effort and access of the chosen agent behind one button of the chat's head. The panel stays open, so several can be
 //! set in one go; a change that needs a restart asks first and closes it.
-use super::{Shell, glow, kit::*, overlay, picker::{access_name, effort_name, efforts_for, risky, small_window, strings}, windows};
+use super::{Shell, glow, kit::*, overlay, picker::{access_name, effort_name, efforts_for, line_of, risky, small_window, strings}, windows};
 use crate::{lang::tr, model::Agent, motion::{self, Soft as _}, theme::t};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
@@ -77,11 +77,12 @@ impl Shell {
         let mut foot = col().flex_none().px(px(14.)).pt(px(12.)).pb(px(14.)).gap(px(12.)).when(!low, |d| d.border_t_1().border_color(th.line)); let any = !levels.is_empty() || kin.is_some() || !access.is_empty();
         if let Some((_, l)) = kin { foot = foot.child(self.setup_effort("model", l.into_iter().map(|(x, m)| (m, x)).collect(), &a.model, cx)); }
         if !levels.is_empty() { let mut l: Vec<String> = std::iter::once(String::new()).chain(levels).collect(); if !l.contains(&a.effort) { l.push(a.effort.clone()); } foot = foot.child(self.setup_effort("effort", l.into_iter().map(|x| (x.clone(), x)).collect(), &a.effort, cx)); }
-        if !access.is_empty() && !low { let items = access_of(&p, access, &a.permission).into_iter().map(|x| { let n = tr(access_name(&p, &x)); (x, n) }).collect(); foot = foot.child(self.setup_row("setup-a", "Access", "permission", items, &a.permission, cx)); }
-        let card = col().id("setup").w(px(WIDE)).max_h(px(high.min(560.))).rounded(px(18.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().overflow_hidden().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let mut broad = WIDE; // all access modes stand in one line, in every language
+        if !access.is_empty() && !low { let items: Vec<(String, SharedString)> = access_of(&p, access, &a.permission).into_iter().map(|x| { let n = tr(access_name(&p, &x)); (x, n) }).collect(); broad = (line_of(items.iter().map(|x| x.1.clone()), window, cx) + 28.).clamp(WIDE, (f32::from(view.width) - 16.).clamp(WIDE, 680.)); foot = foot.child(self.setup_row("setup-a", "Access", "permission", items, &a.permission, cx)); }
+        let card = col().id("setup").w(px(broad)).max_h(px(high.min(560.))).rounded(px(18.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().overflow_hidden().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(!low, |d| d.child(div().id("setup-models").flex_initial().min_h_0().overflow_y_scroll().child(col().p(px(6.)).gap(px(1.)).children(rows).children(own)))).when(any, |d| d.child(foot));
         Some(overlay::scrim("setup-scrim", 0.).on_mouse_down(MouseButton::Left, cx.listener(|s, _, _, cx| { s.setup = false; cx.notify(); }))
-            .child(anchored().position(if !up { point(b.left(), b.bottom() + px(6.)) } else if low { point(b.left(), b.top() - px(8.)) } else { point(b.center().x - px(WIDE / 2.), b.top() - px(8.)) }).anchor(if up { Anchor::BottomLeft } else { Anchor::TopLeft }).snap_to_window_with_margin(px(8.)).child(motion::rise(card, "setup-in", if up { 8. } else { -8. }, 0, cx))).into_any_element())
+            .child(anchored().position(if !up { point(b.left(), b.bottom() + px(6.)) } else if low { point(b.left(), b.top() - px(8.)) } else { point(b.center().x - px(broad / 2.), b.top() - px(8.)) }).anchor(if up { Anchor::BottomLeft } else { Anchor::TopLeft }).snap_to_window_with_margin(px(8.)).child(motion::rise(card, "setup-in", if up { 8. } else { -8. }, 0, cx))).into_any_element())
     }
 }
 

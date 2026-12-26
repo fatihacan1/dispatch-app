@@ -60,7 +60,7 @@ impl Store {
     fn read_candidates(&self) -> Vec<Value> { js::read_json(&self.candidates_file).and_then(|v| v["items"].as_array().cloned()).unwrap_or_default() }
     fn with_candidates<T>(&self, f: impl FnOnce(&mut Vec<Value>) -> Result<T>) -> Result<T> {
         let mut lock = self.candidates_file.as_os_str().to_owned(); lock.push(".lock"); let _held = Lock::normal(Path::new(&lock))?; let mut items = self.read_candidates(); let out = f(&mut items)?;
-        let tmp = PathBuf::from(format!("{}.{}.tmp", self.candidates_file.display(), std::process::id())); if let Some(d) = tmp.parent() { fs::create_dir_all(d)?; } fs::write(&tmp, serde_json::to_string_pretty(&json!({ "items": items }))?)?; fs::rename(&tmp, &self.candidates_file)?; Ok(out)
+        let tmp = PathBuf::from(format!("{}.{}.tmp", self.candidates_file.display(), std::process::id())); if let Some(d) = tmp.parent() { fs::create_dir_all(d)?; } fs::write(&tmp, serde_json::to_string_pretty(&json!({ "items": items }))?)?; js::put_in_place(&tmp, &self.candidates_file)?; Ok(out)
     }
     pub fn candidates(&self) -> Vec<Value> { self.read_candidates().into_iter().filter(|c| c["status"] == "pending").map(|mut c| {
         c["place"] = self.place(&c); if self.movable(&text(&c["tool"])) { let at = |s: &str| { let mut x = c.clone(); x["scope"] = s.into(); self.place(&x) }; let both = json!({ "project": at("project"), "global": at("global") }); c["places"] = both; } c

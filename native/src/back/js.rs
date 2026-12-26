@@ -31,7 +31,7 @@ pub fn write_json(f: &Path, v: &Value) -> anyhow::Result<()> { write_over(f, ser
 pub fn write_over(f: &Path, b: &[u8]) -> anyhow::Result<()> {
     if let Some(d) = f.parent() { fs::create_dir_all(d)?; } let mut part = f.as_os_str().to_owned(); part.push(format!(".{}.{}.tmp", std::process::id(), hex(3))); fs::write(&part, b)?;
     // Another program (a virus scanner, the old core) may hold the file for a moment.
-    let mut last = Ok(()); for i in 0..10 { last = fs::rename(&part, f); if last.is_ok() { return Ok(()) } std::thread::sleep(std::time::Duration::from_millis(5 * (i + 1))); } let _ = fs::remove_file(&part); Ok(last?)
+    let r = put_in_place(Path::new(&part), f); if r.is_err() { let _ = fs::remove_file(&part); } Ok(r?)
 }
 /// The names in a folder that end so, in the order Windows gives them.
 pub fn names(dir: &Path, end: &str) -> Option<Vec<String>> { Some(fs::read_dir(dir).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(end)).collect()) }
@@ -39,6 +39,8 @@ pub fn names(dir: &Path, end: &str) -> Option<Vec<String>> { Some(fs::read_dir(d
 pub fn random(n: usize) -> Vec<u8> { let mut b = vec![0u8; n]; unsafe { libc::arc4random_buf(b.as_mut_ptr().cast(), n) }; b }
 #[cfg(windows)]
 pub fn random(n: usize) -> Vec<u8> { let mut b = vec![0u8; n]; let _ = unsafe { windows::Win32::Security::Cryptography::BCryptGenRandom(None, &mut b, windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG) }; b }
+/// Renames over `f`. On Windows a virus scanner or an indexer may hold a file for a moment right after it was written.
+pub fn put_in_place(part: &Path, f: &Path) -> std::io::Result<()> { let mut last = Ok(()); for i in 0..10 { last = fs::rename(part, f); if last.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(5 * (i + 1))); } last }
 pub fn hex(bytes: usize) -> String { random(bytes).iter().map(|x| format!("{x:02x}")).collect() }
 
 pub fn uuid() -> String { let mut b = random(16); b[6] = b[6] & 0x0f | 0x40; b[8] = b[8] & 0x3f | 0x80; let h: String = b.iter().map(|x| format!("{x:02x}")).collect(); format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]) }

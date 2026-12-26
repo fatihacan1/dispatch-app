@@ -66,10 +66,11 @@ pub fn diff(dir: &Path, path: &str) -> anyhow::Result<(String, bool)> {
 #[test]
 fn a_change_is_read_and_nothing_outside() {
     let d = std::env::temp_dir().join(format!("dispatch-diff-{}", crate::back::js::hex(6))); fs::create_dir_all(&d).unwrap(); let g = |a: &[&str]| assert!(Command::new("git").args(a).current_dir(&d).output().unwrap().status.success(), "{a:?}");
+    let odd = if cfg!(windows) { "new (x) [y].txt" } else { "new :(x).txt" }; // Windows takes no colon in a name
     g(&["init", "-q"]); fs::write(d.join("a.txt"), "one\ntwo\n").unwrap(); fs::write(d.join("gone.txt"), "x\n").unwrap(); fs::write(d.join("same.txt"), "s\n").unwrap(); g(&["add", "."]); g(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
-    fs::write(d.join("a.txt"), "one\nthree\n").unwrap(); fs::write(d.join("new :(x).txt"), "hello\n").unwrap(); fs::write(d.join("pic.bin"), [0u8, 1, 2]).unwrap(); fs::remove_file(d.join("gone.txt")).unwrap();
+    fs::write(d.join("a.txt"), "one\nthree\n").unwrap(); fs::write(d.join(odd), "hello\n").unwrap(); fs::write(d.join("pic.bin"), [0u8, 1, 2]).unwrap(); fs::remove_file(d.join("gone.txt")).unwrap();
     let (t, cut) = diff(&d, "a.txt").unwrap(); assert!(t.starts_with("@@") && t.contains("-two") && t.contains("+three") && !cut, "{t}");
-    assert_eq!(diff(&d, "new :(x).txt").unwrap().0, "@@ -0,0 +1,1 @@\n+hello\n"); assert!(diff(&d, "gone.txt").unwrap().0.contains("-x"));
+    assert_eq!(diff(&d, odd).unwrap().0, "@@ -0,0 +1,1 @@\n+hello\n"); assert!(diff(&d, "gone.txt").unwrap().0.contains("-x"));
     for bad in ["same.txt", "../a.txt", "/etc/hosts", "", "pic.bin"] { assert!(diff(&d, bad).is_err(), "{bad}"); }
     #[cfg(unix)] { std::os::unix::fs::symlink("/etc/hosts", d.join("link")).unwrap(); assert!(diff(&d, "link").is_err()); }
     fs::write(d.join("a.txt"), "ş\n".repeat(150_000)).unwrap(); let (t, cut) = diff(&d, "a.txt").unwrap(); assert!(cut && t.len() <= 200_000 && t.ends_with('\n')); let _ = fs::remove_dir_all(&d);

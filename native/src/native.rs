@@ -20,11 +20,13 @@ pub fn set_pref(name: &str, value: &str) {
 /// Whether a provider's command line tool is on this computer's PATH.
 pub fn installed(provider: &str) -> bool {
     if crate::core::away() { return true } // not known from here
-    static FOUND: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
-        let dirs: Vec<_> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-        [("claude", "claude"), ("codex", "codex"), ("antigravity", "agy"), ("opencode", "opencode"), ("qoder", "qodercli"), ("gemini", "gemini"), ("copilot", "copilot")].into_iter().filter(|(_, exe)| dirs.iter().any(|d| ["exe", "cmd"].iter().any(|e| d.join(exe).with_extension(e).is_file()))).map(|(id, _)| id).collect()
-    });
-    FOUND.contains(&provider)
+    // Asked again when the PATH has grown: something was installed meanwhile.
+    static FOUND: std::sync::Mutex<(Option<std::ffi::OsString>, Vec<&'static str>)> = std::sync::Mutex::new((None, vec![]));
+    let path = std::env::var_os("PATH"); let mut found = FOUND.lock().unwrap(); if found.0.is_none() || found.0 != path {
+        let dirs: Vec<_> = path.as_ref().map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+        found.1 = [("claude", "claude"), ("codex", "codex"), ("antigravity", "agy"), ("opencode", "opencode"), ("qoder", "qodercli"), ("gemini", "gemini"), ("copilot", "copilot")].into_iter().filter(|(_, exe)| dirs.iter().any(|d| ["exe", "cmd"].iter().any(|e| d.join(exe).with_extension(e).is_file()))).map(|(id, _)| id).collect(); found.0 = path;
+    }
+    found.1.contains(&provider)
 }
 
 /// The newest operation of a project with its messages, straight from disk: the chat is on screen before anything runs.

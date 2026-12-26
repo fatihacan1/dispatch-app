@@ -50,7 +50,8 @@ impl Market {
         let check = "if ($LASTEXITCODE) { exit $LASTEXITCODE }"; let mark = format!("New-Item -ItemType File -Force {half} | Out-Null");
         // npm.cmd: the npm.ps1 shim is blocked where scripts are not allowed to run.
         let install = install.strip_prefix("npm ").map(|r| format!("npm.cmd {r}")).unwrap_or(install);
-        ["$ErrorActionPreference = 'Stop'".into(), format!("New-Item -ItemType Directory -Force {root} | Out-Null"), format!("if (Test-Path {git}) {{ Write-Host 'Updating' {name}; {mark}; git -C {dir} ls-files package-lock.json | ForEach-Object {{ git -C {dir} checkout -q -- $_ }}; git -C {dir} pull --ff-only; {check} }}"),
+        // A new computer has neither git nor Node.
+        [super::runtimes::need_node(), super::runtimes::need_git(), "$ErrorActionPreference = 'Stop'".into(), format!("New-Item -ItemType Directory -Force {root} | Out-Null"), format!("if (Test-Path {git}) {{ Write-Host 'Updating' {name}; {mark}; git -C {dir} ls-files package-lock.json | ForEach-Object {{ git -C {dir} checkout -q -- $_ }}; git -C {dir} pull --ff-only; {check} }}"),
             format!("else {{ Write-Host 'Downloading' {name}; git clone --depth 1 --branch {r} {url} {dir}; {check}; {mark} }}"), format!("Set-Location {dir}"), format!("Write-Host 'Installing...'; {install}; {check}"), format!("Remove-Item -Force {half}"), format!("Write-Host {name} 'is ready.'")].join("\n")
     }
     /// GitHub has a newer one, or the last update did not finish. Offline: no.

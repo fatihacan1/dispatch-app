@@ -182,7 +182,7 @@ fn pilot_prompt() -> String {
 // ── Live mode: a strip at the top of the screen that keeps listening. What the user says starts a job for the helper agent;
 // anything said while it works goes into Bellyflop's inbox and reaches the helper at its next step. "Dur" / "stop" stops it.
 // Ctrl+Alt+B toggles. The strip itself is drawn by the window; this keeps what it does. ──
-pub const LIVE_KEY: &str = "Control+Alt+B";
+
 pub fn is_stop(text: &str) -> bool { regex::Regex::new(r"(?i)^\s*(dur|durdur|iptal|vazge[cç]|bırak|stop|cancel)\b").unwrap().is_match(text) }
 /// What live mode asks of the window: show or hide the strip, and send it a change.
 pub trait Strip: Send + Sync { fn show(&self); fn hide(&self); fn send(&self, patch: Value); }

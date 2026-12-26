@@ -93,7 +93,7 @@ impl SideChat {
         let (out, mut err) = (child.stdout.take(), child.stderr.take()); let child = Arc::new(Mutex::new(child)); *running = Some((id.clone(), child.clone())); let (me, mine) = (self.clone(), id.clone());
         let said = std::thread::spawn(move || { let mut t = vec![]; if let Some(e) = err.as_mut() { let _ = e.read_to_end(&mut t); } js::last(&String::from_utf8_lossy(&t), 4000).to_string() });
         std::thread::spawn(move || {
-            let (mut answer, mut error) = (String::new(), String::new()); let mut tell = |answer: &mut String, t: String| { answer.push_str(&t); (me.send)(json!({ "id": mine, "delta": t })); };
+            let (mut answer, mut error) = (String::new(), String::new()); let tell = |answer: &mut String, t: String| { answer.push_str(&t); (me.send)(json!({ "id": mine, "delta": t })); };
             let mut lines = BufReader::new(out.expect("piped")); let mut l = vec![];
             while lines.read_until(b'\n', &mut l).is_ok_and(|n| n > 0) {
                 let r = parse(run.parser, &String::from_utf8_lossy(&l)); l.clear(); let g = |k: &str| r.get(k).map(text).unwrap_or_default(); let (s, e, d, f) = (g("session"), g("error"), g("delta"), g("final")); if !s.is_empty() { session = s; } if !e.is_empty() { error = e; }

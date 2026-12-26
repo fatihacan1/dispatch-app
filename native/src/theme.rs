@@ -36,7 +36,6 @@ pub fn t(cx: &App) -> Arc<Theme> { cx.global::<Active>().0.clone() }
 
 impl Theme {
     pub fn agent(&self, name: &str) -> Hsla { if name == "you" { return self.text } let h = name.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)); self.agents[h % self.agents.len()] }
-    pub fn fast(&self) -> Duration { Duration::from_millis(self.motion.fast) }
     pub fn base(&self) -> Duration { Duration::from_millis(self.motion.base) }
     pub fn slow(&self) -> Duration { Duration::from_millis(self.motion.slow) }
 }
