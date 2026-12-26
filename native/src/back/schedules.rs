@@ -80,6 +80,17 @@ impl Store {
     }
     /// Each run leaves a line; the last ten are kept.
     pub fn note(&self, id: &str, line: &str) { let _ = self.update(id, |s| { s["lastNote"] = line.into(); let mut h = vec![json!({ "t": now(), "text": line })]; h.extend(s["history"].as_array().cloned().unwrap_or_default()); h.truncate(10); s["history"] = h.into(); Ok(()) }); }
+    /// A run begins: it is written down as running until the agent is through with it. t: when it began, which also names it.
+    pub fn begin(&self, id: &str, to: &str, line: &str) -> i64 {
+        let t = now(); let _ = self.update(id, |s| { s["lastNote"] = line.into(); let mut h = vec![json!({ "t": t, "to": to, "state": "running", "text": line })]; h.extend(s["history"].as_array().cloned().unwrap_or_default()); h.truncate(10); s["history"] = h.into(); Ok(()) }); t
+    }
+    /// The run is over. why: what went wrong; empty when it is done.
+    pub fn end(&self, id: &str, t: i64, at: i64, why: &str) { let _ = self.update(id, |s| { if let Some(r) = s["history"].as_array_mut().and_then(|h| h.iter_mut().find(|r| r["t"] == t && r["state"] == "running")) { r["state"] = if why.is_empty() { "done" } else { "failed" }.into(); r["end"] = at.into(); if !why.is_empty() { r["text"] = cut(why, 200).into(); s["lastNote"] = format!("Failed: {}", cut(why, 200)).into(); } } Ok(()) }); }
+    /// Runs written down as running that nobody follows any more: Dispatch was closed under them. Says whether there were any.
+    pub fn abandon(&self, followed: &dyn Fn(&str, i64) -> bool) -> bool {
+        let lost: Vec<(String, i64)> = self.read().iter().flat_map(|s| s["history"].as_array().into_iter().flatten().filter(|r| r["state"] == "running").map(|r| (text(s, "id").to_string(), num(r, "t"))).collect::<Vec<_>>()).filter(|(id, t)| !followed(id, *t)).collect();
+        for (id, t) in &lost { self.end(id, *t, now(), "Dispatch was closed before it finished"); } !lost.is_empty()
+    }
     pub fn edit(&self, id: &str, i: &Value) -> Result<Value> {
         if !filled(&i["task"]) { bail!("Write the task the agent gets each run.") } let (every, time, once) = timing(i, "Choose how often it runs, or a time.", "Use either a single date-time or a repeat, not both.")?;
         self.update(id, |s| {
@@ -88,7 +99,7 @@ impl Store {
             s["next"] = next_run(s, now()).ok_or_else(|| anyhow!("That time is already in the past."))?.into(); if text(s, "status") == "done" { s["status"] = "active".into(); } Ok(())
         })
     }
-    pub fn run_now(&self, id: &str) -> Result<Value> { self.update(id, |s| { match text(s, "status") { "pending" => bail!("Approve it first."), "done" => bail!("It already ran."), _ => {} } s["status"] = "active".into(); s["next"] = now().into(); Ok(()) }) }
+    pub fn run_now(&self, id: &str) -> Result<Value> { self.update(id, |s| { match text(s, "status") { "pending" => bail!("Approve it first."), "done" if s["history"][0]["state"] != "failed" => bail!("It already ran."), _ => {} } s["status"] = "active".into(); s["next"] = now().into(); Ok(()) }) }
 }
 
 #[cfg(test)]
@@ -105,6 +116,16 @@ mod tests {
         let (s, d) = store(); let far = json!({ "task": "x", "why": "y", "at": "2099-01-01 10:00" }); let id = text(&s.add(&far, &json!({ "by": "lead", "approved": false })).unwrap(), "id").to_string();
         change(&d, |x| x["next"] = 1.into()); assert!(s.due(now()).unwrap().is_empty() && s.run_now(&id).is_err()); s.set_status(&id, "active").unwrap(); change(&d, |x| x["next"] = 1.into());
         assert_eq!(s.due(now()).unwrap().len(), 1); assert_eq!(text(&s.get(&id).unwrap(), "status"), "done"); assert!(s.due(i64::MAX).unwrap().is_empty() && s.run_now(&id).is_err()); let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test] fn a_run_is_running_until_it_ends_and_one_that_was_left_behind_failed() {
+        let (s, d) = store(); let id = text(&s.add(&json!({ "task": "x", "every": "1h" }), &json!({ "by": "you", "approved": true })).unwrap(), "id").to_string(); let state = || s.get(&id).unwrap()["history"][0].clone();
+        let t = s.begin(&id, "boss", "Sent to boss"); assert_eq!(state()["state"], "running"); assert!(!s.abandon(&|_, x| x == t)); s.end(&id, t, t + 5000, ""); assert_eq!((state()["state"].clone(), state()["end"].clone()), (json!("done"), json!(t + 5000)));
+        s.end(&id, t, t + 9000, "late"); assert_eq!(state()["state"], "done", "what is over stays as it was"); std::thread::sleep(std::time::Duration::from_millis(3));
+        s.begin(&id, "boss", "Sent to boss"); assert!(s.abandon(&|_, _| false)); assert_eq!(state()["state"], "failed"); assert_eq!(s.get(&id).unwrap()["history"][1]["state"], "done"); let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test] fn a_single_run_that_failed_may_run_again() {
+        let (s, d) = store(); let id = text(&s.add(&json!({ "task": "x", "at": "2099-01-01 10:00" }), &json!({ "by": "you", "approved": true })).unwrap(), "id").to_string(); change(&d, |x| x["next"] = 1.into()); assert_eq!(s.due(now()).unwrap().len(), 1);
+        let t = s.begin(&id, "boss", ""); assert!(s.run_now(&id).is_err()); s.end(&id, t, t + 1, "stopped"); s.run_now(&id).unwrap(); assert_eq!(s.due(now()).unwrap().len(), 1); assert_eq!(text(&s.get(&id).unwrap(), "status"), "done"); let _ = std::fs::remove_dir_all(&d);
     }
     #[test] fn what_is_no_time_is_refused_and_no_id_is_no_schedule() {
         for x in ["1m", "x", "5", "-5m"] { assert!(parse_every(x).is_err(), "{x}"); } for x in ["24:00", "9", "12:60", "2026-13-01 10:00", "tomorrow", "2026-1-1 10:00"] { assert!(parse_at(x).is_err(), "{x}"); } assert_eq!(parse_every("2 h").unwrap(), 7_200_000); assert_eq!(parse_at("9:05").unwrap()["time"], "09:05");

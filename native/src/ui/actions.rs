@@ -122,7 +122,7 @@ impl Shell {
         self.open_menu(at, items, cx);
     }
     pub fn open_automations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let store = self.store.clone(); let a = cx.new(|cx| overlay::Automations::new(store, window, cx)); cx.subscribe(&a, |s: &mut Self, _, _: &overlay::Closed, cx| { s.auto = None; cx.notify(); }).detach(); self.auto = Some(a); cx.notify();
+        let store = self.store.clone(); let a = cx.new(|cx| super::automations::Automations::new(store, window, cx)); cx.subscribe(&a, |s: &mut Self, _, _: &super::automations::Closed, cx| { s.auto = None; cx.notify(); }).detach(); cx.subscribe_in(&a, window, |s: &mut Self, _, e: &overlay::Ask, w, cx| s.from_page(e, w, cx)).detach(); self.auto = Some(a); cx.notify();
     }
     pub fn open_project(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| if let Some(p) = super::kit::folder(cx).await { let _ = this.update(cx, |s, cx| s.tab("tabs:open", json!(p.to_string_lossy()), cx)); }).detach();

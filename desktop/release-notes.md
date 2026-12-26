@@ -1,3 +1,7 @@
+0.2.58
+- **Automations have a new page.** The day in order: what is done, what runs now, what comes next, and what needs you on top. Choose one to see its last runs and how long each took.
+- **Dispatch now knows when an automation is finished.** Until now it only noted that the task was sent. A run that breaks off says why and can be started again with one press, also one that was planned only once.
+- **An automation can be changed.** The form says when it runs first and tells you when a time cannot be right.
 0.2.57
 - **API keys of your own AI servers are saved again.** Dispatch said "This computer cannot store API keys securely" for every key. They are now kept encrypted: with the Keychain on the Mac, with Windows' own protection on Windows. A key from an older version that can no longer be read has to be entered once more; Dispatch says so.
 - **A saved server can be edited as a whole.** Edit opens it with its name, address, key and all of its models, also when the server does not answer or the old key is refused. A new key reaches every model of that server at once.

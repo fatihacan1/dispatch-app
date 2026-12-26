@@ -767,7 +767,7 @@ impl Engine {
         let age = now() - pasted_at;
         if age < (if mid_turn && !was_idle { 800 } else { 3000 }) && (age < 350 || now() - a.last_output < 300) { let n = name.to_string(); let id = self.later(100, move |e| e.submit(&n, serial, item, pasted_at, was_idle, mid_turn)); self.agent_mut(name).unwrap().timer = Some(id); return }
         a.terminal.write("\r");
-        let a = self.agent_mut(name).unwrap(); a.submitting = false; a.in_flight = None; a.delivered_at = now(); let agy = a.command == "agy";
+        let a = self.agent_mut(name).unwrap(); a.submitting = false; a.in_flight = None; a.delivered_at = now(); let agy = a.command == "agy"; self.run_delivered(name, &s(&item.msg["text"]));
         let _ = fs::remove_file(&item.file);
         if agy { self.confirm_agy(name, serial, item, pasted_at, 0) } else { self.confirm_submit(name, serial, pasted_at, was_idle, 0, item) }
         if self.agent(name).is_some_and(|a| a.serial == serial && !a.queue.is_empty()) { self.deliver(name); }
@@ -841,6 +841,8 @@ impl Engine {
             let cli = { let a = self.agent_mut(name).unwrap(); a.turn = false; a.compacting = false; a.turn_known = true; a.had_turn = true; a.turn_end_at = now(); a.engine.clone() };
             if cli == "codex" { self.agent_mut(name).unwrap().at_prompt = true; if !self.agent(name).unwrap().queue.is_empty() { self.deliver(name); } }
             if self.agent(name).unwrap().question.as_ref().is_some_and(|q| js::truthy(&q["kind"])) { self.clear_question(name); }
+            let went = if js::truthy(&e["interrupted"]) { "Stopped before it finished".to_string() } else if js::truthy(&e["error"]) { let f = s(&e["final"]); if f.is_empty() { "The agent reported an error".into() } else { f } } else { String::new() };
+            for r in self.runs.iter_mut().filter(|r| r.to == name && r.delivered != 0) { r.why = went.clone(); }
             let fin = s(&e["final"]); let no_reply = re!(r"^\s*NO_REPLY\s*\.?\s*$").is_match(&fin);
             let quiet = name == "boss" && no_reply;
             let (direct, last_from, last_text, told) = { let a = self.agent(name).unwrap(); (a.direct, a.last_from.clone(), a.last_text.clone(), a.told_you) };
@@ -932,7 +934,7 @@ impl Engine {
             self.every(20000, |e| e.stall_watch()),
             self.every(20000, |e| { e.board_open(); let due = e.board.due_notices(3 * 60000, now()); if !due.is_empty() { e.board_changed(); } for n in due { let l = s(&n["lead"]); if e.processes.has(&l) { e.send_message(&l, &s(&n["text"]), "dispatch", "", |_, _| {}); } } }),
             self.every(20000, |e| {e.quiet_watch(); if e.routing_config["coordination"]==true { e.finish_routines(); }}),
-            self.every(30000, |e| e.run_schedules()),
+            self.every(30000, |e| e.run_schedules()), self.every(2000, |e| e.watch_runs()),
         ];
         self.intervals_extend(&ids);
     }
@@ -1178,7 +1180,26 @@ impl Engine {
         match r { Ok(out) => { self.reply_schedule(&s(&msg["id"]), &out); let l = self.schedules().list(); self.notify("schedules", l.into()); } Err(e) => self.reply_schedule(&s(&msg["id"]), &format!("ERROR: {e}")) }
     }
     /// Every 30 s: send due tasks. A stopped target is restarted; a target outside the operation goes to the boss.
+    /// A message of a schedule reached its agent: from here on its work counts.
+    pub fn run_delivered(&mut self, name: &str, text: &str) {
+        let Some(id) = text.strip_prefix("[Schedule ").and_then(|t| t.split(' ').next()) else { return }; let t = now();
+        if let Some(r) = self.runs.iter_mut().find(|r| r.to == name && r.delivered == 0 && r.id == id) { r.delivered = t; }
+    }
+    /// A run is over once its agent has had the task and rests again.
+    fn watch_runs(&mut self) {
+        if self.runs.is_empty() { return } let t = now(); let mut over = vec![]; let runs = std::mem::take(&mut self.runs); let mut left = vec![];
+        for mut r in runs {
+            let store = super::schedules::Store::new(&r.dot);
+            if r.dot != self.dot() { over.push(()); store.end(&r.id, r.t, t, "The project was closed before it finished"); continue }
+            let Some(a) = self.agent(&r.to) else { r.gone += 1; if r.gone > 10 { over.push(()); store.end(&r.id, r.t, t, &format!("{} stopped before it finished", r.to)); } else { left.push(r); } continue }; r.gone = 0;
+            let rests = r.delivered != 0 && t - r.delivered > 8000 && a.question.is_none() && a.attention.is_none() && !a.blocked && !self.is_working(&r.to) && (a.turn_end_at >= r.delivered || t - r.delivered > 60000);
+            r.calm = if rests { r.calm + 1 } else { 0 };
+            if r.calm < 2 { left.push(r); continue } let at = if a.turn_end_at >= r.delivered { a.turn_end_at } else { t }; over.push(()); store.end(&r.id, r.t, at, &r.why);
+        }
+        self.runs = left; if !over.is_empty() { let l = self.schedules().list(); self.notify("schedules", l.into()); }
+    }
     pub fn run_schedules(&mut self) {
+        { let store = self.schedules(); let runs = &self.runs; if store.abandon(&|id, t| runs.iter().any(|r| r.id == id && r.t == t)) { let l = store.list(); self.notify("schedules", l.into()); } }
         if self.roster().is_empty() { return }
         let store = self.schedules(); let Ok(due) = store.due(now()) else { return };
         for x in &due {
@@ -1186,12 +1207,17 @@ impl Engine {
             if self.saved(&to).is_none() && self.saved("boss").is_some() { note = format!("{to} was not in the operation, sent to boss"); to = "boss".into(); }
             if self.saved(&to).is_none() { let _ = store.note(&s(&x["id"]), &format!("Skipped {}: no operation was open", js::local_string(now()))); continue }
             if !self.processes.has(&to) { let _ = self.agent_action(&to, "restart"); }
-            let id = s(&x["id"]); let t2 = to.clone();
-            self.send_message(&to, &format!("[Schedule {} · {}{}] {}", id, s(&x["title"]), if note.is_empty() { String::new() } else { format!(" · {note}") }, s(&x["task"])), "scheduler", "", move |e, r| { let st = e.schedules(); let _ = st.note(&id, &match r { Ok(()) => format!("Sent to {t2}"), Err(err) => format!("Failed: {err}") }); let l = st.list(); e.notify("schedules", l.into()); });
+            let id = s(&x["id"]); let line = if note.is_empty() { format!("Sent to {to}") } else { note.clone() };
+            // Known before it is sent, or a quick agent would have it before anybody follows it.
+            let t = store.begin(&id, &to, &line); self.runs.push(Run { dot: self.dot(), id: id.clone(), t, to: to.clone(), delivered: 0, calm: 0, gone: 0, why: String::new() });
+            self.send_message(&to, &format!("[Schedule {} · {}{}] {}", id, s(&x["title"]), if note.is_empty() { String::new() } else { format!(" · {note}") }, s(&x["task"])), "scheduler", "", move |e, r| { if let Err(err) = r { e.runs.retain(|x| x.id != id || x.t != t); let st = e.schedules(); st.end(&id, t, now(), &err.to_string()); let l = st.list(); e.notify("schedules", l.into()); } });
         }
         if !due.is_empty() { let l = store.list(); self.notify("schedules", l.into()); }
     }
 }
+
+/// One run of a schedule that is on its way or being worked on. delivered: when the agent got it, 0 before.
+pub struct Run { pub dot: PathBuf, pub id: String, pub t: i64, pub to: String, pub delivered: i64, pub calm: u32, pub gone: u32, pub why: String }
 
 /// SHA-1 for the short hash of a role text (the old engine's crypto.createHash('sha1')).
 pub mod sha1_lite {

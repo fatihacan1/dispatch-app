@@ -173,6 +173,7 @@ impl Engine {
                 } else if sent.is_ok() {
                     a.delivered_at=now();
                     let _=fs::remove_file(&item.file);
+                    e.run_delivered(BOSS,&super::js::text(&item.msg["text"]));
                     e.deliver(BOSS);
                 } else {
                     a.at_prompt=!a.turn;

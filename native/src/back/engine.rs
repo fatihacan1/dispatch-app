@@ -129,7 +129,8 @@ pub struct Item { pub msg: Value, pub file: String, pub previous: bool, pub retr
 pub struct Engine {
     pub host: Arc<dyn Host>, pub opts: Opts, pub me: Handle, timers: Timers,
     pub workspace: String, pub needs_folder: bool, pub demo: bool,
-    pub operation: Option<Value>,
+    pub operation: Option<Value>, /// Runs of schedules an agent has not finished yet.
+    pub runs: Vec<super::engine_agent::Run>,
     pub processes: indexmap_lite::Map<Agent>,
     pub exited: Vec<String>, pub routing_path: PathBuf, pub routing_config: Value, pub pending_asks: HashSet<String>, pub notified: HashSet<String>, pub quiet_notes: HashMap<String, String>,
     pub roster_hint: Vec<String>, pub sent_files: HashSet<String>, pub tg_waiting: i64, /// Whole answers of which the phone got a short form: (button, text).
@@ -167,7 +168,7 @@ impl Engine {
         let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         #[cfg(test)] let home = opts.test_home.as_ref().map(|h| h.join(".dispatch")).unwrap_or_else(js::dispatch_home);
         #[cfg(not(test))] let home = js::dispatch_home();
-        Self { host, demo: opts.demo, opts, me, timers: Timers::default(), workspace: cwd, needs_folder: false, operation: None, processes: Default::default(), exited: vec![], routing_path:PathBuf::new(), routing_config:Value::Null, pending_asks: HashSet::new(), notified: HashSet::new(), quiet_notes: HashMap::new(),
+        Self { host, demo: opts.demo, opts, me, timers: Timers::default(), workspace: cwd, needs_folder: false, operation: None, runs: vec![], processes: Default::default(), exited: vec![], routing_path:PathBuf::new(), routing_config:Value::Null, pending_asks: HashSet::new(), notified: HashSet::new(), quiet_notes: HashMap::new(),
             roster_hint: vec![], servers_bridge: Default::default(), connector_hub: None, sent_files: HashSet::new(), tg_waiting: 0, tg_whole: vec![], tg_told_boss: false, board: tasks::Board::default(), term_batch: vec![], term_timer: None, installed: HashMap::new(), watcher: None, era_no: 0, added: HashSet::new(), intervals: vec![], serial: 0, local: super::local_ai::LocalAi::new(super::local_ai::Vault::sealed(&home)), shells: Default::default(), shell_seq: 0, side: None, lsp: None, media_stop: None, outputs_offset: 0, outputs_seen: None, code_index: None, gallery: Default::default(), index_timer: None, account_moves: HashMap::new(), mock_previous: None }
     }
 

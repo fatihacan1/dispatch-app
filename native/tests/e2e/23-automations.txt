@@ -1,0 +1,32 @@
+# What ran, what runs and what comes is on one page; a new one is made in the form, changed, and deleted after a question.
+wait 6
+click id:schedules
+see id:auto-new
+wait 1
+shot auto-day
+click label:"Daily video" nth=0
+see id:auto-pause
+click id:auto-new
+see id:auto-cancel
+click label:"Nightly tests"
+wait 0.5
+shot auto-new
+click id:auto-every
+wait 0.6
+shot auto-menu
+key escape
+click id:auto-create
+see label:"Nightly tests"
+click label:"Nightly tests"
+wait 0.5
+click id:auto-edit
+see id:auto-cancel
+click id:auto-cancel
+see id:auto-del
+click id:auto-del
+wait 0.5
+shot auto-delete
+click id:confirm-yes
+gone label:"Nightly tests"
+click id:auto-close
+gone id:auto-new

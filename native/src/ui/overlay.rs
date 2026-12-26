@@ -1,7 +1,7 @@
-//! What floats above the window: menus, questions, the side chat and the automations.
+//! What floats above the window: menus, questions, and the side chat.
 use super::{Shell, kit::*};
 use crate::{model::Store, motion::{self, Soft as _}, theme::t};
-use gpui_kit::{component::{input::{Input, InputEvent, InputState, Textarea, TextareaState}, text::{TextView, TextViewState}}, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::{input::{InputEvent, Textarea, TextareaState}, text::{TextView, TextViewState}}, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
 use std::{collections::HashMap, rc::Rc};
 
@@ -164,94 +164,5 @@ impl Render for Aside {
             .child(head).child(div().px(px(14.)).pb(px(10.)).child(model)).child(div().h(px(1.)).flex_none().bg(th.line)).child(list)
             .child(row().items_end().mx(px(12.)).mb(px(12.)).pl(px(14.)).pr(px(8.)).py(px(8.)).gap(px(8.)).rounded(px(18.)).bg(th.bg).border_1().border_color(th.line_strong)
                 .child(div().flex_1().min_w_0().pb(px(3.)).text_size(px(13.)).child(Textarea::new(&self.input).appearance(false).bordered(false))).child(send))
-    }
-}
-
-const EVERY: [(&str, &str); 5] = [("30m", "30 min"), ("1h", "Hourly"), ("6h", "6 hours"), ("1d", "Daily"), ("1w", "Weekly")];
-/// Button, name, task, how often, at.
-const PRESETS: [(&str, &str, &str, &str, &str); 3] = [
-    ("Morning summary", "Morning summary", "Summarise what changed in this project since yesterday: commits, open problems, and what you suggest doing next. Keep it short.", "1d", "09:00"),
-    ("Nightly tests", "Nightly tests", "Run the test suite. If anything fails, find the cause and report it with the failing output. Do not change code.", "1d", "02:00"),
-    ("Weekly dependencies", "Weekly dependency check", "Check the project's dependencies for updates and known security advisories. Report what to update and the risk of each.", "1w", "10:00"),
-];
-pub struct Automations { store: Entity<Store>, title: Entity<InputState>, task: Entity<TextareaState>, at: Entity<InputState>, date: Entity<InputState>, to: String, every: &'static str, once: bool, sel: Option<String>, _subs: Vec<Subscription> }
-pub struct Closed;
-impl EventEmitter<Closed> for Automations {}
-fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
-
-impl Automations {
-    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        store.update(cx, |s, cx| s.load_page("schedules:list", cx));
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder(crate::lang::literal("Morning summary")));
-        let task = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 8).placeholder(crate::lang::literal("What the agent gets each time, as you would write it in chat.")));
-        let at = cx.new(|cx| InputState::new(window, cx).default_value("09:00")); let date = cx.new(|cx| InputState::new(window, cx).placeholder("2026-12-31 09:00"));
-        let subs = vec![cx.observe(&store, |_, _, cx| cx.notify()), cx.observe(&title, |_, _, cx| cx.notify()), cx.observe(&task, |_, _, cx| cx.notify()), cx.observe(&date, |_, _, cx| cx.notify())];
-        Self { store, title, task, at, date, to: "boss".into(), every: "1d", once: false, sel: None, _subs: subs }
-    }
-    fn run(&self, channel: &'static str, args: Value, cx: &mut Context<Self>) { self.store.update(cx, |s, cx| s.call(channel, args, cx, |s, _, cx| s.load_page("schedules:list", cx))); }
-    fn values(&self, cx: &App) -> (String, String, String, String) { let v = |e: &Entity<InputState>| e.read(cx).value().trim().to_string(); (v(&self.title), self.task.read(cx).value().trim().to_string(), v(&self.at), v(&self.date)) }
-    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (title, task, at, date) = self.values(cx); if title.is_empty() || task.is_empty() || (self.once && date.is_empty()) { return }
-        self.run("schedules:add", json!([{ "title": title, "why": "", "task": task, "to": self.to, "every": if self.once { "" } else { self.every }, "at": if self.once { date } else { at } }]), cx);
-        self.title.update(cx, |i, cx| i.set_value("", window, cx)); self.task.update(cx, |i, cx| i.set_value("", window, cx));
-    }
-    fn chip(id: &'static str, label: &'static str, on: bool, cx: &App) -> Press {
-        let th = t(cx); let h = th.hover;
-        row().id(id).control(label).h(px(32.)).px(px(14.)).flex_none().rounded_full().border_1().border_color(if on { th.primary } else { th.line_strong }).bg(if on { th.primary } else { th.bg }).text_color(if on { th.on_primary } else { th.text_2 }).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).cursor_pointer().when(!on, |d| d.soft(h)).child(tr(label))
-    }
-    fn half(&self, label: &'static str, once: bool, cx: &mut Context<Self>) -> Press {
-        let th = t(cx); let on = self.once == once;
-        row().id(label).control(label).flex_1().h(px(26.)).justify_center().rounded_full().cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).bg(if on { th.primary } else { transparent_black() }).text_color(if on { th.on_primary } else { th.text_2 }).child(tr(label)).on_click(cx.listener(move |s, _, _, cx| { s.once = once; cx.notify(); }))
-    }
-    fn detail(&self, s: &Value, cx: &mut Context<Self>) -> AnyElement {
-        let th = t(cx); let id = g(s, "id"); let status = g(s, "status"); let (a, b) = (id.clone(), id.clone());
-        let turn = |label: &'static str, next: &'static str, cx: &mut Context<Self>| { let id = id.clone(); pill(label, label, false, cx).on_click(cx.listener(move |s, _, _, cx| s.run("schedules:status", json!([id, next]), cx))) };
-        let mut buttons = row().gap(px(8.));
-        match status.as_str() { "pending" => buttons = buttons.child(turn("Approve", "active", cx)), "active" => buttons = buttons.child(turn("Pause", "paused", cx)), "paused" => buttons = buttons.child(turn("Resume", "active", cx)), _ => {} }
-        if status != "pending" && status != "done" { buttons = buttons.child(pill("auto-run", "Run now", false, cx).on_click(cx.listener(move |s, _, _, cx| s.run("schedules:run-now", json!([a]), cx)))); }
-        let buttons = buttons.child(pill("auto-del", "Delete", false, cx).text_color(th.danger).on_click(cx.listener(move |s, _, _, cx| { s.sel = None; s.run("schedules:remove", json!([b]), cx); })));
-        col().gap(px(14.)).child(display(g(s, "title"), 24., cx)).child(div().text_size(px(13.)).text_color(th.text_2).child(g(s, "why")))
-            .child(div().p(px(14.)).rounded(px(12.)).bg(th.bg).text_size(px(13.)).line_height(relative(1.5)).child(g(s, "task")))
-            .child(mono(format!("To {} · {} runs · {}", g(s, "to"), s["runs"], g(s, "lastNote")), 11.5, cx).text_color(th.text_3)).child(buttons).into_any_element()
-    }
-    fn form(&self, agents: Vec<String>, cx: &mut Context<Self>) -> AnyElement {
-        let th = t(cx); let once = self.once; let (title, task, _, date) = self.values(cx); let ready = !title.is_empty() && !task.is_empty() && (!once || !date.is_empty());
-        let label = |x: &'static str| div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(x);
-        let field = || div().px(px(6.)).py(px(1.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line_strong);
-        let i = agents.iter().position(|a| *a == self.to).unwrap_or(0); let next = agents.get((i + 1) % agents.len().max(1)).cloned().unwrap_or_else(|| "boss".into());
-        let presets = PRESETS.iter().map(|p| Self::chip(p.0, p.0, false, cx).h(px(28.)).on_click(cx.listener(move |s, _, w, cx| {
-            s.title.update(cx, |i, cx| i.set_value(p.1, w, cx)); s.task.update(cx, |i, cx| i.set_value(p.2, w, cx)); s.at.update(cx, |i, cx| i.set_value(p.4, w, cx)); s.every = p.3; s.once = false; cx.notify();
-        }))).collect::<Vec<_>>();
-        let every = EVERY.iter().map(|e| Self::chip(e.0, e.1, self.every == e.0, cx).on_click(cx.listener(move |s, _, _, cx| { s.every = e.0; cx.notify(); }))).collect::<Vec<_>>();
-        let to = row().id("auto-to").control("Send to").h(px(34.)).px(px(12.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line_strong).cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(div().flex_1().child(self.to.clone())).child(icon("chevron-down", 13., th.text_3)).on_click(cx.listener(move |s, _, _, cx| { s.to = next.clone(); cx.notify(); }));
-        let repeat = row().h(px(34.)).p(px(3.)).rounded_full().bg(th.bg).border_1().border_color(th.line_strong).child(self.half("Repeats", false, cx)).child(self.half("Once", true, cx));
-        let create = row().id("auto-create").control("Create").h(px(32.)).px(px(16.)).rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).bg(if ready { th.primary } else { th.raised }).text_color(if ready { th.on_primary } else { th.text_3 }).child(tr("Create")).on_click(cx.listener(|s, _, w, cx| s.create(w, cx)));
-        col().gap(px(16.)).child(row().gap(px(7.)).child(div().pr(px(3.)).text_size(px(11.)).text_color(th.text_3).child(crate::lang::literal("START FROM"))).children(presets))
-            .child(col().gap(px(7.)).child(label("Name")).child(field().child(Input::new(&self.title).appearance(false).bordered(false))))
-            .child(col().gap(px(7.)).child(label("Task")).child(field().child(Textarea::new(&self.task).appearance(false).bordered(false))))
-            .child(row().gap(px(12.)).child(col().flex_1().gap(px(7.)).child(label("Send to")).child(to)).child(col().flex_1().gap(px(7.)).child(label("Repeat")).child(repeat)))
-            .child(row().items_end().gap(px(7.)).when(!once, |d| d.children(every)).child(col().when(!once, |d| d.ml(px(5.))).gap(px(7.)).w(px(if once { 220. } else { 120. })).child(label("At")).child(field().child(Input::new(if once { &self.date } else { &self.at }).appearance(false).bordered(false)))))
-            .child(row().child(create)).into_any_element()
-    }
-}
-impl Render for Automations {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = t(cx); let store = self.store.read(cx); let agents: Vec<String> = store.agents.iter().map(|a| a.name.clone()).collect();
-        let list = store.pages.get("schedules:list").and_then(|r| r.as_ref().ok()).and_then(|v| v.as_array().cloned()).unwrap_or_default();
-        let current = self.sel.as_ref().and_then(|id| list.iter().find(|s| s["id"].as_str() == Some(id)).cloned()); let fresh = current.is_none(); let ink = if fresh { th.on_primary } else { th.text };
-        let rows = list.iter().enumerate().map(|(i, s)| {
-            let id = g(s, "id"); let on = self.sel.as_deref() == Some(&id); let h = th.hover;
-            let r = col().id(("auto", i)).control(g(s, "title")).px(px(16.)).py(px(10.)).gap(px(2.)).rounded(px(14.)).cursor_pointer().bg(if on { th.selected } else { th.raised }).soft(h).child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(g(s, "title"))).child(mono(format!("{} {}", g(s, "time"), g(s, "status")), 11., cx).text_color(th.text_3)).on_click(cx.listener(move |s, _, _, cx| { s.sel = Some(id.clone()); cx.notify(); }));
-            motion::rise(r, ("auto-in", i), 8., 24 * i as u64, cx)
-        }).collect::<Vec<_>>();
-        let left = col().id("auto-list").w(px(258.)).h_full().flex_none().gap(px(6.)).overflow_y_scroll()
-            .child(row().id("auto-new").control("New automation").h(px(42.)).flex_none().px(px(16.)).gap(px(10.)).rounded(px(14.)).cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).bg(if fresh { th.primary } else { th.raised }).text_color(ink).child(icon("plus", 14., ink)).child(crate::lang::literal("New automation")).on_click(cx.listener(|s, _, _, cx| { s.sel = None; cx.notify(); })))
-            .when(rows.is_empty(), |d| d.child(div().pt(px(8.)).text_size(px(12.)).line_height(relative(1.5)).text_color(th.text_3).child(crate::lang::literal("Nothing runs on a timer yet. Start from a preset, or ask the boss: \"every morning, summarise yesterday\".")))).children(rows);
-        let right = match &current { Some(s) => self.detail(s, cx), None => self.form(agents, cx) };
-        let card = col().w(px(920.)).h(px(690.)).max_h(relative(0.9)).px(px(18.)).pt(px(14.)).pb(px(18.)).gap(px(10.)).rounded(px(th.shape.lg)).bg(th.surface).border_1().border_color(th.line_strong).shadow_lg().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(row().child(display("Automations", 24., cx)).child(div().flex_1()).child(round("auto-close", "x", "Close automations", cx).on_click(cx.listener(|_, _, _, cx| cx.emit(Closed)))))
-            .child(row().items_start().flex_1().min_h_0().gap(px(24.)).child(left).child(div().id("auto-form").flex_1().min_w_0().h_full().overflow_y_scroll().child(right)))
-            .child(div().px(px(18.)).text_size(px(11.)).line_height(relative(1.5)).text_color(th.text_3).child(crate::lang::literal("Automations send the task to an agent of the open team, with nobody at the keyboard. Check your providers' terms: unattended runs may expect an API key rather than a personal subscription.")));
-        scrim("auto-scrim", 0.6).flex().items_center().justify_center().on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(Closed))).child(motion::rise(card, "auto-card", 16., 0, cx))
     }
 }
