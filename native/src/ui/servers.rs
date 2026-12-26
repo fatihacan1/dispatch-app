@@ -17,7 +17,7 @@ impl Render for Drag { fn render(&mut self, _: &mut Window, cx: &mut Context<Sel
 #[derive(Clone, Copy, PartialEq)] enum Form { Server, Vpn }
 pub struct Servers {
     store: Entity<Store>, pub list: Vec<Value>, vpns: Vec<Value>, calls: Vec<Value>, icons: HashMap<String, Arc<Image>>, ready: bool, selected: Option<String>, active: Option<String>, terms: HashMap<String, Entity<TerminalView>>, error: String,
-    form: Option<(Form, Value)>, fields: HashMap<&'static str, Entity<InputState>>, note: Entity<TextareaState>, conf: Entity<TextareaState>, password: bool, busy: bool, testing: bool, test: Option<(bool, String)>, form_error: String, waiting: Vec<Value>, _subs: Vec<Subscription>,
+    form: Option<(Form, Value)>, fields: HashMap<&'static str, Entity<InputState>>, note: Entity<TextareaState>, conf: Entity<TextareaState>, password: bool, busy: bool, testing: bool, test: Option<(bool, String)>, form_error: String, waiting: Vec<Value>, project: std::path::PathBuf, _subs: Vec<Subscription>,
 }
 impl EventEmitter<Ask> for Servers {}
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
@@ -39,14 +39,17 @@ impl Servers {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let fields: HashMap<_, _> = FIELDS.iter().map(|(k, hint, hide)| (*k, cx.new(|cx| InputState::new(window, cx).placeholder(*hint).masked(*hide)))).collect();
         let note = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).placeholder(crate::lang::literal("Agents read this. e.g. Ubuntu 24, runs the shop API in /srv/shop with docker compose"))); let conf = cx.new(|cx| TextareaState::new(window, cx).auto_grow(7, 12).placeholder("[Interface]\nPrivateKey = ...\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = ...\nEndpoint = vpn.example.com:51820"));
-        let mut subs = vec![cx.observe_in(&store, window, |s: &mut Self, st, w, cx| { if !s.ready && st.read(cx).core.is_some() { s.ready = true; s.load(w, cx); } cx.notify(); }), cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, v) = e { match c.as_str() { "servers-changed" | "vpns-changed" => s.load(w, cx), "servers-log" => { let same = |x: &Value| x["id"] == v["id"]; s.waiting.retain(|x| !same(x)); if g(v, "status") == "waiting" { s.waiting.push(v.clone()); } s.calls.retain(|x| !same(x)); s.calls.push(v.clone()); let n = s.calls.len().saturating_sub(100); s.calls.drain(..n); cx.notify(); } _ => {} } })];
+        let mut subs = vec![cx.observe_in(&store, window, |s: &mut Self, st, w, cx| { if !s.ready && st.read(cx).core.is_some() { s.ready = true; s.load(w, cx); }
+            // Every project has questions of its own: those of the one before cannot be answered from here.
+            let now = st.read(cx).project.clone(); if s.ready && now != s.project { s.project = now; s.waiting.clear(); s.ask_pending(w, cx); } cx.notify(); }), cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, v) = e { match c.as_str() { "servers-changed" | "vpns-changed" => s.load(w, cx), "servers-log" => { let same = |x: &Value| x["id"] == v["id"]; s.waiting.retain(|x| !same(x)); if g(v, "status") == "waiting" { s.waiting.push(v.clone()); } s.calls.retain(|x| !same(x)); s.calls.push(v.clone()); let n = s.calls.len().saturating_sub(100); s.calls.drain(..n); cx.notify(); } _ => {} } })];
         for e in fields.values() { subs.push(cx.observe(e, |_, _, cx| cx.notify())); } subs.push(cx.observe(&conf, |_, _, cx| cx.notify()));
-        Self { store, list: vec![], vpns: vec![], calls: vec![], icons: HashMap::new(), ready: false, selected: None, active: None, terms: HashMap::new(), error: String::new(), form: None, fields, note, conf, password: false, busy: false, testing: false, test: None, form_error: String::new(), waiting: vec![], _subs: subs }
+        Self { store, list: vec![], vpns: vec![], calls: vec![], icons: HashMap::new(), ready: false, selected: None, active: None, terms: HashMap::new(), error: String::new(), form: None, fields, note, conf, password: false, busy: false, testing: false, test: None, form_error: String::new(), waiting: vec![], project: Default::default(), _subs: subs }
     }
+    fn ask_pending(&self, window: &mut Window, cx: &mut Context<Self>) { ask(&self.store, "servers:pending", json!([]), window, cx, |s: &mut Self, r, _, cx| if let Ok(Value::Array(l)) = r { s.waiting = l; cx.notify(); }); }
     pub fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         ask(&self.store, "servers:list", json!([]), window, cx, |s: &mut Self, r, _, _| if let Ok(Value::Array(l)) = r { for x in &l { let (id, src) = (g(x, "id"), g(x, "icon")); match picture(&src) { Some(p) => { s.icons.insert(id, p); } None => { s.icons.remove(&id); } } } s.list = l; });
         ask(&self.store, "vpns:list", json!([]), window, cx, |s: &mut Self, r, _, _| if let Ok(Value::Array(l)) = r { s.vpns = l; });
-        ask(&self.store, "servers:log", json!([]), window, cx, |s: &mut Self, r, _, _| if let Ok(Value::Array(l)) = r { s.calls = l; }); ask(&self.store, "servers:pending", json!([]), window, cx, |s: &mut Self, r, _, _| if let Ok(Value::Array(l)) = r { s.waiting = l; });
+        ask(&self.store, "servers:log", json!([]), window, cx, |s: &mut Self, r, _, _| if let Ok(Value::Array(l)) = r { s.calls = l; });
     }
     fn shells(&self, id: &str, cx: &App) -> Vec<Value> { self.store.read(cx).shells.as_array().into_iter().flatten().filter(|x| x["server"] == json!(id)).cloned().collect() }
     fn live(&self, id: &str, cx: &App) -> bool { self.shells(id, cx).iter().any(|x| !yes(x, "exited")) }
@@ -201,13 +204,18 @@ impl Servers {
             row().id(("bar-srv", i)).control(format!("Open {}", g(x, "name"))).h(px(30.)).pl(px(4.)).pr(px(12.)).gap(px(6.)).flex_none().rounded_full().bg(th.surface).cursor_pointer().soft(hover).active(|s| s.opacity(0.7)).text_size(px(12.5)).text_color(th.text_2).child(self.badge(&g(x, "name"), self.icons.get(&id).cloned(), 20., cx)).child(g(x, "name")).on_click(move |_, w, cx| open(i1.clone(), w, cx))
                 .on_drag(Drag(id, g(x, "name").into()), |d, _, _, cx| { let d = d.clone(); cx.new(|_| d) }).on_drag_move(cx.listener(move |s, e: &DragMoveEvent<Drag>, w, cx| if e.bounds.contains(&e.event.position) { let from = e.drag(cx).0.clone(); s.pass(&from, &i2, w, cx); })) }))
     }
-    /// An agent wants to run something on a server that is set to "Ask me". Shown over any page.
+    pub fn asking(&self) -> bool { !self.waiting.is_empty() }
+    /// An agent wants to run something on a server that is set to "Ask me". Shown over any page; only a button answers, so a click beside it denies nothing.
     pub fn approval(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let c = self.waiting.first()?; let th = t(cx); let id = c["id"].clone(); let me = cx.entity().downgrade(); let more = self.waiting.len() - 1;
-        let answer = move |ok: bool| { let (me, id) = (me.clone(), id.clone()); move |w: &mut Window, cx: &mut App| { let _ = me.update(cx, |s, cx| { s.waiting.retain(|x| x["id"] != id); ask(&s.store, "servers:approve", json!([id, ok]), w, cx, |_: &mut Self, _, _, _| {}); cx.notify(); }); } }; let (no, yes_) = (answer(false), answer(true));
-        let body = col().gap(px(10.)).child(div().text_size(px(12.5)).text_color(th.text_2).child(if g(c, "tool") == "server_run" { "Command to run over SSH:" } else { "File copy:" })).child(div().id("approve-cmd").max_h(px(240.)).overflow_y_scroll().px(px(12.)).py(px(10.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line).child(mono(g(c, "action"), 12.5, cx)));
-        let foot = row().gap(px(8.)).when(more > 0, |d| d.child(div().text_size(px(12.)).text_color(th.text_3).child(format!("{more} more waiting")))).child(div().flex_1()).child(button("approve-no", "Deny", false, false, cx).on_click(move |_, w, cx| no(w, cx))).child(button("approve-yes", "Allow", true, false, cx).on_click(move |_, w, cx| yes_(w, cx)));
-        Some(modal("approve", format!("{} wants to use {}", g(c, "agent"), g(c, "server")), 560., body.into_any_element(), foot.into_any_element(), Rc::new(answer(false)), window, cx))
+        let c = self.waiting.first()?; let th = t(cx); let id = c["id"].clone(); let me = cx.entity().downgrade(); let more = self.waiting.len() - 1; let run = g(c, "tool") == "server_run";
+        let answer = |ok: bool, always: bool| { let (me, id) = (me.clone(), id.clone()); move |_: &ClickEvent, w: &mut Window, cx: &mut App| { let _ = me.update(cx, |s, cx| { s.waiting.retain(|x| x["id"] != id); ask(&s.store, "servers:approve", json!([id, ok, always]), w, cx, |_: &mut Self, _, _, _| {}); cx.notify(); }); } };
+        let sv = self.list.iter().find(|x| x["id"] == c["serverId"]); let at = sv.map(|x| { let u = g(x, "user"); if u.is_empty() { g(x, "host") } else { format!("{u}@{}", g(x, "host")) } }).unwrap_or_default(); let name = g(c, "server");
+        let body = col().w_full().gap(px(14.))
+            .child(row().gap(px(10.)).child(self.badge(&name, self.icons.get(&g(c, "serverId")).cloned(), 28., cx)).child(div().flex_none().max_w(px(220.)).truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.text).child(name)).child(mono(at, 12.5, cx).min_w_0().truncate().text_color(th.text_3)))
+            .child(div().id("approve-cmd").max_h(px(190.)).overflow_y_scroll().px(px(14.)).py(px(12.)).rounded(px(12.)).bg(th.bg).child(mono(g(c, "action"), 13., cx).line_height(relative(1.55)).text_color(th.text)));
+        let agent = g(c, "agent"); let tr = crate::lang::turkish(); let who = if tr { format!("{agent} bekliyor") } else { format!("{agent} is waiting") }; let who = if more > 0 { format!("{who} (+{more})") } else { who };
+        let foot = row().gap(px(4.)).child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(th.text_3).child(who)).child(button("approve-no", "Deny", false, false, cx).on_click(answer(false, false))).child(button("approve-always", "Always on this server", false, false, cx).on_click(answer(true, true))).child(button("approve-yes", "Allow", true, false, cx).ml(px(4.)).on_click(answer(true, false)));
+        Some(modal("server-question", if run { "Allow this command?" } else { "Allow this file copy?" }.into(), 540., body.into_any_element(), foot.into_any_element(), Rc::new(|_, _| {}), window, cx))
     }
 }
 impl Render for Servers {

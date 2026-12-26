@@ -1,3 +1,7 @@
+0.2.56
+- **The question before an agent uses a server has a window of its own:** the server, the whole command, and three clear answers: Deny, Always on this server, Allow. A click beside it no longer denies by accident, and the oldest question comes first.
+- **It reaches the phone too.** Until now a phone heard nothing, and the agent waited without a word. It comes as a notification and as a window; Face ID guards it where you turned that on.
+- **After a change of project its own questions are asked,** not those of the project before.
 0.2.55
 - **A new Windows computer needs nothing prepared.** Codex comes with its own installer. Where OpenCode, Gemini, Copilot, Qoder, web search or a skill needs Node.js, Git or Python, Dispatch fetches it into its own folder, without administrator rights. What was just installed is found without a restart.
 - **Bypass is there when you choose it.** On a new computer Claude asked a hidden question first, and after a restart the window showed the mode of the old conversation. The window and the terminal now say the same, and the other modes of Claude change also while it works.

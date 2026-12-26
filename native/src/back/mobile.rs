@@ -389,7 +389,7 @@ impl Mobile {
         if channel == "operation-reset" { self.event_api("chat:update", &format!("chat:{project}"), "chat:update", json!([project])); self.event_lazy("approvals:changed", &format!("approvals:{project}"), Lazy::Value(json!({ "projectId": project }))); }
         if channel == "accounts-changed" { self.event("accounts:changed", json!({ "provider": s(value) })); }
         if ["agent-action", "starting", "enlisted", "attention", "question", "activity", "operation-reset"].contains(&channel) { self.event_lazy("agents:changed", &format!("agents:{project}"), Lazy::Value(json!({ "projectId": project }))); }
-        if channel == "attention" || channel == "question" { self.event_lazy("approvals:changed", &format!("approvals:{project}"), Lazy::Value(json!({ "projectId": project }))); }
+        if channel == "attention" || channel == "question" || channel == "servers-log" { self.event_lazy("approvals:changed", &format!("approvals:{project}"), Lazy::Value(json!({ "projectId": project }))); }
         if self.push.registered() > 0 && let Some(me) = self.me.upgrade() { let (p, c, v) = (project.to_string(), channel.to_string(), value.clone()); std::thread::spawn(move || me.push_for(&p, &c, &v)); }
     }
     /// Pushes to paired phones. Short plain text only: names and a few words, never file contents.
@@ -408,6 +408,9 @@ impl Mobile {
         } else if channel == "attention" && js::truthy(&value["reason"]) && value["reason"] != "Exited" {
             std::thread::sleep(Duration::from_millis(1500)); // The question itself comes about now and says more: it goes first, and this one is then left out.
             self.push.notify("approval", &json!({ "title": who, "body": waits_for(&s(&value["reason"]), tr), "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
+        } else if channel == "servers-log" && value["status"] == "waiting" {
+            let n = s(&value["agent"]); let sv = s(&value["server"]);
+            self.push.notify("approval", &json!({ "title": format!("{} · {project}", if n == "boss" { "Boss".into() } else { n }), "body": if tr { format!("{sv} sunucusunu kullanmak için onayını bekliyor") } else { format!("Needs your OK to use the server {sv}") }, "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
         } else if channel == "outputs" && let Some(list) = value.as_array() {
             let ids: Vec<String> = list.iter().map(|o| [&o["id"], &o["file"], &o["path"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_default()).collect();
             let seen = self.pushed.lock().unwrap().insert(project_id.into(), ids.clone()); let Some(seen) = seen else { return };
@@ -544,6 +547,11 @@ impl Mobile {
         let trusted = { let mut t = self.trusted.lock().unwrap(); t.retain(|_, (at, _)| js::now() - *at < TRUST_WAIT); t.get(&s(p)).cloned() };
         for (name, reason) in att.as_object().into_iter().flatten() { if q[name].is_null() { let r = js::lit(Some(reason)); out.push(json!({ "id": format!("att:{name}"), "agentName": name, "command": r, "reason": "Look at its terminal on the computer.", "answerable": false, "dangerous": false, "createdAt": "" }));
             if reason == "Trust folder" { let hand = trusted.as_ref().map(|(_, l)| l.contains(name)); if hand == Some(false) { out.pop(); } else if let Some(o) = out.last_mut() { o["kind"] = "trust".into(); if hand.is_some() { o["manual"] = true.into(); } } } } }
+        // A command on a server that is set to "Ask me". Newer phones say it with `server`; older ones show the words and the same three buttons.
+        let tr = crate::lang::turkish();
+        for x in self.on(p, "servers:pending", json!([])).unwrap_or(json!([])).as_array().into_iter().flatten() { let (id, name, copy) = (s(&x["id"]), s(&x["server"]), x["tool"] != "server_run");
+            let say = match (tr, copy) { (false, false) => format!("Wants to run this on {name}."), (false, true) => format!("Wants to copy this file, {name}."), (true, false) => format!("Bunu {name} sunucusunda çalıştırmak istiyor."), (true, true) => format!("Bu dosyayı kopyalamak istiyor, sunucu: {name}.") };
+            out.push(json!({ "id": format!("s:{id}"), "key": id, "agentName": s(&x["agent"]), "command": s(&x["action"]), "reason": say, "dangerous": true, "createdAt": Self::ago(&x["time"]), "server": { "name": name, "copy": copy } })); }
         out.into()
     }
     /// The port of a tool's page, when the user lets phones open it.
@@ -587,7 +595,10 @@ impl Mobile {
             // Phones from before ask without a word and answer in the project in front, so they see only that one.
             "approvals:list" => if a(0) == "all" { self.all_approvals() } else { self.approvals(&Value::Null) },
             // (approval, word, project, answers, key): the key is the question itself, so an answer that comes late or twice never lands on the next one.
-            "approvals:resolve" => { let id = js::lit(Some(&a(0))); let Some(name) = id.strip_prefix("q:") else { bail!("Only questions can be answered from the phone") };
+            "approvals:resolve" => { let id = js::lit(Some(&a(0)));
+                // Its id is the command itself: an answer that comes twice or late finds nothing and does nothing.
+                if let Some(one) = id.strip_prefix("s:") { let w = s(&a(1)); if !["yes", "always", "no"].contains(&w.as_str()) { bail!("Not an answer: {w}") } self.on(&a(2), "servers:approve", json!([one, w != "no", w == "always"]))?; return Ok(self.all_approvals()) }
+                let Some(name) = id.strip_prefix("q:") else { bail!("Only questions can be answered from the phone") };
                 let mut done = self.answers.lock().unwrap(); done.retain(|_, at| js::now() - *at < 600_000); let key = a(4); let mark = format!("{}|{name}|{}", s(&a(2)), s(&key)); if key.is_string() && done.contains_key(&mark) { return Ok(self.all_approvals()) } let open = self.on(&a(2), "questions:list", json!([]))?; if key.is_string() && open[name].is_object() && open[name]["id"] != key { bail!("{name} asks something else now.") }
                 let answer = phone_answer(&open[name], &s(&a(1)), &a(3))?; self.on(&a(2), "question:answer", if key.is_string() { json!([name, answer, key]) } else { json!([name, answer]) })?; if key.is_string() { done.insert(mark, js::now()); } drop(done); if args[3].is_null() && args.as_array().is_some_and(|l| l.len() < 4) { self.approvals(&a(2)) } else { self.all_approvals() } }
             // (project): every agent of it that asks whether to trust the folder gets its yes. Nobody asks: nothing is trusted.
@@ -890,6 +901,13 @@ fn phone_with(answer: impl Fn(&str, &Value) -> Result<Value> + Send + Sync + 'st
 }
 #[cfg(test)]
 fn times(log: &Arc<Mutex<Vec<(String, Value)>>>, ch: &str) -> usize { log.lock().unwrap().iter().filter(|(c, _)| c == ch).count() }
+#[test]
+fn a_command_on_a_server_asks_the_phone_too() {
+    let (m, log) = phone_with(|ch, _| Ok(match ch { "servers:pending" => json!([{ "id": "c1", "time": js::now(), "agent": "boss", "server": "albedo", "serverId": "x", "tool": "server_run", "action": "uptime", "status": "waiting" }]), "servers:approve" => json!(true), _ => json!({}) }));
+    let l = m.api("approvals:list", &json!(["all"]), "phone").unwrap(); assert_eq!((l[0]["id"].as_str(), l[0]["command"].as_str(), l[0]["server"]["name"].as_str(), l[0]["projectId"].as_str()), (Some("s:c1"), Some("uptime"), Some("albedo"), Some("/p"))); assert!(l[0]["kind"].is_null(), "older phones know only their own kinds");
+    for w in ["yes", "always", "no"] { m.api("approvals:resolve", &json!(["s:c1", w, "/p", null, "c1"]), "phone").unwrap(); } assert!(m.api("approvals:resolve", &json!(["s:c1", "maybe", "/p"]), "phone").is_err());
+    let said: Vec<Value> = log.lock().unwrap().iter().filter(|(c, _)| c == "servers:approve").map(|(_, a)| a.clone()).collect(); assert_eq!(said, [json!(["c1", true, false]), json!(["c1", true, true]), json!(["c1", false, false])]);
+}
 #[test]
 fn an_answer_that_comes_twice_or_late_never_lands_on_the_next_question() {
     let ask = |id: &str| json!({ "id": id, "kind": "menu", "account": true, "copies": true, "question": "Continue?", "options": ["Copy to b@x.y and continue", "Exit Claude Code"] });

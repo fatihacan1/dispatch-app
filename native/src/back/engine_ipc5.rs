@@ -136,7 +136,7 @@ impl Engine {
                 if let Ok(r) = fs::read_dir(&tmp) { for e in r.flatten() { let p = e.path().to_string_lossy().into_owned(); if is_mock(&p) { let _ = fs::remove_dir_all(&p); } } }
                 self.workspace.clone().into()
             }
-            "servers:approve" => self.servers_approve(&js::lit(a.get(0)), js::truthy(&arg(a, 1))).into(),
+            "servers:approve" => self.servers_approve(&js::lit(a.get(0)), js::truthy(&arg(a, 1)), js::truthy(&arg(a, 2))).into(),
             "servers:pending" => self.servers_pending(),
             "servers:log" => self.servers_log(),
             "vpns:list" => { let seal = self.seal(); super::vpns::Vpns::new(&self.global_dir().join("vpns.json"), &seal, &self.global_dir()).list().into() }

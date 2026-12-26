@@ -22,8 +22,18 @@ impl Engine {
             if let Some(h) = std::env::var_os("DISPATCH_TEST_HOME") { let _ = std::fs::write(Path::new(&h).join("servers-bridge-url"), &self.servers_bridge.url); }
         }
     }
-    pub fn servers_approve(&self, id: &str, ok: bool) -> bool { if let Some(t) = self.servers_bridge.pending.lock().unwrap().remove(id) { let _ = t.send(ok); } true }
-    pub fn servers_pending(&self) -> Value { let log = self.servers_bridge.log.lock().unwrap(); self.servers_bridge.pending.lock().unwrap().keys().filter_map(|id| log.iter().find(|l| l["id"] == id.as_str()).cloned()).collect::<Vec<_>>().into() }
+    /// `always`: the server is set to "Allowed", and what else waits for it goes on as well.
+    pub fn servers_approve(&mut self, id: &str, ok: bool, always: bool) -> bool {
+        let open = self.servers_pending(); let mut ids = vec![id.to_string()];
+        if let Some(x) = open.as_array().and_then(|l| l.iter().find(|x| x["id"] == id)).filter(|_| ok && always) {
+            let sv = s(&x["serverId"]); let seal = Seal::new(&self.global_dir()); let store = servers::Servers::new(&self.global_dir().join("servers.json"), Some(&seal));
+            if let Some(mut one) = store.list().into_iter().find(|v| v["id"] == sv.as_str()) { one["access"] = "on".into(); if store.save(&one).is_ok() { self.notify("servers-changed", Value::Null);
+                ids.extend(open.as_array().into_iter().flatten().filter(|v| v["serverId"] == sv.as_str() && v["id"] != id).map(|v| s(&v["id"]))); } }
+        }
+        for id in ids { if let Some(t) = self.servers_bridge.pending.lock().unwrap().remove(&id) { let _ = t.send(ok); } } true
+    }
+    /// The oldest first.
+    pub fn servers_pending(&self) -> Value { let log = self.servers_bridge.log.lock().unwrap(); let open = self.servers_bridge.pending.lock().unwrap(); log.iter().filter(|l| open.contains_key(&s(&l["id"]))).cloned().collect::<Vec<_>>().into() }
     pub fn servers_log(&self) -> Value { let log = self.servers_bridge.log.lock().unwrap(); log[log.len().saturating_sub(100)..].to_vec().into() }
 }
 fn handle(b: &Bridge, g: &PathBuf, me: &super::engine::Handle, v: &Value) -> Result<Value, String> {
