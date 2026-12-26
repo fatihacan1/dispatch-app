@@ -5,7 +5,7 @@ use super::{js::{self, compare, lit, read_json, text, trim, truthy}, net, small:
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, path::PathBuf, sync::{Arc, LazyLock, Mutex, RwLock, Weak}, time::Duration};
+use std::{collections::HashSet, path::PathBuf, sync::{Arc, LazyLock, Mutex, Weak}, time::Duration};
 
 const LOCAL_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 pub const PROVIDER_ENV: &str = "DISPATCH_PROVIDER_KEY";
@@ -15,6 +15,11 @@ static ICONS: LazyLock<HashSet<String>> = LazyLock::new(|| read_json(&js::shippe
 
 /// Seals and opens the API keys with Windows.
 pub struct Vault { pub seal: Box<dyn Fn(&str) -> Result<String> + Send + Sync>, pub open: Box<dyn Fn(&str) -> Result<String> + Send + Sync> }
+impl Vault {
+    /// The keys sealed with the key of this computer (DPAPI on Windows, the login Keychain on the mac). dir: ~/.dispatch
+    pub fn sealed(dir: &std::path::Path) -> Self { let a = std::sync::Arc::new(super::seal::Seal::new(dir)); let b = a.clone(); Self { seal: Box::new(move |t| a.seal(t)), open: Box::new(move |t| b.open(t)) } }
+}
+#[cfg(test)]
 impl Default for Vault { fn default() -> Self { Self { seal: Box::new(|_| bail!("This computer cannot store API keys securely.")), open: Box::new(|_| Ok(String::new())) } } }
 
 fn file() -> PathBuf { js::dispatch_home().join("local-ai.json") }
@@ -56,33 +61,50 @@ fn props_window(base: &str) -> u64 {
 }
 fn router(model: &str) -> bool { re!(r"(?i)^(auto|router|default|best)$").is_match(model) }
 
-pub struct LocalAi { vault: RwLock<Vault>, measured: Mutex<Arc<dyn Fn() + Send + Sync>>, me: Weak<LocalAi> }
+pub struct LocalAi { vault: Vault, measured: Mutex<Arc<dyn Fn() + Send + Sync>>, me: Weak<LocalAi> }
 impl LocalAi {
-    pub fn new(vault: Vault) -> Arc<Self> { Arc::new_cyclic(|me| Self { vault: RwLock::new(vault), measured: Mutex::new(Arc::new(|| {})), me: me.clone() }) }
-
-
+    pub fn new(vault: Vault) -> Arc<Self> { Arc::new_cyclic(|me| Self { vault, measured: Mutex::new(Arc::new(|| {})), me: me.clone() }) }
     fn raw(&self) -> Vec<Value> {
         let items = match read_json(&file()) { Some(Value::Array(a)) => a, Some(x) => vec![x], None => return vec![] }; let mut out = vec![];
-        for item in &items { let Ok(mut m) = validate(item) else { return vec![] }; if truthy(&item["key"]) { m.insert("key".into(), lit(Some(&item["key"])).into()); } out.push(m.into()); } out
+        for item in &items { let Ok(mut m) = validate(item) else { continue }; if truthy(&item["key"]) { m.insert("key".into(), lit(Some(&item["key"])).into()); } out.push(m.into()); } out
     }
     fn write(&self, items: &[Value]) -> Result<()> { js::write_json(&file(), &json!(items)) }
     pub fn list(&self) -> Vec<Value> { self.raw().iter().map(strip).collect() }
     fn find(&self, model: &str) -> Option<Value> { let items = self.raw(); if !model.is_empty() && model != "default" { items.into_iter().find(|i| i["model"] == model) } else { items.into_iter().next() } }
     pub fn read(&self, model: &str) -> Option<Value> { self.find(model).map(|i| strip(&i)) }
-    pub fn api_key(&self, model: &str) -> String { let Some(k) = self.find(model).map(|i| text(&i["key"])).filter(|k| !k.is_empty()) else { return String::new() }; (self.vault.read().unwrap().open)(&k).unwrap_or_default() }
+    pub fn api_key(&self, model: &str) -> String { let Some(k) = self.find(model).map(|i| text(&i["key"])).filter(|k| !k.is_empty()) else { return String::new() }; (self.vault.open)(&k).unwrap_or_default() }
     /// config.apiKey: a new key (empty keeps the saved one); config.clearKey removes it. config.models: several models of one key (OpenRouter,
     /// EVREN ...) saved at once, each its own provider sharing the address, key and icon; one that is saved already is updated, never doubled.
+    /// config.from {name, baseURL}: the saved server being edited. Then models is all it shall have: the others of it go.
     pub fn save(&self, c: &Value) -> Result<Value> {
         let mut models: Vec<String> = vec![]; for m in c["models"].as_array().into_iter().flatten() { let m = trim(&lit(Some(m))).to_string(); if !m.is_empty() && !models.contains(&m) { models.push(m); } }
         let models: Vec<Value> = if models.is_empty() { vec![c["model"].clone()] } else { models.into_iter().map(Value::from).collect() }; if models.len() > 100 { bail!("Choose at most 100 models at once.") }
-        let values = models.iter().map(|m| { let mut x = c.as_object().cloned().unwrap_or_default(); x.insert("model".into(), m.clone()); x.insert("context".into(), js::or(&c["context"], &c["contexts"][lit(Some(m))]).clone()); validate(&x.into()) }).collect::<Result<Vec<_>>>()?;
-        let key = clean_key(&c["apiKey"])?; let mut items = self.raw(); let sealed = if key.is_empty() { String::new() } else { (self.vault.read().unwrap().seal)(&key)? }; let mut saved = vec![];
-        for v in values {
-            let model = text(&v["model"]).to_lowercase(); let index = items.iter().position(|i| text(&i["model"]).to_lowercase() == model);
-            let keep = if truthy(&c["clearKey"]) { String::new() } else if !sealed.is_empty() { sealed.clone() } else { index.map(|i| text(&items[i]["key"])).filter(|k| !k.is_empty()).or_else(|| items.iter().find(|i| i["baseURL"] == v["baseURL"] && truthy(&i["key"])).map(|i| text(&i["key"]))).unwrap_or_default() };
-            let mut e = v; if !keep.is_empty() { e.insert("key".into(), keep.into()); } let e = Value::from(e); match index { Some(i) => items[i] = e.clone(), None => items.push(e.clone()) } saved.push(e);
+        let mut items = self.raw(); let same = |a: &Value, b: &Value| text(a).to_lowercase() == text(b).to_lowercase();
+        // The size: typed, else the one it had (unless it shall be read anew), else what the server lists.
+        let values = models.iter().map(|m| { let mut x = c.as_object().cloned().unwrap_or_default(); let had = if truthy(&c["resize"]) { Value::Null } else { items.iter().find(|i| same(&i["model"], m) && Self::of(c, i)).map(|i| i["context"].clone()).unwrap_or(Value::Null) };
+            x.insert("model".into(), m.clone()); x.insert("context".into(), js::or(js::or(&c["context"], &had), &c["contexts"][lit(Some(m))]).clone()); validate(&x.into()) }).collect::<Result<Vec<_>>>()?;
+        // A model is found by its name alone, so one name cannot stand for two servers: say so instead of taking it from the other.
+        for v in &values { if let Some(i) = items.iter().find(|i| same(&i["model"], &v["model"]) && !Self::of(c, i) && (c["from"].is_object() || i["baseURL"] != v["baseURL"])) { bail!("{} is already saved under {}. Remove it there first, or leave it out here.", text(&v["model"]), text(&i["name"])) } }
+        let key = clean_key(&c["apiKey"])?; let sealed = if key.is_empty() { String::new() } else { (self.vault.seal)(&key)? };
+        let kept = items.iter().find(|i| Self::of(c, i) && truthy(&i["key"])).or_else(|| items.iter().find(|i| i["baseURL"] == values[0]["baseURL"] && truthy(&i["key"]))).map(|i| text(&i["key"])).unwrap_or_default();
+        let keep = if truthy(&c["clearKey"]) { String::new() } else if !sealed.is_empty() { sealed } else { kept };
+        let mut at = items.iter().rposition(|i| Self::of(c, i)).map_or(items.len(), |i| i + 1); let mut saved = vec![];
+        for mut e in values {
+            if !keep.is_empty() { e.insert("key".into(), keep.clone().into()); } let e = Value::from(e);
+            match items.iter().position(|i| same(&i["model"], &e["model"])) { Some(i) => items[i] = e.clone(), None => { items.insert(at, e.clone()); at += 1; } } saved.push(e);
         }
+        items.retain(|i| !Self::of(c, i) || saved.iter().any(|e| same(&e["model"], &i["model"])));
+        // The other models of this address use the new key as well.
+        if !key.is_empty() { for i in items.iter_mut().filter(|i| i["baseURL"] == saved[0]["baseURL"] && i["name"] == saved[0]["name"]) { i["key"] = keep.clone().into(); } }
         self.write(&items)?; let mut r = strip(&saved[0]); r["count"] = saved.len().into(); Ok(r)
+    }
+    /// Is this saved model one of the server being edited?
+    fn of(c: &Value, item: &Value) -> bool { c["from"].is_object() && item["name"] == c["from"]["name"] && item["baseURL"] == c["from"]["baseURL"] }
+    /// The key to ask a server with: the typed one, else the one saved for that server. Never the key of another one.
+    fn key_for(&self, c: &Value, base: &str) -> Result<String> {
+        let typed = clean_key(&c["apiKey"])?; if !typed.is_empty() { return Ok(typed) } let items = self.raw();
+        let Some(k) = items.iter().find(|i| Self::of(c, i) && truthy(&i["key"])).or_else(|| items.iter().find(|i| i["baseURL"] == base && truthy(&i["key"]))).map(|i| text(&i["key"])) else { return Ok(String::new()) };
+        (self.vault.open)(&k).map_err(|_| anyhow!("The saved API key cannot be read on this computer any more. Enter it again."))
     }
     /// The name shown for a saved model: the provider's, with the model when one key serves several.
     pub fn label(&self, model: &str) -> String { let items = self.raw(); let Some(i) = items.iter().find(|x| x["model"] == model) else { return String::new() }; if items.iter().filter(|x| x["name"] == i["name"]).count() > 1 { format!("{} · {}", text(&i["name"]), text(&i["model"])) } else { text(&i["name"]) } }
@@ -91,7 +113,7 @@ impl LocalAi {
     /// Does this server speak the OpenAI Responses API (what the Codex CLI needs)? One small POST to /responses: only a 2xx counts, a
     /// server without it answers 404/405/400 there and stays on the OpenCode way.
     pub fn probe_responses(&self, c: &Value) -> bool {
-        let Ok(v) = validate(&Self::with_model(c)) else { return false }; let Ok(k) = clean_key(&c["apiKey"]) else { return false }; let key = if k.is_empty() { self.api_key(&text(&v["model"])) } else { k };
+        let Ok(v) = validate(&Self::with_model(c)) else { return false }; let Ok(key) = self.key_for(c, &text(&v["baseURL"])) else { return false };
         let body = json!({ "model": v["model"], "input": "ping", "max_output_tokens": 16 }).to_string(); let limit = Duration::from_secs(if is_local(&text(&v["baseURL"])) { 8 } else { 20 });
         let mut r = net::agent(limit).post(&format!("{}/responses", text(&v["baseURL"]))).header("content-type", "application/json"); if !key.is_empty() { r = r.header("authorization", format!("Bearer {key}")); }
         match r.send(body.as_bytes()) { Ok(mut a) => { let s = a.status().as_u16(); let _ = a.body_mut().read_to_vec(); (200..300).contains(&s) } Err(_) => false }
@@ -115,7 +137,7 @@ impl LocalAi {
         if window > 0 { a.extend(["-c".into(), format!("model_context_window={window}"), "-c".into(), format!("model_auto_compact_token_limit={}", (((window as f64) * 0.85).floor() as i64 - 16384).max(8192))]); } a
     }
     pub fn check(&self, c: &Value) -> Result<Value> {
-        let v = match validate(&Self::with_model(c)) { Ok(v) => v, Err(e) => return Ok(json!({ "ok": false, "error": e.to_string() })) }; let base = text(&v["baseURL"]); let key = clean_key(&c["apiKey"])?; let key = if key.is_empty() { self.api_key(&text(&v["model"])) } else { key };
+        let v = match validate(&Self::with_model(c)) { Ok(v) => v, Err(e) => return Ok(json!({ "ok": false, "error": e.to_string() })) }; let base = text(&v["baseURL"]); let key = match self.key_for(c, &base) { Ok(k) => k, Err(e) => return Ok(json!({ "ok": false, "error": e.to_string() })) };
         let r: std::result::Result<Value, String> = (|| {
             let a = get(&format!("{base}/models"), &key, Duration::from_secs(if is_local(&base) { 4 } else { 10 }))?;
             if !a.ok() { let code = text(&a.json().unwrap_or_default()["error"]["code"]); if a.status == 401 { return Err((if key.is_empty() { "This server needs an API key." } else { "The API key was rejected (HTTP 401)." }).into()) } if code == "terms_not_accepted" { return Err("Accept the provider's terms of use first (on its website), then test again.".into()) } return Err(format!("Server returned HTTP {}{}", a.status, if code.is_empty() { String::new() } else { format!(" ({code})") })) }
@@ -145,5 +167,28 @@ impl LocalAi {
         let mut opts = Map::new(); opts.insert("baseURL".into(), v["baseURL"].clone()); if !key.is_empty() { opts.insert("apiKey".into(), key.into()); }
         let mut models = Map::new(); models.insert(text(&v["model"]), json!({ "name": v["model"], "limit": { "context": pick("context", 16384, HOSTED_CONTEXT), "output": pick("output", 4096, 16384) } }));
         json!({ "provider": { "dispatch-local": { "npm": if v["api"] == "responses" { "@ai-sdk/openai" } else { "@ai-sdk/openai-compatible" }, "name": if truthy(&v["name"]) { v["name"].clone() } else { "Dispatch Custom AI".into() }, "options": opts, "models": models } } }).to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn models(l: &LocalAi) -> Vec<String> { l.raw().iter().map(|i| text(&i["model"])).collect() }
+    #[test]
+    fn a_saved_server_can_be_edited_as_a_whole() {
+        let before = std::fs::read(file()).ok(); let _ = std::fs::create_dir_all(file().parent().unwrap()); let _ = std::fs::remove_file(file());
+        let l = LocalAi::new(Vault { seal: Box::new(|k| Ok(format!("sealed {k}"))), open: Box::new(|k| k.strip_prefix("sealed ").map(String::from).ok_or_else(|| anyhow!("no"))) });
+        let (a, b) = ("https://a.example/v1", "https://b.example/v1");
+        l.save(&json!({ "name": "A", "baseURL": a, "apiKey": "old", "models": ["one", "two"], "contexts": { "one": 5000 } })).unwrap(); l.save(&json!({ "name": "B", "baseURL": b, "apiKey": "other", "models": ["three"] })).unwrap();
+        // A new key alone reaches every model of the server, and no other server.
+        let from = json!({ "name": "A", "baseURL": a }); l.save(&json!({ "from": from, "name": "A", "baseURL": a, "apiKey": "new", "models": ["one", "two"] })).unwrap();
+        assert_eq!(["one", "two", "three"].map(|m| l.api_key(m)), ["new", "new", "other"]); assert_eq!(l.read("one").unwrap()["context"], 5000);
+        // A model more, one less, another name: the key and the place in the list stay.
+        l.save(&json!({ "from": from, "name": "A2", "baseURL": a, "models": ["one", "four"] })).unwrap(); assert_eq!(models(&l), ["one", "four", "three"]); assert_eq!((l.api_key("four"), text(&l.read("one").unwrap()["name"])), ("new".into(), "A2".into()));
+        // The same name on another server is refused, and nothing changes.
+        assert!(l.save(&json!({ "name": "B", "baseURL": b, "models": ["one"] })).unwrap_err().to_string().contains("A2")); assert_eq!(l.api_key("one"), "new");
+        // A key goes only to its own server.
+        assert_eq!(l.key_for(&json!({ "model": "one" }), "https://c.example/v1").unwrap(), ""); assert_eq!(l.key_for(&json!({ "model": "x" }), b).unwrap(), "other");
+        let _ = std::fs::remove_file(file()); if let Some(b) = before { let _ = std::fs::write(file(), b); }
     }
 }

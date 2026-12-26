@@ -165,8 +165,10 @@ fn write_pretty(f: &Path, v: &Value) { if let Some(d) = f.parent() { let _ = fs:
 impl Engine {
     fn new(host: Arc<dyn Host>, opts: Opts, me: Handle) -> Self {
         let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        #[cfg(test)] let home = opts.test_home.as_ref().map(|h| h.join(".dispatch")).unwrap_or_else(js::dispatch_home);
+        #[cfg(not(test))] let home = js::dispatch_home();
         Self { host, demo: opts.demo, opts, me, timers: Timers::default(), workspace: cwd, needs_folder: false, operation: None, processes: Default::default(), exited: vec![], routing_path:PathBuf::new(), routing_config:Value::Null, pending_asks: HashSet::new(), notified: HashSet::new(), quiet_notes: HashMap::new(),
-            roster_hint: vec![], servers_bridge: Default::default(), connector_hub: None, sent_files: HashSet::new(), tg_waiting: 0, tg_whole: vec![], tg_told_boss: false, board: tasks::Board::default(), term_batch: vec![], term_timer: None, installed: HashMap::new(), watcher: None, era_no: 0, added: HashSet::new(), intervals: vec![], serial: 0, local: super::local_ai::LocalAi::new(super::local_ai::Vault::default()), shells: Default::default(), shell_seq: 0, side: None, lsp: None, media_stop: None, outputs_offset: 0, outputs_seen: None, code_index: None, gallery: Default::default(), index_timer: None, account_moves: HashMap::new(), mock_previous: None }
+            roster_hint: vec![], servers_bridge: Default::default(), connector_hub: None, sent_files: HashSet::new(), tg_waiting: 0, tg_whole: vec![], tg_told_boss: false, board: tasks::Board::default(), term_batch: vec![], term_timer: None, installed: HashMap::new(), watcher: None, era_no: 0, added: HashSet::new(), intervals: vec![], serial: 0, local: super::local_ai::LocalAi::new(super::local_ai::Vault::sealed(&home)), shells: Default::default(), shell_seq: 0, side: None, lsp: None, media_stop: None, outputs_offset: 0, outputs_seen: None, code_index: None, gallery: Default::default(), index_timer: None, account_moves: HashMap::new(), mock_previous: None }
     }
 
     // ── Timers: setTimeout / setInterval on this thread ──

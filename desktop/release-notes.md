@@ -1,3 +1,7 @@
+0.2.57
+- **API keys of your own AI servers are saved again.** Dispatch said "This computer cannot store API keys securely" for every key. They are now kept encrypted: with the Keychain on the Mac, with Windows' own protection on Windows. A key from an older version that can no longer be read has to be entered once more; Dispatch says so.
+- **A saved server can be edited as a whole.** Edit opens it with its name, address, key and all of its models, also when the server does not answer or the old key is refused. A new key reaches every model of that server at once.
+- **Adding models no longer loses the ones you had.** Type one ID or several with commas, and they join what is ticked. A model of the same name on another server is no longer overwritten; the list shows where it is.
 0.2.56
 - **The question before an agent uses a server has a window of its own:** the server, the whole command, and three clear answers: Deny, Always on this server, Allow. A click beside it no longer denies by accident, and the oldest question comes first.
 - **It reaches the phone too.** Until now a phone heard nothing, and the agent waited without a word. It comes as a notification and as a window; Face ID guards it where you turned that on.

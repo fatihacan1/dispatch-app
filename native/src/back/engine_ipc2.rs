@@ -160,7 +160,9 @@ impl Engine {
             "local-ai:check" => { let l = self.local.clone(); let c = arg(&a, 0); go(reply, Box::new(move || l.check(&c))) }
             "local-ai:save" => {
                 let l = self.local.clone(); let c = arg(&a, 0); let me = self.me.clone();
-                go(reply, Box::new(move || { let api = if l.probe_responses(&c) { "responses" } else { "chat" }; let listed = l.check(&c).ok(); let mut x = c.clone(); x["api"] = api.into(); x["probed"] = true.into(); x["sized"] = true.into(); x["contexts"] = listed.filter(|v| js::truthy(&v["ok"])).map(|v| v["contexts"].clone()).unwrap_or(json!({})); let saved = l.save(&x)?; let sv = saved.clone(); me.post(move |e| { e.notify("templates-changed", Value::Null); e.notify("local-ai-changed", sv); }); Ok(saved) }))
+                go(reply, Box::new(move || { let listed = l.check(&c).ok(); let up = listed.as_ref().is_some_and(|v| js::truthy(&v["ok"])); let mut x = c.clone();
+                    // A server that does not answer now keeps the way it was spoken to.
+                    if l.probe_responses(&c) { x["api"] = "responses".into(); } else if up || !js::truthy(&c["api"]) { x["api"] = "chat".into(); } x["probed"] = true.into(); x["sized"] = true.into(); x["contexts"] = listed.filter(|v| js::truthy(&v["ok"])).map(|v| v["contexts"].clone()).unwrap_or(json!({})); let saved = l.save(&x)?; let sv = saved.clone(); me.post(move |e| { e.notify("templates-changed", Value::Null); e.notify("local-ai-changed", sv); }); Ok(saved) }))
             }
             "providers:check" => self.provider_check(s(&arg(&a, 0)), reply),
             "providers:models" => { let id = s(&arg(&a, 0)); let o = self.provider_opts(&id, None); go(reply, Box::new(move || Ok(json!(providers::Ctx::real().refresh_models(&|c| providers::resolve_command(c), &id, None, &o)?)))) }

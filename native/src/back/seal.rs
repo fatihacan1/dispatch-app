@@ -19,7 +19,11 @@ fn dpapi(bytes: &[u8], open: bool) -> Result<Vec<u8>> {
 #[cfg(target_os = "macos")]
 fn dpapi(bytes: &[u8], open: bool) -> Result<Vec<u8>> {
     let find = || std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", "Dispatch Safe Storage", "-a", "Dispatch", "-w"]).output().ok().filter(|o| o.status.success()).and_then(|o| B64.decode(String::from_utf8_lossy(&o.stdout).trim()).ok()).filter(|k| k.len() == 32);
+    // A home of a test has no Keychain, and the system would ask the user to reset theirs. The same where no default Keychain exists.
+    let test = std::env::var_os("DISPATCH_TEST_HOME").is_some(); let find = || if test { Some(vec![7u8; 32]) } else { find() };
+    let there = || std::process::Command::new("/usr/bin/security").arg("default-keychain").output().is_ok_and(|o| o.status.success() && std::path::Path::new(String::from_utf8_lossy(&o.stdout).trim().trim_matches('"')).exists());
     let wrap = match find() { Some(k) => k, None if !open => {
+        if !there() { bail!("This Mac has no default Keychain") }
         let k = super::js::random(32); let ok = std::process::Command::new("/usr/bin/security").args(["add-generic-password", "-U", "-s", "Dispatch Safe Storage", "-a", "Dispatch", "-w", &B64.encode(&k)]).status().map(|s| s.success()).unwrap_or(false);
         if !ok { bail!("The Keychain did not keep the key") } k }
         None => bail!("The key is not in the Keychain") };
@@ -55,5 +59,23 @@ impl Seal {
     pub fn open(&self, sealed: &str) -> Result<String> {
         let b = B64.decode(sealed.trim())?; let b = b.strip_prefix(b"v10").filter(|b| b.len() >= 28).ok_or_else(|| anyhow!("Not a sealed value"))?; let nonce: [u8; 12] = b[..12].try_into()?;
         let out = Aes256Gcm::new(&self.key()?.into()).decrypt(&nonce.into(), &b[12..]).map_err(|_| anyhow!("The saved password does not open on this computer"))?; Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The API keys of custom providers go through the same seal, and another run of Dispatch opens them.
+    #[test]
+    fn api_keys_are_sealed_and_open_again() {
+        let dir = std::env::temp_dir().join(format!("dispatch seal {}", super::super::js::hex(4))); fs::create_dir_all(&dir).unwrap();
+        let sealed = (super::super::local_ai::Vault::sealed(&dir).seal)("sk-test").unwrap(); assert!(!sealed.contains("sk-test"));
+        assert_eq!((super::super::local_ai::Vault::sealed(&dir).open)(&sealed).unwrap(), "sk-test"); let _ = fs::remove_dir_all(&dir);
+    }
+    /// By hand: whether the keys saved on this computer still open; prints no key.
+    #[test] #[ignore]
+    fn saved_keys_open() {
+        let dir = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap()).join(".dispatch"); let v = super::super::local_ai::Vault::sealed(&dir); let list: Value = serde_json::from_slice(&fs::read(dir.join("local-ai.json")).unwrap()).unwrap();
+        for i in list.as_array().into_iter().flatten() { if let Some(k) = i["key"].as_str().filter(|k| !k.is_empty()) { println!("{}: {}", i["model"], (v.open)(k).is_ok()); } }
     }
 }

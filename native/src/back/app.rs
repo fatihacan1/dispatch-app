@@ -125,7 +125,7 @@ impl App {
             });
             let m = me.clone(); let tools = Tools::new(&dir, custom_tools::Waits::default(), Box::new(move |c, v| { if let Some(a) = m.upgrade() { a.broadcast(c, v); } }));
             let exe = super::bellyflop_update::pick(&bin_dir, super::bellyflop_update::EXE).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "bellyflop".into());
-            let bf = Bellyflop::new(local_ai::LocalAi::new(local_ai::Vault::default()), &exe);
+            let bf = Bellyflop::new(local_ai::LocalAi::new(local_ai::Vault::sealed(&dir)), &exe);
             let live = Live::new(bf.clone(), Arc::new(AppStrip(me.clone())));
             let m = me.clone(); let updater = Updater::new(Box::new(move |c, v| { if let Some(a) = m.upgrade() { a.broadcast(c, v); } }), opts.packaged);
             let (m, m2, m3) = (me.clone(), me.clone(), me.clone()); let remote = Remote::new(&dir, Box::new(move |c, a, client| m.upgrade().map(|x| x.serve(c, a, client)).unwrap_or_else(|| Err(anyhow!("Dispatch is closing")))), Box::new(move |c, a, client| if let Some(t) = m3.upgrade().and_then(|x| x.guest_tab(client)) { t.handle.send(c, a); }), Box::new(move |on| if let Some(a) = m2.upgrade() { a.tell_desk("awake", json!({ "on": on })); }));
