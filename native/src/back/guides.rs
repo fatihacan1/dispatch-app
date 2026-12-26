@@ -12,7 +12,7 @@ const BOARD: &str = "When the user asks to group or sort their skills, edit \"bo
 impl Engine {
     /// The line about the guides for this agent. The files are written first; where that fails the agent gets the texts themselves.
     pub(crate) fn guides(&self, name: &str, browser: bool, apps: bool) -> String {
-        let mut l: Vec<(&str, &str, String)> = vec![("diagrams", "before you draw one in a reply; only when a picture teaches more than a few sentences would, never for lists, short answers or status reports, at most one per reply", self.diagram_help())];
+        let mut l: Vec<(&str, &str, String)> = vec![("diagrams", "before you draw one in a reply. Do draw a small one when it shows more than sentences would (research with numbers to compare, a flow, how parts connect); never for lists, short answers or status reports, at most one per reply", self.diagram_help())];
         if browser { l.push(("browser", "before you use agent-browser, the CLI that drives the user's own signed-in browser; only when the user or your lead asks for a browser", BROWSER.into())); }
         if apps { l.push(("plugins", "before you start a long job in a connected app or give it a file; never end your turn while such a job runs", PLUGINS.into())); }
         if name == "boss" {

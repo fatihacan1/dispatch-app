@@ -92,7 +92,8 @@ async function sendOne(
       title: String(item.title ?? "").slice(0, 60),
       body: String(item.body ?? "").slice(0, 140),
     },
-    sound: "default",
+    // The sound inside the phone app; iOS plays its own when the app does not have it.
+    sound: "dispatch.wav",
     "content-available": 1,
   };
   if (typeof item.badge === "number" && Number.isFinite(item.badge)) {

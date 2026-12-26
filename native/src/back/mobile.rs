@@ -521,12 +521,14 @@ impl Mobile {
         let info = self.on(p, "info", json!([]))?; let ops = info["operations"].as_array().cloned().unwrap_or_default(); let op = ops.iter().find(|o| !js::truthy(&o["ended"])).or(ops.first()).cloned().unwrap_or(Value::Null);
         let mut live: HashMap<String, &str> = HashMap::new(); if let Ok(att) = self.on(p, "attention:list", json!([])) { for n in att.as_object().into_iter().flatten().map(|(k, _)| k.clone()) { live.insert(n, "attention"); } }
         let list = op["agents"].as_array().cloned().unwrap_or_default();
-        for a in &list { let n = s(&a["name"]); if !live.contains_key(&n) && !js::truthy(&a["stopped"]) && self.on(p, "agent:working", json!([n])).is_ok_and(|w| js::truthy(&w)) { live.insert(n, "working"); } }
+        // A notice on its screen does not mean that it stopped: the phone hears both, or it would have no way to stop it.
+        let busy: std::collections::HashSet<String> = list.iter().filter(|a| !js::truthy(&a["stopped"])).map(|a| s(&a["name"])).filter(|n| self.on(p, "agent:working", json!([n])).is_ok_and(|w| js::truthy(&w))).collect();
+        for n in &busy { live.entry(n.clone()).or_insert("working"); }
         const PALETTE: [&str; 5] = ["#27324A", "#23382E", "#6B2E22", "#333842", "#4F3833"];
         Ok(list.iter().enumerate().map(|(i, a)| { let name = str_or(&a["name"], "agent"); let t = &a["template"]; let st = live.get(&name).copied();
             let mut o = json!({ "id": name, "name": name, "initial": name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "A".into()), "color": PALETTE[i % 5], "provider": str_or(&t["provider"], "claude"), "model": if js::truthy(&a["model"]) { s(&a["model"]) } else if js::truthy(&t["model"]) { s(&t["model"]) } else { "default".into() } });
             if js::truthy(&t["effort"]) { o["effort"] = t["effort"].clone(); } if js::truthy(&t["permission"]) { o["permission"] = t["permission"].clone(); }
-            o["status"] = json!(if js::truthy(&a["stopped"]) { "idle" } else if st == Some("attention") { "waiting" } else if st == Some("working") { "working" } else { "idle" }); o["elapsed"] = json!(if js::truthy(&a["stopped"]) { "stopped" } else { "live" }); o["task"] = json!(str_or(&t["description"], "")); o["terminalTail"] = json!([]); o }).collect::<Vec<_>>().into())
+            o["status"] = json!(if js::truthy(&a["stopped"]) { "idle" } else if st == Some("attention") { "waiting" } else if st == Some("working") { "working" } else { "idle" }); o["elapsed"] = json!(if js::truthy(&a["stopped"]) { "stopped" } else { "live" }); o["task"] = json!(str_or(&t["description"], "")); o["terminalTail"] = json!([]); o["busy"] = json!(busy.contains(&name)); o }).collect::<Vec<_>>().into())
     }
     /// Every open project's, each with the project to answer in.
     fn all_approvals(&self) -> Value {
@@ -904,6 +906,9 @@ fn an_answer_that_comes_twice_or_late_never_lands_on_the_next_question() {
 #[test]
 fn a_phone_stops_the_boss_only_while_it_works() {
     let works = Arc::new(Mutex::new(true)); let w = works.clone();
+    // With a notice on its screen it waits, and it is still busy.
+    let (m, _) = phone_with(|ch, _| Ok(match ch { "info" => json!({ "operations": [{ "agents": [{ "name": "boss" }] }] }), "attention:list" => json!({ "boss": "Question" }), "agent:working" => json!(true), _ => json!([]) }));
+    let a = m.api("overview:agents", &json!(["m", "/p"]), "phone").unwrap(); assert_eq!((&a[0]["status"], &a[0]["busy"]), (&json!("waiting"), &json!(true)));
     let (m, log) = phone_with(move |ch, _| Ok(match ch { "agent:working" => json!(*w.lock().unwrap()), _ => json!([]) }));
     let stop = || m.api("chat:stop", &json!(["/p"]), "phone").unwrap(); assert_eq!(stop()["stopped"], true); *works.lock().unwrap() = false; assert_eq!(stop()["stopped"], false); assert_eq!(times(&log, "agent:interrupt"), 1);
     m.api("changes:list", &json!(["/p"]), "phone").unwrap(); m.api("changes:diff", &json!(["/p", "a.txt"]), "phone").unwrap(); assert_eq!(log.lock().unwrap().last().unwrap(), &("git:diff".to_string(), json!(["a.txt"])));

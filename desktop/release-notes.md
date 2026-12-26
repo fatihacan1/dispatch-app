@@ -1,3 +1,7 @@
+0.2.54
+- **The boss draws a small diagram or chart when it says more than words,** for example after research with numbers to compare. Short answers and lists stay as they are.
+- **The phone learns that the boss works also while a notice waits on its screen,** so its stop button stays (with the phone app 1.0.24).
+- **Notifications on the iPhone can have Dispatch's own sound.** Who runs the push function in an own Supabase project deploys it once more.
 0.2.53
 - **On a Mac, Dispatch answers clicks while another app keeps the graphics card busy.** It waited for the card before every picture, and until then no click was taken: with a 3D render running the window stood still for seconds. It waits beside the window now. The picture itself can still come slower.
 - **A new phone is let in by you.** After the code is scanned, the computer asks whether this phone may connect. Without your yes it gets nothing; after ten minutes without an answer the code is gone.
