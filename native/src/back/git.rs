@@ -44,6 +44,37 @@ pub fn changes(dir: &Path) -> Value {
     } out.into()
 }
 
+/// What changed in one file since the last commit, as the hunks of a patch, and whether the end was left out. Only a file that
+/// `changes` names is read, so no path leads out of the project.
+pub fn diff(dir: &Path, path: &str) -> anyhow::Result<(String, bool)> {
+    const MOST: usize = 200_000;
+    let all = changes(dir); let one = all.as_array().and_then(|l| l.iter().find(|f| f["path"] == path)).ok_or_else(|| anyhow::anyhow!("This file has no changes any more."))?;
+    let (root, file) = repos(dir).into_iter().find_map(|(r, p)| path.strip_prefix(p.as_str()).map(|f| (r, f.to_string()))).ok_or_else(|| anyhow::anyhow!("This file has no changes any more."))?;
+    let text = match git(&root, &["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "HEAD", "--", &file]).filter(|t| !t.is_empty()) {
+        Some(t) => match t.find("\n@@") { Some(i) => t[i + 1..].to_string(), None if t.contains("Binary files") => anyhow::bail!("This is not a text file."), None => String::new() },
+        None if one["status"] == "new" => {
+            let full = root.join(&file); let m = fs::symlink_metadata(&full)?; if m.is_symlink() { anyhow::bail!("This is a link to another file.") } if !m.is_file() || m.len() > 2 << 20 { anyhow::bail!("This file is too large to show.") }
+            let b = fs::read(&full)?; if b.contains(&0) { anyhow::bail!("This is not a text file.") } let t = String::from_utf8_lossy(&b); let l: Vec<&str> = t.lines().collect();
+            if l.is_empty() { String::new() } else { format!("@@ -0,0 +1,{} @@\n{}\n", l.len(), l.iter().map(|x| format!("+{x}")).collect::<Vec<_>>().join("\n")) }
+        }
+        None => anyhow::bail!("Could not compare this file."),
+    };
+    if text.len() <= MOST { return Ok((text, false)) }
+    let end = (0..=MOST).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0); Ok((text[..text[..end].rfind('\n').map_or(end, |i| i + 1)].to_string(), true))
+}
+#[cfg(test)]
+#[test]
+fn a_change_is_read_and_nothing_outside() {
+    let d = std::env::temp_dir().join(format!("dispatch-diff-{}", crate::back::js::hex(6))); fs::create_dir_all(&d).unwrap(); let g = |a: &[&str]| assert!(Command::new("git").args(a).current_dir(&d).output().unwrap().status.success(), "{a:?}");
+    g(&["init", "-q"]); fs::write(d.join("a.txt"), "one\ntwo\n").unwrap(); fs::write(d.join("gone.txt"), "x\n").unwrap(); fs::write(d.join("same.txt"), "s\n").unwrap(); g(&["add", "."]); g(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
+    fs::write(d.join("a.txt"), "one\nthree\n").unwrap(); fs::write(d.join("new :(x).txt"), "hello\n").unwrap(); fs::write(d.join("pic.bin"), [0u8, 1, 2]).unwrap(); fs::remove_file(d.join("gone.txt")).unwrap();
+    let (t, cut) = diff(&d, "a.txt").unwrap(); assert!(t.starts_with("@@") && t.contains("-two") && t.contains("+three") && !cut, "{t}");
+    assert_eq!(diff(&d, "new :(x).txt").unwrap().0, "@@ -0,0 +1,1 @@\n+hello\n"); assert!(diff(&d, "gone.txt").unwrap().0.contains("-x"));
+    for bad in ["same.txt", "../a.txt", "/etc/hosts", "", "pic.bin"] { assert!(diff(&d, bad).is_err(), "{bad}"); }
+    #[cfg(unix)] { std::os::unix::fs::symlink("/etc/hosts", d.join("link")).unwrap(); assert!(diff(&d, "link").is_err()); }
+    fs::write(d.join("a.txt"), "ş\n".repeat(150_000)).unwrap(); let (t, cut) = diff(&d, "a.txt").unwrap(); assert!(cut && t.len() <= 200_000 && t.ends_with('\n')); let _ = fs::remove_dir_all(&d);
+}
+
 /// a/b/../c without asking the disk.
 fn tidy(p: PathBuf) -> PathBuf { let mut o = PathBuf::new(); for c in p.components() { match c { Component::ParentDir => { o.pop(); } Component::CurDir => {} c => o.push(c) } } o }
 /// The git folder of a work tree: .git is a folder, or a file "gitdir: <path>" in worktrees and submodules.

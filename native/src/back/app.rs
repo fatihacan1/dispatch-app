@@ -134,7 +134,7 @@ impl App {
             App { me: me.clone(), st: Mutex::new(St { seen: (false, true, false), ..Default::default() }), emit, opts, bin_dir, telegram, tools, bellyflop: bf, live, whisper: Arc::new(Whisper::new(Duration::from_secs(600))), updater, guests: Default::default(), remote, away, mobile, front: Default::default(), asked: Default::default(), keys: Default::default(), notes: Default::default() }
         });
         let a = app.clone(); app.telegram.on_change(move |s| { a.broadcast("telegram", s); for t in a.tabs() { t.handle.post(|e| e.on_telegram_change()); } });
-        let a = app.clone(); app.mobile.on_status(move |s| a.broadcast("mobile:status", s));
+        let a = app.clone(); let asked = Mutex::new(String::new()); app.mobile.on_status(move |v| { a.phone_note(&v, &asked); a.broadcast("mobile:status", v); });
         let a = app.clone(); app.bellyflop.on_failure(move |text| a.broadcast("bellyflop:failed", json!(text)));
         app.begin(); app
     }
@@ -359,6 +359,28 @@ impl App {
         { let mut n = self.notes.lock().unwrap(); n.push((note.clone(), id)); if n.len() > 20 { n.remove(0); } }
         self.tell_desk("note", json!({ "id": note, "title": format!("Boss · {name}"), "body": body }));
     }
+    /// A phone wants in while the window is not in front: said once per phone.
+    fn phone_note(&self, v: &Value, asked: &Mutex<String>) {
+        let p = &v["pairing"]; if !p["phone"].is_string() { return }
+        { let mut last = asked.lock().unwrap(); if *last == s(&p["device"]) { return } *last = s(&p["device"]); }
+        let (focus, active) = { let st = self.st.lock().unwrap(); (st.seen.0, st.active) }; if focus { return }
+        let note = js::uuid(); if let Some(id) = active { self.notes.lock().unwrap().push((note.clone(), id)); }
+        let tr = crate::lang::turkish(); self.tell_desk("note", json!({ "id": note, "title": if tr { "Bir telefon bağlanmak istiyor" } else { "A phone wants to connect" }, "body": s(&p["phone"]) }));
+    }
+    /// macOS can take the right to a folder away while Dispatch runs; then every agent there fails with "Operation not permitted". Looked at
+    /// once a minute, on a thread of its own, and said once each time it happens.
+    #[cfg(target_os = "macos")]
+    fn watch_folders(&self) {
+        let me = Arc::downgrade(&self.arc());
+        std::thread::spawn(move || { let mut shut = std::collections::HashSet::new(); loop {
+            std::thread::sleep(Duration::from_secs(60)); let Some(app) = me.upgrade() else { return }; if app.st.lock().unwrap().quitting { return }
+            for t in app.tabs() {
+                let dir = t.info().workspace; if !newly_shut(&mut shut, &dir, std::fs::read_dir(&dir).map(|_| ())) { continue }
+                let note = js::uuid(); app.notes.lock().unwrap().push((note.clone(), t.id)); let tr = crate::lang::turkish(); eprintln!("macOS no longer lets Dispatch read {dir}");
+                app.tell_desk("note", json!({ "id": note, "title": if tr { "Dispatch klasöre erişemiyor" } else { "Dispatch cannot read the folder" }, "body": if tr { format!("{}: macOS izni kesti. Sistem Ayarları > Gizlilik ve Güvenlik > Dosyalar ve Klasörler'den Dispatch'e izin ver.", t.name()) } else { format!("{}: macOS took the access away. Allow Dispatch in System Settings > Privacy & Security > Files and Folders.", t.name()) } }));
+            }
+        } });
+    }
     fn voice_key(&self) -> String { voice_key::of(&self.read_ui()) }
     fn on_voice_key(&self, force: bool) {
         let (visible, focus) = { let st = self.st.lock().unwrap(); (st.seen.1, st.seen.0) };
@@ -518,6 +540,7 @@ impl App {
             "mobile:connect" => self.mobile.connect(),
             "mobile:pair" => return Some(self.mobile.pair()),
             "mobile:cancel-pair" => self.mobile.cancel_pairing(),
+            "mobile:allow" => self.mobile.allow(&s(&arg(a, 0)), arg(a, 1) == json!(true)),
             "mobile:revoke" => self.mobile.revoke(&s(&arg(a, 0))),
             "mobile:forget" => self.mobile.forget(),
             "mobile:setup-sql" => json!(super::mobile::SETUP_SQL),
@@ -584,6 +607,7 @@ impl App {
         } });
     }
     fn begin(&self) {
+        #[cfg(target_os = "macos")] if crate::core::live() { self.watch_folders(); }
         self.play_test_hook();
         let _ = migrate(&js::dispatch_home().parent().map(Path::to_path_buf).unwrap_or_else(js::home));
         self.set_theme(None);
@@ -670,6 +694,19 @@ impl App {
         self.tools.stop_all(); super::vpns::stop_all(); self.telegram.stop(); self.remote.stop(); self.mobile.stop(); self.live.quit(); self.whisper.stop();
         self.keys.lock().unwrap().clear(); self.tell_desk("keys-off", json!({}));
     }
+}
+
+/// True when this folder could be read before and macOS now refuses it. A folder that is gone or answers again is not that.
+#[cfg(target_os = "macos")]
+fn newly_shut(shut: &mut std::collections::HashSet<String>, dir: &str, read: std::io::Result<()>) -> bool {
+    if read.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) { shut.insert(dir.into()) } else { shut.remove(dir); false }
+}
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn a_folder_macos_shuts_is_told_once() {
+    let mut l = std::collections::HashSet::new(); let no = || Err(std::io::Error::from_raw_os_error(libc::EPERM));
+    assert!(!newly_shut(&mut l, "/a", Ok(()))); assert!(newly_shut(&mut l, "/a", no())); assert!(!newly_shut(&mut l, "/a", no())); assert!(!newly_shut(&mut l, "/a", Ok(()))); assert!(newly_shut(&mut l, "/a", no()));
+    assert!(!newly_shut(&mut l, "/b", Err(std::io::Error::from_raw_os_error(libc::ENOENT))));
 }
 
 /// .myarmy became .dispatch.

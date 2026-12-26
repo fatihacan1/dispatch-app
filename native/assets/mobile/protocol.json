@@ -1,7 +1,7 @@
 {
   "$comment": "Arguments are as the phone sends them (mobile/src/data/machines.ts): chat:list, overview:agents, overview:tasks and overview:messages take (machineId, projectPath). The contract between Dispatch desktop and Dispatch Mobile. Add, never change: a channel whose arguments or result change gets a new name (foo:barV2) and the old one stays until no supported phone uses it. Bump api when you add; bump minApi only to drop old phones. wire is the envelope format (mobile/wire.cjs) and changes almost never. The mobile repo keeps a copy (npm run sync-protocol) and a test fails when the copies differ.",
   "wire": 1,
-  "api": 9,
+  "api": 10,
   "minApi": 1,
   "channels": {
     "tabs:list": { "since": 1 },
@@ -51,7 +51,13 @@
     "accounts:list": { "since": 8 },
     "accounts:switch": { "since": 8 },
     "chat:new": { "since": 8 },
-    "approvals:trust": { "since": 8 }
+    "approvals:trust": { "since": 8 },
+    "chat:stop": { "since": 10 },
+    "changes:list": { "since": 10 },
+    "changes:diff": { "since": 10 },
+    "extensions:connect": { "since": 10 },
+    "extensions:signedIn": { "since": 10 },
+    "extensions:cancelConnect": { "since": 10 }
   },
   "events": {
     "chat:update": { "since": 1 },

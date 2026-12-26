@@ -29,6 +29,11 @@ mod window;
 mod window_appearance;
 mod zoom;
 pub use zoom::set_window_zoom;
+/// Added for Dispatch: whether the last frame was left out because the graphics card was behind.
+pub(crate) static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn graphics_busy() -> bool {
+    BUSY.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 use objc2::{
     Encode, Encoding, RefEncode,

@@ -80,10 +80,17 @@ impl Remote {
                 .child(button("mb-forget", "Disconnect", false, busy, cx).on_click(cx.listener(|s, _, _, cx| s.confirm("Disconnect from Supabase?", "Paired phones stop working until you connect and pair them again.", "Confirm", 1, "mobile:forget", json!([]), cx)))).into_any_element();
             rows.push(self.line(name, say(format!("{}{}", g(st, "url"), if e.is_empty() { String::new() } else { format!(" · {e}") })), acts, cx));
             if online {
+                if let Some(phone) = st["pairing"]["phone"].as_str() {
+                    let (yes, no) = (st["pairing"]["device"].clone(), st["pairing"]["device"].clone());
+                    let acts = row().flex_none().gap(px(8.)).child(button("mb-deny", "Don't allow", false, busy, cx).on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([no, false]), w, cx))))
+                        .child(self.press("mb-allow", "Allow", true, busy, cx).on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([yes, true]), w, cx)))).into_any_element();
+                    rows.push(self.line(phone.to_string(), say("This phone wants to connect. Allow it only if it is yours: it can run commands on this computer.".into()), acts, cx));
+                } else {
                 let pairing = !st["pairing"].is_null(); let qr = super::extensions::picture(st["pairing"]["qr"].as_str().unwrap_or(""));
                 let note = col().items_start().gap(px(12.)).child(if pairing { "Scan this with Dispatch Mobile (or the iPhone camera). The code works once and expires in 10 minutes." } else { "Shows a QR code for Dispatch Mobile. Each phone gets its own key and can be removed on its own." }).when_some(qr, |d, q| d.child(motion::rise(div().p(px(6.)).rounded(px(8.)).bg(white()).child(crate::pic::img(q).size(px(200.))), "mb-qr", 10., 0, cx))).into_any_element();
                 let b = if pairing { button("mb-stop", "Cancel", false, busy, cx).on_click(cx.listener(|s, _, w, cx| s.run(1, "mobile:cancel-pair", json!([]), w, cx))) } else { self.press("mb-pair", "Pair a phone", true, busy, cx).on_click(cx.listener(|s, _, w, cx| s.run(1, "mobile:pair", json!([]), w, cx))) };
                 rows.push(self.line("Pair a phone", note, b.into_any_element(), cx));
+                }
                 for (i, d) in st["devices"].as_array().into_iter().flatten().enumerate() {
                     let (id, n) = (d["id"].clone(), g(d, "name")); let n2 = n.clone(); let on = d["online"] == json!(true); let h = th.hover;
                     let when = d["pairedAt"].as_str().and_then(|t| t.parse::<jiff::Timestamp>().ok()).or_else(|| d["pairedAt"].as_f64().and_then(|m| jiff::Timestamp::from_millisecond(m as i64).ok())).map(|t| format!("Paired {}", t.to_zoned(jiff::tz::TimeZone::system()).strftime("%-d %b %Y"))).unwrap_or_else(|| "Paired".into());

@@ -1,3 +1,8 @@
+0.2.53
+- **On a Mac, Dispatch answers clicks while another app keeps the graphics card busy.** It waited for the card before every picture, and until then no click was taken: with a 3D render running the window stood still for seconds. It waits beside the window now. The picture itself can still come slower.
+- **A new phone is let in by you.** After the code is scanned, the computer asks whether this phone may connect. Without your yes it gets nothing; after ten minutes without an answer the code is gone.
+- **On a Mac a notice says when macOS closes a project folder to Dispatch**, instead of agents failing without a word.
+- **Ready for the next version of the phone app:** see what changed in the project file by file, stop the boss from the chat, and connect apps with the sign-in on the phone.
 0.2.52
 - **Films and sounds play on the phone, with its next version (1.0.21).** A film in the chat shows its first picture; a tap plays it. It comes straight from this computer over the encrypted line while it plays: nothing is uploaded. On a Mac a large film is made smaller for the way first; the small copy goes after a day.
 - **Pictures of the chat stay on the phone**, so they are there at once, and leave it with a new chat or when the project is closed.

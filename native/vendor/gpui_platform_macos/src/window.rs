@@ -669,6 +669,8 @@ struct MacWindowState {
     cursor_visible: Arc<AtomicBool>,
     frame_source: FrameSource,
     renderer: renderer::Renderer,
+    /// Added for Dispatch: a frame AppKit asked for was left out because the graphics card was behind.
+    owed_frame: bool,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
     activate_callback: Option<Box<dyn FnMut(bool)>>,
@@ -1191,6 +1193,7 @@ impl MacWindow {
                     cursor_visible,
                     frame_source,
                     renderer,
+                    owed_frame: false,
                     request_frame_callback: None,
                     event_callback: None,
                     activate_callback: None,
@@ -3597,7 +3600,9 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
         let mut lock = window_state.lock();
 
         if lock.activated_least_once {
-            if let Some(mut callback) = lock.request_frame_callback.take() {
+            if left_out(&mut lock) {
+                lock.start_display_link();
+            } else if let Some(mut callback) = lock.request_frame_callback.take() {
                 lock.renderer.set_presents_with_transaction(true);
                 lock.stop_display_link();
                 drop(lock);
@@ -3728,6 +3733,10 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
+    if left_out(&mut lock) {
+        lock.start_display_link();
+        return;
+    }
     if let Some(mut callback) = lock.request_frame_callback.take() {
         lock.renderer.set_presents_with_transaction(true);
         lock.stop_display_link();
@@ -3747,12 +3756,27 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     }
 }
 
+/// Added for Dispatch: true when the graphics card is behind (another program keeps it busy). Drawing now would hold the main thread and
+/// with it every click, so this frame is left out; the display link keeps ticking and the next free tick draws.
+fn left_out(state: &mut MacWindowState) -> bool {
+    let busy = state.renderer.busy();
+    crate::BUSY.store(busy, Ordering::Relaxed);
+    if busy {
+        state.owed_frame = true;
+    }
+    busy
+}
+
 extern "C" fn step(view: *mut c_void) {
     let view = view as *mut AnyObject;
     let window_state = unsafe { get_window_state(&*view) };
     let mut lock = window_state.lock();
+    if left_out(&mut lock) {
+        return;
+    }
 
     if let Some(mut callback) = lock.request_frame_callback.take() {
+        let owed = std::mem::take(&mut lock.owed_frame);
         let signal = match &lock.frame_source {
             FrameSource::DisplayLink(Some(frame_source)) => frame_source.take_signal(),
             _ => None,
@@ -3765,6 +3789,7 @@ extern "C" fn step(view: *mut c_void) {
         callback(RequestFrameOptions {
             signal_at,
             signal_source,
+            require_presentation: owed,
             ..Default::default()
         });
         window_state.lock().request_frame_callback = Some(callback);
@@ -3779,12 +3804,17 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     };
     let frames = frames.clone();
+    if left_out(&mut lock) {
+        return;
+    }
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
+    let owed = std::mem::take(&mut lock.owed_frame);
     drop(lock);
     frames.begin_frame();
     callback(RequestFrameOptions {
+        require_presentation: owed,
         signal_at,
         signal_source: FrameRequestSource::NativeCallback,
         ..Default::default()
@@ -3808,6 +3838,9 @@ fn draw_after_input(this: &AnyObject) {
         return;
     }
     let view_link = view_link.clone();
+    if left_out(&mut lock) {
+        return;
+    }
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };

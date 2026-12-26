@@ -47,6 +47,8 @@ impl Engine {
                 return None
             }
             "connectors:connect" | "connectors:check" => { let h = self.connectors(); let x = arg(a, 0); let check = channel == "connectors:check"; std::thread::spawn(move || reply(if check { Ok(h.check(&js::lit(Some(&x)))) } else { h.connect(&x) })); return None }
+            // From a phone: it opens the sign-in itself and brings back what the service answered.
+            "connectors:connect-away" | "connectors:signed-in" => { let h = self.connectors(); let (id, words) = (s(&arg(a, 0)), s(&arg(a, 1))); let start = channel == "connectors:connect-away"; std::thread::spawn(move || reply(if start { h.connect_away(&id) } else { h.signed_in(&id, &words).map(|_| true.into()) })); return None }
             "vpns:test" => {
                 let seal = self.seal(); let (g2, v, th, tp) = (g.clone(), arg(a, 0), js::lit(a.get(1)), super::vault_tools::number(&arg(a, 2)));
                 std::thread::spawn(move || { let all = super::servers::Servers::new(&g2.join("servers.json"), Some(&seal)).list(); reply(super::vpns::Vpns::new(&g2.join("vpns.json"), &seal, &g2).test(&v, &th, if tp.is_finite() { tp as u16 } else { 0 }, &all)) }); return None

@@ -140,6 +140,7 @@ impl Engine {
         let a = a.clone();
         match channel {
             // These run git or walk the whole project: on a thread of their own, so the agents' news never waits for them.
+            "git:diff" => { let ws = self.workspace.clone(); go(reply, move || { if ws.is_empty() { anyhow::bail!("No project is open.") } let p = s(&arg(&a, 0)); let (text, cut) = super::git::diff(Path::new(&ws), &p)?; Ok(json!({ "path": p, "text": text, "cut": cut })) }) }
             "git:changes" => { let ws = self.workspace.clone(); go(reply, move || Ok(if ws.is_empty() { json!([]) } else { super::git::changes(Path::new(&ws)) })) }
             "files:list" => { let ws = self.workspace.clone(); go(reply, move || Ok(files::list(Path::new(&ws), &s(&arg(&a, 0)))?.into())) }
             "files:head" => { let ws = self.workspace.clone(); go(reply, move || Ok(files::head(Path::new(&ws), &s(&arg(&a, 0)))?.map_or(Value::Null, Value::from))) }

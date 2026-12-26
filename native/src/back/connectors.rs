@@ -60,7 +60,10 @@ const OVER: [&str; 3] = ["invalid_grant", "invalid_client", "unauthorized_client
 struct Fail { msg: String, over: bool }
 impl From<anyhow::Error> for Fail { fn from(e: anyhow::Error) -> Self { Fail { msg: e.to_string(), over: false } } }
 
-pub struct Hub { file: PathBuf, vault: Arc<Seal>, open: Box<dyn Fn(&str) + Send + Sync>, listeners: Mutex<Vec<(u64, Box<dyn Fn() + Send + Sync>)>>, pending: Mutex<HashMap<String, mpsc::Sender<()>>>, refreshing: Mutex<HashMap<String, Arc<Mutex<()>>>>, tried: Mutex<HashMap<String, i64>>, token: String, url: Mutex<String>, io: Mutex<()> }
+pub struct Hub { file: PathBuf, vault: Arc<Seal>, open: Box<dyn Fn(&str) + Send + Sync>, listeners: Mutex<Vec<(u64, Box<dyn Fn() + Send + Sync>)>>, pending: Mutex<HashMap<String, mpsc::Sender<()>>>, refreshing: Mutex<HashMap<String, Arc<Mutex<()>>>>, tried: Mutex<HashMap<String, i64>>, away: Mutex<HashMap<String, Away>>, token: String, url: Mutex<String>, io: Mutex<()> }
+/// A sign-in that goes on at a phone: the port its answer is for, and how it ended.
+type Ended = mpsc::Receiver<std::result::Result<(), String>>;
+struct Away { port: u16, end: Ended }
 static HUBS: LazyLock<Mutex<HashMap<String, Arc<Hub>>>> = LazyLock::new(Default::default);
 static LISTENER_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 /// One hub for the whole app: two tabs renewing the same one-time refresh token at once dropped the sign-in.
@@ -73,7 +76,7 @@ pub fn wake() { let l: Vec<Arc<Hub>> = HUBS.lock().unwrap().values().cloned().co
 
 impl Hub {
     fn create(file: &Path, vault: Arc<Seal>, open: Box<dyn Fn(&str) + Send + Sync>) -> Arc<Hub> {
-        let h = Arc::new(Hub { file: file.into(), vault, open, listeners: Default::default(), pending: Default::default(), refreshing: Default::default(), tried: Default::default(), token: js::hex(16), url: Default::default(), io: Mutex::new(()) });
+        let h = Arc::new(Hub { file: file.into(), vault, open, listeners: Default::default(), pending: Default::default(), refreshing: Default::default(), tried: Default::default(), away: Default::default(), token: js::hex(16), url: Default::default(), io: Mutex::new(()) });
         let w: Weak<Hub> = Arc::downgrade(&h);
         let handler: Arc<httpd::Handler> = Arc::new(move |req, stream| match w.upgrade() { Some(h) => h.serve(req, stream), None => httpd::Reply::Send(404, "text/plain", vec![]) });
         if let Ok(port) = httpd::serve("127.0.0.1:0", 64 << 20, handler) { *h.url.lock().unwrap() = format!("http://127.0.0.1:{port}/{}", h.token); }
@@ -181,7 +184,7 @@ impl Hub {
         self.update(id, patch).unwrap_or(Value::Null)
     }
     /// Browser sign-in: register Dispatch with the server, open the consent page, catch the code on loopback.
-    fn sign_in(&self, found: &Value, cancel: mpsc::Receiver<()>) -> Result<Value> {
+    fn sign_in(&self, found: &Value, cancel: mpsc::Receiver<()>, open: &dyn Fn(&str)) -> Result<Value> {
         let (meta, scope, resource) = (&found["meta"], s(&found["scope"]), s(&found["resource"]));
         let (tx, rx) = mpsc::channel::<std::result::Result<String, String>>(); let state = B64URL.encode(js::random(16)); let st2 = state.clone(); let tx2 = Mutex::new(Some(tx));
         let handler: Arc<httpd::Handler> = Arc::new(move |req, _s| {
@@ -200,7 +203,7 @@ impl Hub {
         { let mut q: Vec<(String, String)> = auth.query_pairs().map(|(a, b)| (a.into_owned(), b.into_owned())).collect(); let mut set = |k: &str, v: String| { q.retain(|x| x.0 != k); q.push((k.into(), v)); };
           set("response_type", "code".into()); set("client_id", s(&client["client_id"])); set("redirect_uri", redirect.clone()); set("code_challenge", challenge); set("code_challenge_method", "S256".into()); set("state", state); set("resource", resource.clone()); if !scope.is_empty() { set("scope", scope.clone()); }
           auth.query_pairs_mut().clear().extend_pairs(q.iter()); }
-        (self.open)(auth.as_str());
+        open(auth.as_str());
         let end = Instant::now() + Duration::from_secs(300); let code = loop {
             if cancel.try_recv().is_ok() { bail!("cancelled") } if Instant::now() > end { bail!("Sign-in timed out. Try again.") }
             match rx.recv_timeout(Duration::from_millis(200)) { Ok(Ok(c)) => break c, Ok(Err(e)) => bail!("{e}"), Err(_) => {} }
@@ -212,7 +215,34 @@ impl Hub {
         Ok(json!({ "client_id": client["client_id"], "client_secret": s(&client["client_secret"]), "token_endpoint": meta["token_endpoint"], "access_token": t["access_token"], "refresh_token": s(&t["refresh_token"]), "expires_at": t["expires_in"].as_f64().filter(|x| *x > 0.).map(|e| json!(js::now() + (e * 1000.) as i64)).unwrap_or(json!(0)), "refreshed_at": js::now() }))
     }
     /// Adds a catalog entry or a custom { name, url, token? }; opens the browser when the server needs a sign-in.
-    pub fn connect(&self, input: &Value) -> Result<Value> {
+    pub fn connect(&self, input: &Value) -> Result<Value> { self.connect_with(input, &*self.open) }
+    /// The same for a phone: { done } when nothing is asked, else the page to sign in on and the port its answer comes to. Only apps of
+    /// the catalog, never an address of the phone's own.
+    pub fn connect_away(self: &Arc<Self>, id: &str) -> Result<Value> {
+        let e = Self::entry(id).ok_or_else(|| anyhow!("Connect this one in Dispatch on the computer."))?; let name = s(&e["name"]);
+        if !["oauth", "none"].contains(&s(&e["auth"]).as_str()) || js::truthy(&e["keyEnv"]) { bail!("{name} needs a key. Connect it in Dispatch on the computer.") }
+        self.start_away(id, name, json!({ "catalog": e["id"], "id": id }))
+    }
+    fn start_away(self: &Arc<Self>, id: &str, name: String, input: Value) -> Result<Value> {
+        // Asked again: the page before was closed on the phone.
+        self.cancel(id); for _ in 0..20 { if !self.pending.lock().unwrap().contains_key(id) { break } std::thread::sleep(Duration::from_millis(100)); } self.away.lock().unwrap().remove(id);
+        let (page, pages) = mpsc::channel::<String>(); let (done, end) = mpsc::channel(); let me = self.clone();
+        std::thread::spawn(move || { let r = me.connect_with(&input, &|u| { let _ = page.send(u.into()); }); drop(page); let _ = done.send(r.map(|_| ()).map_err(|e| e.to_string())); });
+        match pages.recv_timeout(Duration::from_secs(40)) {
+            Ok(u) => { let port = url::Url::parse(&u)?.query_pairs().find(|(k, _)| k == "redirect_uri").and_then(|(_, v)| url::Url::parse(&v).ok()).and_then(|v| v.port()).ok_or_else(|| anyhow!("{name} cannot be connected from a phone."))?;
+                self.away.lock().unwrap().insert(id.into(), Away { port, end }); Ok(json!({ "url": u, "port": port })) }
+            Err(mpsc::RecvTimeoutError::Disconnected) => match end.recv_timeout(Duration::from_secs(5)) { Ok(Ok(())) => Ok(json!({ "done": true })), Ok(Err(e)) => bail!("{e}"), Err(_) => bail!("{name} did not answer. Try again.") },
+            Err(_) => { self.cancel(id); bail!("{name} did not answer. Try again.") }
+        }
+    }
+    /// What the service told the phone goes to the page that waits for it here; that one checks that it belongs to this sign-in.
+    pub fn signed_in(&self, id: &str, query: &str) -> Result<()> {
+        let a = self.away.lock().unwrap().remove(id).ok_or_else(|| anyhow!("This sign-in is over. Try again."))?;
+        if query.is_empty() || query.len() > 16_000 || !query.bytes().all(|b| b.is_ascii_graphic() && b != b'#') { self.cancel(id); bail!("Sign-in was not completed.") }
+        net::get(&format!("http://127.0.0.1:{}/callback?{query}", a.port), &[], T).map_err(|_| anyhow!("This sign-in is over. Try again."))?;
+        match a.end.recv_timeout(Duration::from_secs(45)) { Ok(Ok(())) => Ok(()), Ok(Err(e)) => bail!("{e}"), Err(_) => bail!("The computer is still connecting. Look again in a moment.") }
+    }
+    fn connect_with(&self, input: &Value, open: &dyn Fn(&str)) -> Result<Value> {
         let base = if let Some(id) = input.as_str() { Self::entry(id) } else if js::truthy(&input["catalog"]) { Self::entry(&s(&input["catalog"])) } else { None };
         let mut c = match base { Some(b) => b.clone(), None => { let n = js::trim(&s(&input["name"])).to_string(); let u = js::trim(&s(&input["url"])).to_string(); json!({ "id": format!("custom_{}", slug(if !n.is_empty() { &n } else { &u })), "name": n, "url": u, "auth": if js::truthy(&input["token"]) { "token" } else { "auto" }, "custom": true }) } };
         let existing = self.read()["connections"].clone(); let mut label: String = js::trim(&s(&input["label"])).chars().take(40).collect();
@@ -231,7 +261,7 @@ impl Hub {
                 secret = json!({ "access_token": tk });
             } else if c["auth"] == "oauth" || c["auth"] == "auto" {
                 let found = discover(&s(&c["url"]), c["auth"] == "oauth")?; c["auth"] = found["auth"].clone();
-                if found["auth"] == "oauth" { secret = self.sign_in(&found, crx)?; c["resource"] = found["resource"].clone(); }
+                if found["auth"] == "oauth" { secret = self.sign_in(&found, crx, open)?; c["resource"] = found["resource"].clone(); }
             } else if c["auth"] == "none" && Regex::new(r"(?i)^https?://(127\.0\.0\.1|localhost)[:/]").unwrap().is_match(&s(&c["url"])) {
                 if post_json(&s(&c["url"]), &[("accept", "application/json, text/event-stream")], &init(), T).is_err() { bail!("{name} is not running on this computer. {}", if js::truthy(&c["hint"]) { s(&c["hint"]) } else { format!("Start it and try again ({}).", s(&c["url"])) }) }
             }
@@ -303,5 +333,41 @@ mod logos {
             (icons[key].is_null() || !["svg", "png"].iter().any(|e| dir.join(format!("{key}.{e}")).exists())).then_some(key)
         }).collect();
         assert!(missing.is_empty(), "add the logo to assets/connectors and assets/mcp-icons.json: {missing:?}");
+    }
+}
+
+#[cfg(test)]
+mod from_a_phone {
+    use super::*;
+    /// A service that wants a sign-in, up to the token; `deny` says no at the end.
+    fn service() -> u16 {
+        let at = Arc::new(std::sync::OnceLock::<u16>::new()); let a = at.clone();
+        let port = httpd::serve("127.0.0.1:0", 1 << 20, Arc::new(move |req, stream| {
+            let o = format!("http://127.0.0.1:{}", a.get().unwrap());
+            match req.path.as_str() {
+                "/mcp" if req.header("authorization") == "Bearer good" => httpd::json(200, &json!({ "jsonrpc": "2.0", "id": req.json()["id"], "result": { "serverInfo": { "name": "x" }, "tools": [{}, {}] } })),
+                "/mcp" => { httpd::write(stream, 401, "text/plain", b""); httpd::Reply::Kept }
+                "/.well-known/oauth-authorization-server" => httpd::json(200, &json!({ "authorization_endpoint": format!("{o}/ask"), "token_endpoint": format!("{o}/token"), "registration_endpoint": format!("{o}/register") })),
+                "/register" => httpd::json(200, &json!({ "client_id": "c" })),
+                "/token" if String::from_utf8_lossy(&req.body).contains("code=right") => httpd::json(200, &json!({ "access_token": "good", "refresh_token": "r", "expires_in": 3600 })),
+                "/token" => httpd::json(400, &json!({ "error": "invalid_grant" })),
+                _ => httpd::Reply::Send(404, "text/plain", vec![]),
+            }
+        })).unwrap(); at.set(port).unwrap(); port
+    }
+    #[test]
+    fn a_sign_in_goes_on_at_the_phone() {
+        let dir = std::env::temp_dir().join(format!("dispatch-away-{}", js::hex(6))); fs::create_dir_all(&dir).unwrap(); let opened = Arc::new(Mutex::new(0)); let n = opened.clone();
+        let h = Hub::create(&dir.join("c.json"), Arc::new(Seal::new(&dir)), Box::new(move |_| *n.lock().unwrap() += 1)); let port = service();
+        let begin = || h.start_away("custom_x", "X".into(), json!({ "name": "x", "url": format!("http://127.0.0.1:{port}/mcp") })).unwrap();
+        let state = |v: &Value| url::Url::parse(&s(&v["url"])).unwrap().query_pairs().find(|(k, _)| k == "state").unwrap().1.into_owned();
+        // Begun twice, the page of the first one closed: the second still works, and the browser here stays shut.
+        let old = begin(); let v = begin(); assert_ne!(old["port"], v["port"]); assert!(v["port"].as_u64().unwrap() > 0);
+        h.signed_in("custom_x", &format!("code=right&state={}", state(&v))).unwrap(); assert_eq!((h.list()[0]["status"].clone(), h.list()[0]["tools"].clone()), (json!("connected"), json!(2))); assert_eq!(*opened.lock().unwrap(), 0);
+        assert!(h.signed_in("custom_x", "code=right").unwrap_err().to_string().contains("over"));
+        // Somebody else's answer, a no, and a line that would leave the address.
+        begin(); assert!(h.signed_in("custom_x", "code=right&state=other").is_err()); let v = begin(); assert!(h.signed_in("custom_x", &format!("error=access_denied&state={}", state(&v))).unwrap_err().to_string().contains("access_denied"));
+        begin(); assert!(h.signed_in("custom_x", "a b\r\nX: y").is_err()); std::thread::sleep(Duration::from_millis(500)); assert!(h.pending().is_empty());
+        assert!(h.connect_away("nothing-like-it").is_err()); assert!(h.connect_away("github").unwrap_err().to_string().contains("key")); let _ = fs::remove_dir_all(&dir);
     }
 }

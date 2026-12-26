@@ -185,7 +185,8 @@ fn pause(n: u32) -> Duration { Duration::from_secs((2u64 << n.min(4)).min(30)) }
 /// `tick` is when the loop ran last (it runs all the time while the computer is awake), `heard` when the other end said something.
 fn quiet(now: i64, tick: i64, heard: i64) -> bool { now - tick > 20_000 || now - heard > 65_000 }
 struct Chan { key: Vec<u8>, topic: String, decoder: wire::Decoder, seen: HashMap<String, i64>, joined: bool, last_seen: i64, asked: String, again: bool }
-struct Pairing { device: String, key: String, expires_at: String, link: String, qr: String, started: Instant }
+struct Pairing { device: String, key: String, expires_at: String, link: String, qr: String, started: Instant, /// The phone that used the code. It gets in only when somebody at this computer allows it.
+    asks: Option<Value> }
 #[derive(Default)]
 struct MSt { config: Value, state: String, error: String, schema_ok: bool, chans: HashMap<String, Chan>, pairing: Option<Pairing>, out: Option<mpsc::Sender<Out>>, refs: u64, era: u64, tries: u64, pending: HashMap<String, Arc<Mutex<Option<Lazy>>>> }
 pub type Call = dyn Fn(&str, Value) -> Result<Value> + Send + Sync;
@@ -234,7 +235,7 @@ impl Mobile {
         let st = self.st.lock().unwrap(); let c = &st.config;
         json!({ "state": st.state, "error": st.error, "url": s(&c["url"]), "configured": js::truthy(&c["url"]) && js::truthy(&c["key"]), "schemaOk": st.schema_ok, "machineId": s(&c["machineId"]),
             "devices": c["devices"].as_object().into_iter().flatten().map(|(id, d)| json!({ "id": id, "name": if js::truthy(&d["name"]) { s(&d["name"]) } else { "Phone".into() }, "pairedAt": s(&d["pairedAt"]), "online": st.chans.get(id).is_some_and(|c| c.joined) })).collect::<Vec<_>>(),
-            "pairing": st.pairing.as_ref().map(|p| json!({ "device": p.device, "link": p.link, "qr": p.qr, "expiresAt": p.expires_at })), "api": PROTOCOL["api"], "wire": PROTOCOL["wire"] })
+            "pairing": st.pairing.as_ref().map(|p| json!({ "device": p.device, "link": p.link, "qr": p.qr, "expiresAt": p.expires_at, "phone": p.asks.as_ref().map(|r| short(&s(&r["name"]), 60)) })), "api": PROTOCOL["api"], "wire": PROTOCOL["wire"] })
     }
     fn supa(&self) -> Option<Arc<Supa>> { self.supa.lock().unwrap().clone() }
     fn auth(&self) -> Option<(String, String, String)> { let sp = self.supa()?; let t = sp.token().ok()?; Some((sp.url.clone(), t, sp.key.clone())) }
@@ -417,29 +418,41 @@ impl Mobile {
     }
     pub fn pair(&self) -> Result<Value> {
         if self.st.lock().unwrap().state != "online" { bail!("Connect to Supabase first") }
-        self.drop_pairing(); let sp = self.supa().ok_or_else(|| anyhow!("Connect to Supabase first"))?;
+        self.end_pairing(); let sp = self.supa().ok_or_else(|| anyhow!("Connect to Supabase first"))?;
         let code = wire::b64u(&wire::rand_bytes::<18>()); let key = wire::rand_bytes::<32>(); let expires_at = js::iso(js::now() + PAIR_TTL.as_millis() as i64);
         let mid = s(&self.st.lock().unwrap().config["machineId"]); let hash = hex(&sha2::Sha256::digest(code.as_bytes()));
         let r = sp.rest("POST", "dispatch_devices?select=id", Some(json!({ "machine_id": mid, "code_hash": hash, "expires_at": expires_at })))?; let device = s(&r[0]["id"]);
         let c = self.st.lock().unwrap().config.clone();
-        let q: String = url::form_urlencoded::Serializer::new(String::new()).append_pair("u", &s(&c["url"])).append_pair("k", &s(&c["key"])).append_pair("d", &device).append_pair("c", &code).append_pair("e", &wire::b64u(&key)).append_pair("m", &Self::machine_name()).append_pair("v", &PROTOCOL["wire"].to_string()).finish();
+        let q: String = url::form_urlencoded::Serializer::new(String::new()).append_pair("u", &s(&c["url"])).append_pair("k", &s(&c["key"])).append_pair("d", &device).append_pair("c", &code).append_pair("e", &wire::b64u(&key)).append_pair("m", &Self::machine_name()).append_pair("v", &PROTOCOL["wire"].to_string()).append_pair("a", "1").finish();
         let link = format!("dispatch-mobile://pair?{q}");
-        self.st.lock().unwrap().pairing = Some(Pairing { device: device.clone(), key: hex(&key), expires_at, qr: qr_png(&link).unwrap_or_default(), link, started: Instant::now() });
+        self.st.lock().unwrap().pairing = Some(Pairing { device: device.clone(), key: hex(&key), expires_at, qr: qr_png(&link).unwrap_or_default(), link, started: Instant::now(), asks: None });
         let me = self.me.clone(); std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(2)); let Some(m) = me.upgrade() else { return }; let Some(sp) = m.supa() else { return };
             let (dev, started) = match m.st.lock().unwrap().pairing.as_ref() { Some(p) if p.device == device => (p.device.clone(), p.started), _ => return };
-            if started.elapsed() > PAIR_TTL { m.drop_pairing(); let _ = sp.rest("DELETE", &format!("dispatch_devices?id=eq.{dev}"), None); return }
-            if let Ok(row) = sp.first(&format!("dispatch_devices?select=id,name,paired_at,user_id&id=eq.{dev}")) && js::truthy(&row["user_id"]) {
-                { let mut st = m.st.lock().unwrap(); let key = st.pairing.as_ref().map(|p| p.key.clone()).unwrap_or_default(); if !st.config["devices"].is_object() { st.config["devices"] = json!({}); } st.config["devices"][s(&row["id"])] = json!({ "key": key, "name": row["name"], "pairedAt": row["paired_at"] }); }
-                m.save(); m.drop_pairing(); m.join(&s(&row["id"])); m.set_state(Some("online"), None); return
-            }
+            if started.elapsed() > PAIR_TTL { m.cancel_pairing(); return }
+            if let Ok(row) = sp.first(&format!("dispatch_devices?select=id,name,paired_at,user_id&id=eq.{dev}")) && js::truthy(&row["user_id"]) { m.phone_asks(row); return m.wait_for_word(&dev) }
         });
         self.set_state(Some("online"), None); Ok(self.status())
     }
-    fn drop_pairing(&self) { self.st.lock().unwrap().pairing = None; }
+    /// A phone used the code: the computer asks, and until it is allowed the phone has no key here and no line.
+    fn phone_asks(&self, row: Value) { { let mut st = self.st.lock().unwrap(); match st.pairing.as_mut() { Some(p) if p.device == s(&row["id"]) => { p.asks = Some(row); p.qr.clear(); p.link.clear(); p.started = Instant::now(); } _ => return } } self.set_state(None, None); }
+    /// Nobody answers within the time of a code: the phone is refused.
+    fn wait_for_word(&self, dev: &str) { loop {
+        match self.st.lock().unwrap().pairing.as_ref() { Some(p) if p.device == dev => if p.started.elapsed() > PAIR_TTL { break }, _ => return }
+        std::thread::sleep(Duration::from_secs(1));
+    } self.cancel_pairing(); }
+    /// The answer to "this phone wants to connect". Only the phone that was shown can be allowed.
+    pub fn allow(&self, dev: &str, yes: bool) -> Value {
+        if !yes { if self.st.lock().unwrap().pairing.as_ref().is_some_and(|p| p.device == dev) { return self.cancel_pairing() } return self.status() }
+        let ok = { let mut st = self.st.lock().unwrap(); if st.pairing.as_ref().is_some_and(|p| p.device == dev && p.asks.is_some()) {
+            let p = st.pairing.take().unwrap(); let row = p.asks.unwrap(); if !st.config["devices"].is_object() { st.config["devices"] = json!({}); }
+            st.config["devices"][dev] = json!({ "key": p.key, "name": row["name"], "pairedAt": row["paired_at"] }); true } else { false } };
+        if ok { self.save(); self.join(dev); self.set_state(None, None); } self.status()
+    }
+    /// Forgets the open code. Its row goes too, also when a phone has claimed it: without the row Supabase lets that phone in nowhere.
+    fn end_pairing(&self) { let dead = self.st.lock().unwrap().pairing.take().map(|p| p.device); if let (Some(d), Some(sp)) = (dead, self.supa()) { let _ = sp.rest("DELETE", &format!("dispatch_devices?id=eq.{d}"), None); } }
     pub fn cancel_pairing(&self) -> Value {
-        let dead = self.st.lock().unwrap().pairing.take().map(|p| p.device);
-        if let (Some(d), Some(sp)) = (dead, self.supa()) { let _ = sp.rest("DELETE", &format!("dispatch_devices?id=eq.{d}&user_id=is.null"), None); }
+        self.end_pairing();
         self.set_state(None, None); self.status()
     }
     pub fn revoke(&self, id: &str) -> Value {
@@ -654,7 +667,15 @@ impl Mobile {
             "extensions:restartTool" => { call("custom-tools:start", json!([js::lit(Some(&a(0)))]))?; return self.api("extensions:tools", &json!([]), device) }
             "extensions:plugins" => call("connectors:list", json!([]))?["connections"].as_array().into_iter().flatten().map(|c| { let id = s(&c["id"]); let icon = [Self::plugin_icon(&s(&c["icon"])), Self::plugin_icon(&s(&c["catalog"])), Self::plugin_icon(id.split("__").next().unwrap_or(""))].into_iter().find(|x| !x.is_null()).unwrap_or(Value::Null); json!({ "id": id, "name": s(&c["name"]), "url": s(&c["url"]), "auth": s(&c["auth"]), "status": str_or(&c["status"], "connected"), "addedAt": c["addedAt"].as_f64().unwrap_or(0.), "icon": if js::truthy(&c["icon"]) { c["icon"].clone() } else { Value::Null }, "iconUri": icon }) }).collect::<Vec<_>>().into(),
             "extensions:catalog" => { let r = call("connectors:catalog", json!([]))?; json!({ "groups": if r["groups"].is_array() { r["groups"].clone() } else { json!([]) }, "items": r["items"].as_array().into_iter().flatten().map(|i| { let mut o = i.clone(); o["icon"] = Self::small_icon(&i["icon"]); o["iconUri"] = [Self::plugin_icon(&s(&i["icon"])), Self::plugin_icon(&s(&i["id"]))].into_iter().find(|x| !x.is_null()).unwrap_or(Value::Null); o }).collect::<Vec<_>>() }) }
-            "extensions:connectPlugin" => call("connectors:connect", json!([a(0)]))?,
+            // Phones from before take the answer for the whole list.
+            "extensions:connectPlugin" => { call("connectors:connect", json!([a(0)]))?; return self.api("extensions:plugins", &json!([]), device) }
+            "extensions:connect" => call("connectors:connect-away", json!([s(&a(0))]))?,
+            "extensions:signedIn" => { call("connectors:signed-in", json!([s(&a(0)), s(&a(1))]))?; return self.api("extensions:plugins", &json!([]), device) }
+            "extensions:cancelConnect" => call("connectors:cancel", json!([s(&a(0))]))?,
+            // Only while it works: the same key opens other things on a terminal that waits.
+            "chat:stop" => { let on = js::truthy(&self.on(&a(0), "agent:working", json!(["boss"]))?); if on { self.on(&a(0), "agent:interrupt", json!(["boss"]))?; } json!({ "stopped": on }) }
+            "changes:list" => self.on(&a(0), "git:changes", json!([]))?,
+            "changes:diff" => self.on(&a(0), "git:diff", json!([s(&a(1))]))?,
             "push:register" => self.push.register(device, &a(0))?,
             _ => bail!("Not available on this desktop: {ch}"),
         })
@@ -752,7 +773,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 9); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 10); assert_eq!(PROTOCOL["channels"]["changes:diff"]["since"], 10); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]
@@ -881,6 +902,14 @@ fn an_answer_that_comes_twice_or_late_never_lands_on_the_next_question() {
     assert!(say(json!("menu-0")).unwrap_err().to_string().contains("something else")); *open.lock().unwrap() = json!({}); assert!(say(json!("menu-2")).unwrap_err().to_string().contains("already")); assert_eq!(times(&log, "question:answer"), 1);
 }
 #[test]
+fn a_phone_stops_the_boss_only_while_it_works() {
+    let works = Arc::new(Mutex::new(true)); let w = works.clone();
+    let (m, log) = phone_with(move |ch, _| Ok(match ch { "agent:working" => json!(*w.lock().unwrap()), _ => json!([]) }));
+    let stop = || m.api("chat:stop", &json!(["/p"]), "phone").unwrap(); assert_eq!(stop()["stopped"], true); *works.lock().unwrap() = false; assert_eq!(stop()["stopped"], false); assert_eq!(times(&log, "agent:interrupt"), 1);
+    m.api("changes:list", &json!(["/p"]), "phone").unwrap(); m.api("changes:diff", &json!(["/p", "a.txt"]), "phone").unwrap(); assert_eq!(log.lock().unwrap().last().unwrap(), &("git:diff".to_string(), json!(["a.txt"])));
+    assert!(m.api("changes:diff", &json!(["/gone", "a.txt"]), "phone").is_err());
+}
+#[test]
 fn an_answer_that_failed_can_be_given_again() {
     let n = Arc::new(std::sync::atomic::AtomicUsize::new(0)); let c = n.clone();
     let (m, _) = phone_with(move |ch, _| match ch { "questions:list" => Ok(json!({ "boss": { "id": "a", "kind": "menu", "options": ["Yes", "No"] } })), "question:answer" if c.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => bail!("busy"), _ => Ok(json!({})) });
@@ -917,4 +946,16 @@ fn a_phone_switches_the_account() {
     let go = |id: &str| m.api("accounts:switch", &json!(["claude", id]), "phone"); let l = m.api("accounts:list", &json!([]), "phone").unwrap(); assert!(!l.to_string().contains("secret"), "{l}");
     assert!(go("nobody").is_err()); assert!(go("default").is_ok()); assert_eq!(times(&log, "accounts:activate"), 0);
     for _ in 0..3 { assert_eq!(go("acc-1").unwrap()[1]["active"], true); } assert_eq!(times(&log, "accounts:activate"), 1);
+}
+#[test]
+fn a_phone_waits_until_the_computer_allows_it() {
+    let dir = std::env::temp_dir().join(format!("dispatch-allow-{}", js::hex(6))); let m = Mobile::new(&dir, Box::new(|_, _| Ok(Value::Null)));
+    let open = |d: &str| m.st.lock().unwrap().pairing = Some(Pairing { device: d.into(), key: "ab".repeat(32), expires_at: String::new(), link: "l".into(), qr: "q".into(), started: Instant::now(), asks: None });
+    let known = || m.st.lock().unwrap().config["devices"].as_object().map_or(0, |o| o.len()); let row = |d: &str| json!({ "id": d, "name": "Somebody's phone", "paired_at": "2026-12-26T09:00:00Z", "user_id": "u" });
+    open("a"); m.allow("a", true); assert_eq!(known(), 0, "no phone has asked yet");
+    m.phone_asks(row("a")); let v = m.status(); assert_eq!(v["pairing"]["phone"], "Somebody's phone"); assert_eq!(v["pairing"]["qr"], "", "the code is used and gone"); assert_eq!(known(), 0);
+    assert!(m.st.lock().unwrap().chans.is_empty(), "no line before the word"); m.allow("b", true); assert_eq!(known(), 0, "another phone than the one shown");
+    m.allow("a", false); assert_eq!(known(), 0); assert!(m.status()["pairing"].is_null()); m.allow("a", true); assert_eq!(known(), 0, "refused stays refused");
+    open("c"); m.phone_asks(row("c")); m.allow("c", true); assert_eq!(known(), 1); assert!(m.status()["pairing"].is_null()); assert!(js::read_json(&dir.join("mobile.json")).unwrap()["devices"]["c"]["key"].is_string());
+    let _ = std::fs::remove_dir_all(&dir);
 }

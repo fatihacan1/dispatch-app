@@ -1,6 +1,6 @@
 [package]
 name = "dispatch-native"
-version = "0.2.52"
+version = "0.2.53"
 edition = "2024"
 publish = false
 
@@ -67,6 +67,8 @@ objc2-foundation = { version = "0.3", features = ["NSString", "NSLocale", "NSRan
 # The Mac part of gpui 0.3.0 with one addition: a zoom for the whole window (src/zoom.rs there). Search it for "zoom" to see every change.
 [patch.crates-io]
 gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
+# What it draws with, with one addition: the next picture is fetched on another thread (`Spare`), so that a busy graphics card never holds the window. Search it for "Dispatch".
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
 
 [features]
 ui-driver = ["gpui-kit/driver"]

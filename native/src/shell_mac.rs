@@ -59,7 +59,7 @@ fn keep_drawing(w: &mut Window, cx: &mut App) {
         cx.background_executor().timer(std::time::Duration::from_secs(1)).await; if !in_sight() { continue }
         let came = std::rc::Rc::new(std::cell::Cell::new(false)); let c = came.clone(); if cx.update(|w, _| w.on_next_frame(move |_, _| c.set(true))).is_err() { return }
         for _ in 0..8 { cx.background_executor().timer(std::time::Duration::from_millis(100)).await; if came.get() { break } }
-        if came.get() || !in_sight() { continue } note("no frame came for 800 ms, the window got a new clock"); revive();
+        if came.get() || !in_sight() || gpui_platform_macos::graphics_busy() { continue } note("no frame came for 800 ms, the window got a new clock"); revive();
     }).detach();
 }
 fn in_sight() -> bool { win().is_some_and(|w| { let s: usize = unsafe { msg_send![w, occlusionState] }; s & 2 != 0 }) }
