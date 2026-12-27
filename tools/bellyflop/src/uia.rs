@@ -74,6 +74,12 @@ impl Snapshot {
 pub struct Uia {
     pub auto: IUIAutomation,
     cache: IUIAutomationCacheRequest,
+    /// the same facts about one element only, for windows whose whole tree cannot be read at once
+    one: IUIAutomationCacheRequest,
+    /// reading such a window piece by piece, until this moment
+    pieces: Option<std::time::Instant>,
+    /// windows that failed to read whole: that try takes seconds, so it is not made again
+    broken: std::collections::HashSet<isize>,
     ids: HashMap<Vec<i32>, u32>,
     next: u32,
     /// look with find: list only what matches these words (lower case), on screen or not
@@ -219,7 +225,9 @@ impl Uia {
             }
             cache.SetTreeScope(TreeScope_Subtree).map_err(e)?;
             cache.SetTreeFilter(&auto.ControlViewCondition().map_err(e)?).map_err(e)?;
-            Ok(Uia { auto, cache, ids: HashMap::new(), next: 1, find: None, browser: false, in_doc: false, main: false, hidden: 0, below: vec![], below_n: 0, page_host: String::new(), ad_seen: false, ads: 0 })
+            let one = cache.Clone().map_err(e)?;
+            one.SetTreeScope(TreeScope_Element).map_err(e)?;
+            Ok(Uia { auto, cache, one, pieces: None, broken: Default::default(), ids: HashMap::new(), next: 1, find: None, browser: false, in_doc: false, main: false, hidden: 0, below: vec![], below_n: 0, page_host: String::new(), ad_seen: false, ads: 0 })
         }
     }
 
@@ -295,9 +303,19 @@ impl Uia {
         self.in_doc = false; self.hidden = 0; self.below.clear(); self.below_n = 0; self.page_host.clear(); self.ad_seen = false; self.ads = 0;
         for (i, h) in roots.iter().enumerate() {
             // Some apps (WhatsApp, other WebView2 windows) now and then answer the whole-tree read with a malformed
-            // reply. Try once more; if the main window still cannot be listed, read its text from its picture instead.
-            let read = || unsafe { self.auto.ElementFromHandleBuildCache(*h, &self.cache) };
-            let root = match read().or_else(|_| { std::thread::sleep(std::time::Duration::from_millis(150)); read() }) {
+            // reply. Such a window is read piece by piece; if that fails too, its text is read from its picture instead.
+            self.pieces = None;
+            let id = h.0 as isize;
+            let whole = if self.broken.contains(&id) { None } else { Some(unsafe { self.auto.ElementFromHandleBuildCache(*h, &self.cache) }) };
+            let root = match whole {
+                Some(Ok(r)) => Ok(r),
+                _ => {
+                    let r = unsafe { self.auto.ElementFromHandleBuildCache(*h, &self.one) };
+                    if r.is_ok() { self.broken.insert(id); self.pieces = Some(std::time::Instant::now() + std::time::Duration::from_secs(6)); }
+                    r
+                }
+            };
+            let root = match root {
                 Ok(r) => r,
                 Err(err) => {
                     if i == 0 { crate::settings::log(&format!("uia read failed, using the picture: {err}")); snap.notes.push("(Windows could not list this window's controls; its text was read from its picture)".into()); }
@@ -326,6 +344,19 @@ impl Uia {
             }
         }
         Ok(snap)
+    }
+
+    pub fn in_pieces(&self) -> bool { self.pieces.is_some() }
+
+    /// The children of an element: from what was read with the window, or asked for now when it is read in pieces.
+    fn children(&self, el: &IUIAutomationElement) -> Vec<IUIAutomationElement> {
+        let list = match self.pieces {
+            Some(end) if std::time::Instant::now() > end => return vec![],
+            Some(_) => unsafe { self.auto.ControlViewCondition().and_then(|c| el.FindAllBuildCache(TreeScope_Children, &c, &self.one)) },
+            None => unsafe { el.GetCachedChildren() },
+        };
+        let Ok(list) = list else { return vec![] };
+        (0..unsafe { list.Length() }.unwrap_or(0)).filter_map(|i| unsafe { list.GetElement(i) }.ok()).collect()
     }
 
     fn walk(&mut self, el: &IUIAutomationElement, depth: usize, parent_name: &str, snap: &mut Snapshot, seen: &mut usize, popup: bool) {
@@ -387,15 +418,13 @@ impl Uia {
             }
         }
 
-        let kids = match unsafe { el.GetCachedChildren() } { Ok(k) => k, Err(_) => return };
-        let n = unsafe { kids.Length() }.unwrap_or(0);
+        let kids = self.children(el);
         let mut items = 0usize;
         let mut folded = 0usize;
         let row = printed && matches!(ct, 50007 | 50029 | 50024);
         let my_idx = snap.nodes.len().saturating_sub(1);
         let mut cells: Vec<String> = vec![];
-        for i in 0..n {
-            let Ok(k) = (unsafe { kids.GetElement(i) }) else { continue };
+        for k in kids {
             let kct = unsafe { k.CachedControlType() }.map(|c| c.0).unwrap_or(0);
             if row && matches!(kct, 50004 | 50020) {
                 // columns of a row (date, type, size) read better on the row's own line

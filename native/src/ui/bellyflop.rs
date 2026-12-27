@@ -31,8 +31,8 @@ impl Bellyflop {
         self.s = v; cx.notify();
     }
     fn locals(&self, cx: &App) -> Vec<Value> { self.store.read(cx).templates["localProviders"].as_array().cloned().unwrap_or_default() }
-    /// Kept as 'claude', 'codex' or a custom provider's name; the picker calls a custom model local:<model>.
-    fn shown_as(&self, who: String, model: String, cx: &App) -> Choice { let provider = if matches!(who.as_str(), "claude" | "codex") { who } else { self.locals(cx).iter().find(|p| g(p, "model") == model).map(|p| g(p, "id")).unwrap_or(who) }; Choice { provider, model, ..Default::default() } }
+    /// Kept as the agent's id ('claude', 'antigravity') or a custom provider's name; the picker calls a custom model local:<model>.
+    fn shown_as(&self, who: String, model: String, cx: &App) -> Choice { let provider = if crate::back::bellyflop::CLI.contains(&who.as_str()) { who } else { self.locals(cx).iter().find(|p| g(p, "model") == model).map(|p| g(p, "id")).unwrap_or(who) }; Choice { provider, model, ..Default::default() } }
     fn saved_as(&self, c: &Choice, cx: &App) -> Option<(String, String)> {
         if c.provider.starts_with("local:") { let all = self.locals(cx); let p = all.iter().find(|p| g(p, "id") == c.provider)?; return Some((or(g(p, "group"), &g(p, "name")), c.model.clone())) }
         let model = if c.model.is_empty() { super::picker::usual(&c.provider, &super::picker::strings(&self.store.read(cx).templates["models"][&c.provider]))? } else { c.model.clone() }; Some((c.provider.clone(), model))
@@ -99,7 +99,7 @@ impl Render for Bellyflop {
         let use_one = select("bf-vision", "Image model", if seeing { "on".into() } else { String::new() }, vec![(String::new(), "None: the agent looks itself".into()), ("on".into(), "An image model".into())], Some(240.), move |s: &mut Self, v, w, cx| { s.test = Value::Null; s.save(if v.is_empty() { json!({ "vision": "", "visionProvider": "" }) } else { first.clone() }, w, cx); }, cx);
         let mut p = vec![self.line("Image model", note, use_one, cx)];
         if seeing {
-            p.push(self.line("Which model", "Claude and Codex look through their apps on your sign-in; custom providers use the key you saved under Providers.", wide(&self.vision), cx));
+            p.push(self.line("Which model", "Claude, Codex, Antigravity and the other agents look through their apps on your sign-in; custom providers use the key you saved under Providers.", wide(&self.vision), cx));
             let r = &self.test; let says = if self.testing { "Sending a picture of this window…".into() } else if !g(r, "error").is_empty() { g(r, "error") } else if !g(r, "text").is_empty() { format!("{}, {:.1} s: “{}”", or(g(r, "name"), &g(&s, "vision")), r["ms"].as_f64().unwrap_or(0.) / 1000., g(r, "text")) } else { "Sends a picture of this window and asks what it shows.".into() };
             let b = button("bf-test", if self.testing { "Testing…" } else { "Test" }, false, self.testing, cx).bg(th.raised).on_click(cx.listener(|s, _, w, cx| s.try_it(w, cx))); p.push(self.line("Try the image model", says, b, cx));
             p.push(self.choice("pictures", "Pictures", "Who sees a picture when the agent asks for one.", get("pictures", "vision"), &[("vision", "Only the image model"), ("agent", "The agent too")], cx));

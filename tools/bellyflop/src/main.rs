@@ -231,7 +231,7 @@ impl Agent {
             drop(_screen);
             if let Some(r) = self.hands_off(status) { return Ok(r); }
             overlay::clear_target();
-            return Ok(format!("PAUSED: the user used the mouse or keyboard during this step, so it may not have finished. Bellyflop waited until they let go. This is not a stop: call look, check where things are, and carry on with the task.\n{}", self.observe(true, false)?));
+            return Ok(format!("PAUSED: the user used the mouse or keyboard during this step, so it may not have finished. Bellyflop waited until they let go. This is not a stop: call look, check that the same window and field are still in front (the numbers may have moved) and whether text went in halfway, and carry on with the task.\n{}", self.observe(true, false)?));
         }
         let _ = r?;
         sleep(Duration::from_millis(120));
@@ -369,6 +369,10 @@ impl Agent {
             Some(id) => { let (rect, line) = self.node_rect(id as u32)?; let pt = self.aim(id as u32, rect)?; Some((rect, pt, label_of(&line))) }
             None => None,
         };
+        // Longer text goes in at once: typed key by key, a touch of the mouse left half a message behind. Passwords never
+        // touch the clipboard, and Blender and mintty take no Ctrl+V.
+        let secret = args["id"].as_u64().and_then(|id| self.node(id as u32)).is_some_and(|n| n.line.contains("password"));
+        let whole = t.chars().count() >= 24 && !secret && !matches!(win::class(win::foreground()).as_str(), "GHOST_WindowClass" | "mintty");
         let label = match &target { Some((_, _, n)) => format!("Typing into “{}”", short(n, 40)), None => format!("Typing “{}”", short(&t, 40)) };
         let at = match (args["x"].as_f64(), args["y"].as_f64(), self.shot.as_ref()) {
             (Some(x), Some(y), Some(s)) => Some(POINT { x: s.area.left + (x * (s.area.right - s.area.left) as f64 / s.w as f64).round() as i32,
@@ -388,7 +392,7 @@ impl Agent {
             // no field given: like key, the text goes over the window in front (apps such as Blender type into the
             // panel under the mouse)
             let away = target.is_none() && input::ghost();
-            let write = || { input::type_text(&t)?; if enter { sleep(Duration::from_millis(80)); input::combo(input::ENTER)?; } Ok(()) };
+            let write = || { match if whole { input::paste(&t) } else { None } { Some(r) => r?, None => input::type_text(&t)? } if enter { sleep(Duration::from_millis(80)); input::combo(input::ENTER)?; } Ok(()) };
             if step.is_ok() { step = if away { input::visit_slow(at.unwrap_or_else(|| center(&win::rect(win::foreground()))), write) } else { write() }; }
             Ok(step)
         })?;
@@ -788,6 +792,15 @@ fn run() {
                 Ok(s) => { println!("{s}"); eprintln!("({} ms, {} chars, ~{} tokens)", t.elapsed().as_millis(), s.len(), s.len() / 4); }
                 Err(e) => { eprintln!("{e}"); std::process::exit(1); }
             }
+        }
+        // What Windows lists for a window, without bringing it to the front: bellyflop read "WhatsApp"
+        Some("read") => {
+            let want = args.get(1).map(|s| s.to_lowercase()).unwrap_or_default();
+            let mut a = Agent::new().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let Some(w) = win::listed().into_iter().find(|w| win::title(*w).to_lowercase().contains(&want)) else { eprintln!("no such window"); std::process::exit(1) };
+            if args.get(2).is_some() { let _ = a.uia.snapshot(&[w], String::new()); } // any third word: time the second read
+            let t = Instant::now();
+            match a.uia.snapshot(&[w], win::header(w)) { Ok(s) => { println!("{}", s.render()); eprintln!("({} ms, {} elements, {})", t.elapsed().as_millis(), s.nodes.len(), if a.uia.in_pieces() { "in pieces" } else { "whole" }); } Err(e) => { eprintln!("{e}"); std::process::exit(1); } }
         }
         // Training data for screen element detectors (the goggles repo): the window in front as a picture plus a box
         // for every clickable thing Windows reports in it, appended to <dir>/boxes.jsonl.

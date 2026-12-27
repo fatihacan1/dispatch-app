@@ -219,6 +219,7 @@ pub fn type_text(text: &str) -> Step {
     };
     for ch in text.chars() {
         check()?;
+        free_keys()?;
         match ch {
             '\n' => tap(VK_RETURN.0, false),
             '\r' => continue,
@@ -247,6 +248,124 @@ pub fn type_text(text: &str) -> Step {
         sleep(Duration::from_millis(pause));
     }
     check()
+}
+
+/// Text typed while Ctrl, Alt or the Windows key is down turns into shortcuts (in WhatsApp a "p" opened the profile).
+/// Waits for the key to come up, lets go of it if it is stuck, and gives the step up if someone really holds it.
+fn free_keys() -> Step {
+    const MODS: [u16; 6] = [0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
+    let down = || MODS.iter().copied().find(|k| held(*k as i32));
+    if down().is_none() { return Ok(()); }
+    let start = Instant::now();
+    while down().is_some() && start.elapsed() < Duration::from_millis(1500) { check()?; sleep(Duration::from_millis(20)); }
+    while let Some(k) = down() {
+        if start.elapsed() > Duration::from_millis(1900) { return Err(Stopped); }
+        send(&[press(k, true)]);
+        sleep(Duration::from_millis(40));
+    }
+    check()
+}
+
+/// Puts a longer text in at once with Ctrl+V, so nothing can cut it in half, and gives the clipboard back as it was.
+/// None when the clipboard cannot be borrowed: the caller types instead.
+pub fn paste(text: &str) -> Option<Step> {
+    if let Err(s) = check().and_then(|_| free_keys()) { return Some(Err(s)); }
+    let before = clipboard::take()?;
+    let ours: Vec<u16> = text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).collect();
+    let bytes = ours.iter().flat_map(|u| u.to_le_bytes()).collect();
+    if !clipboard::put(&[(clipboard::TEXT, bytes)]) { clipboard::put(&before); return None; }
+    let mark = clipboard::mark();
+    let step = combo(&[0x11, 0x56]);
+    sleep(Duration::from_millis(500)); // the app reads the clipboard in its own time
+    // something copied meanwhile is newer than what was there before
+    if clipboard::mark() == mark { clipboard::put(&before); }
+    Some(step)
+}
+
+mod clipboard {
+    use std::{thread::sleep, time::Duration};
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::System::{DataExchange::*, Memory::*};
+    use windows::core::w;
+
+    pub const TEXT: u32 = 13; // CF_UNICODETEXT
+    pub type Saved = Vec<(u32, Vec<u8>)>;
+
+    struct Open;
+    impl Open {
+        fn new() -> Option<Open> {
+            for _ in 0..15 { if unsafe { OpenClipboard(None) }.is_ok() { return Some(Open); } sleep(Duration::from_millis(20)); }
+            None
+        }
+    }
+    impl Drop for Open { fn drop(&mut self) { unsafe { let _ = CloseClipboard(); } } }
+
+    pub fn mark() -> u32 { unsafe { GetClipboardSequenceNumber() } }
+
+    /// Everything on the clipboard. None when it cannot be read whole, so it is never lost.
+    pub fn take() -> Option<Saved> {
+        let _open = Open::new()?;
+        let (mut out, mut f, mut size) = (vec![], 0u32, 0usize);
+        loop {
+            f = unsafe { EnumClipboardFormats(f) };
+            if f == 0 { break; }
+            // drawing handles, not memory; Windows makes them again from the picture's bytes (CF_DIB)
+            if matches!(f, 2 | 3 | 9 | 14) || (0x80..=0x8E).contains(&f) || (0x300..=0x3FF).contains(&f) { continue; }
+            let Ok(h) = (unsafe { GetClipboardData(f) }) else { continue };
+            let g = HGLOBAL(h.0);
+            unsafe {
+                let n = GlobalSize(g);
+                size += n;
+                if size > 64 << 20 { return None; }
+                let p = GlobalLock(g);
+                if p.is_null() { continue; }
+                out.push((f, std::slice::from_raw_parts(p as *const u8, n).to_vec()));
+                let _ = GlobalUnlock(g);
+            }
+        }
+        if out.is_empty() && unsafe { CountClipboardFormats() } > 0 { return None; }
+        Some(out)
+    }
+
+    /// Replaces the clipboard, and keeps it out of the clipboard history and clipboard managers.
+    pub fn put(items: &[(u32, Vec<u8>)]) -> bool {
+        let Some(_open) = Open::new() else { return false };
+        if unsafe { EmptyClipboard() }.is_err() { return false; }
+        let mut ok = true;
+        for (f, b) in items { ok &= set(*f, b); }
+        if !items.is_empty() {
+            set(unsafe { RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")) }, &[0; 4]);
+            set(unsafe { RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")) }, &[0; 4]);
+        }
+        ok
+    }
+
+    fn set(format: u32, bytes: &[u8]) -> bool {
+        unsafe {
+            let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) else { return false };
+            let p = GlobalLock(g);
+            if p.is_null() { return false; }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p as *mut u8, bytes.len());
+            let _ = GlobalUnlock(g);
+            SetClipboardData(format, Some(HANDLE(g.0))).is_ok()
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn what_was_copied_comes_back() {
+            let Some(before) = super::take() else { return };
+            let text: Vec<u8> = "ğüş\0".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+            assert!(super::put(&[(super::TEXT, text.clone())]));
+            let now = super::take().unwrap();
+            assert!(super::put(&before));
+            let got = &now.iter().find(|x| x.0 == super::TEXT).unwrap().1;
+            assert_eq!(&got[..text.len()], &text[..]);
+            let after = super::take().unwrap();
+            for (f, b) in &before { assert!(after.iter().any(|x| x.0 == *f && x.1.starts_with(b)), "format {f} was lost"); }
+        }
+    }
 }
 
 fn extended(vk: u16) -> bool {

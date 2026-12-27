@@ -141,6 +141,9 @@ const CMD: u16 = 0x37; const SHIFT: u16 = 0x38; const OPTION: u16 = 0x3A; const 
 fn flag_of(k: u16) -> Option<CGEventFlags> { Some(match k { CMD | 0x36 => CGEventFlags::CGEventFlagCommand, SHIFT | 0x3C => CGEventFlags::CGEventFlagShift, OPTION | 0x3D => CGEventFlags::CGEventFlagAlternate, CONTROL | 0x3E => CGEventFlags::CGEventFlagControl, FN => CGEventFlags::CGEventFlagSecondaryFn, _ => return None }) }
 fn key(code: u16, down: bool, flags: CGEventFlags) { let Some(s) = source() else { return }; if let Ok(e) = CGEvent::new_keyboard_event(s, code, down) { e.set_flags(flags); post(e); } }
 
+/// Typing on the mac carries its own modifier state, so longer text needs no clipboard.
+pub fn paste(_text: &str) -> Option<Step> { None }
+
 pub fn type_text(text: &str) -> Step {
     let pause = crate::settings::get().typing_ms;
     for ch in text.chars() {

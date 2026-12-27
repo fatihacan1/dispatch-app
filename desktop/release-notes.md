@@ -1,3 +1,9 @@
+0.2.59
+- **Bellyflop puts longer text in at once.** Typed letter by letter, a touch of the mouse left half a message behind. What was on your clipboard is there again afterwards.
+- **Bellyflop reads WhatsApp's own buttons and fields.** Until now it guessed them from a picture and got names wrong.
+- **Any provider can be Bellyflop's helper or look at its pictures:** Antigravity, OpenCode, Qoder, Gemini and Copilot beside Claude, Codex and your own. When one cannot answer, it says why.
+- **Claude's limits are asked for every three minutes instead of every minute,** and Dispatch waits as long as Claude asks it to. "Rate limited" no longer stands under numbers that are still fresh.
+- **Dispatch is open source under the AGPL-3.0.** You can use it at work too.
 0.2.58
 - **Automations have a new page.** The day in order: what is done, what runs now, what comes next, and what needs you on top. Choose one to see its last runs and how long each took.
 - **Dispatch now knows when an automation is finished.** Until now it only noted that the task was sent. A run that breaks off says why and can be started again with one press, also one that was planned only once.

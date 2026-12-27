@@ -10,7 +10,12 @@ use std::{collections::HashMap, io::{BufRead as _, Read as _, Write as _}, path:
 mod copilot_usage;
 pub const AUTO: [&str; 3] = ["claude", "codex", "copilot"];
 pub const SUPPORTED: [&str; 4] = ["claude", "codex", "antigravity", "copilot"];
-const TTL: Duration = Duration::from_secs(60); 
+/// How long a reading counts before it is asked for again on its own. Claude's endpoint turns away whoever asks every minute.
+fn ttl(provider: &str) -> Duration { Duration::from_secs(if provider == "claude" { 180 } else { 60 }) }
+/// How long the provider asked us to stay away after "too many requests"; pressing Refresh does not get around it.
+fn stay_away(v: &Value) -> Duration { Duration::from_secs(v["retryAfter"].as_f64().unwrap_or(0.).clamp(0., 3600.) as u64) }
+/// A reading this young is still good when the next one is turned away: nothing to tell the user.
+const GOOD_FOR: i64 = 10 * 60_000;
 /// How to start a program: the file and the arguments in front of its own.
 #[derive(Clone)] pub struct Spec { pub file: String, pub args: Vec<String> }
 pub type Resolve<'a> = &'a (dyn Fn(&str) -> anyhow::Result<Spec> + Sync);
@@ -138,7 +143,7 @@ impl Usage {
         let status = a.status().as_u16(); let retry = a.headers().get("retry-after").and_then(|h| h.to_str().ok()).map(|h| Value::from(h)).unwrap_or(Value::Null); let body = a.body_mut().read_to_vec().unwrap_or_default();
         match status {
             401 | 403 => { m.insert("error".into(), "Claude rejected the stored token. Sign in again from Providers.".into()); m.insert("errorCode".into(), "auth".into()); }
-            429 => { let w = super::small::number(&retry); m.insert("error".into(), "Claude usage endpoint is rate limited; try again in a minute.".into()); m.insert("errorCode".into(), "rate-limited".into()); m.insert("retryAfter".into(), if w.is_finite() && w > 0. { w.into() } else { 60.into() }); }
+            429 => { let w = super::small::number(&retry); m.insert("error".into(), "Claude was asked for its limits too often. Dispatch asks again on its own in a few minutes.".into()); m.insert("errorCode".into(), "rate-limited".into()); m.insert("retryAfter".into(), if w.is_finite() && w > 0. { w.into() } else { 60.into() }); }
             s if !(200..300).contains(&s) => { m.insert("error".into(), format!("Claude usage endpoint returned {s}.").into()); }
             _ => match serde_json::from_slice::<Value>(&body) { Err(e) => { m.insert("error".into(), format!("Claude usage request failed: {e}").into()); } Ok(j) => { let out = parse_claude(&j, &plan); if out["windows"].as_array().is_some_and(|w| !w.is_empty()) { return out } m.insert("error".into(), "Claude returned no limit windows for this account.".into()); m.insert("errorCode".into(), "unsupported".into()); } },
         } tell(m)
@@ -163,7 +168,9 @@ impl Usage {
         let r = match provider { "claude" => self.fetch_claude(o), "codex" => self.fetch_codex(o), "copilot" => copilot_usage::fetch(o), _ => self.fetch_antigravity(o) };
         let mut v = Map::new(); v.insert("provider".into(), provider.into()); v.insert("windows".into(), json!([])); v.extend(r.as_object().cloned().unwrap_or_default()); v.insert("updatedAt".into(), js::iso(js::now()).into()); let v = Value::from(v);
         if truthy(&v["error"]) && prev.as_ref().is_some_and(|p| p["windows"].as_array().is_some_and(|w| !w.is_empty())) && v["errorCode"] != "not-installed" && v["errorCode"] != "unsupported" {
-            let p = prev.unwrap(); let mut m = p.as_object().cloned().unwrap_or_default(); m.insert("stale".into(), true.into()); m.insert("error".into(), v["error"].clone()); m.insert("staleSince".into(), if truthy(&p["staleSince"]) { p["staleSince"].clone() } else { p["updatedAt"].clone() }); return m.into()
+            let p = prev.unwrap(); let mut m = p.as_object().cloned().unwrap_or_default(); m.remove("retryAfter"); if truthy(&v["retryAfter"]) { m.insert("retryAfter".into(), v["retryAfter"].clone()); }
+            if v["errorCode"] == "rate-limited" && p["stale"] != true && p["updatedAt"].as_str().and_then(js::from_iso).is_some_and(|at| js::now() - at < GOOD_FOR) { return m.into() }
+            m.insert("stale".into(), true.into()); m.insert("error".into(), v["error"].clone()); m.insert("staleSince".into(), if truthy(&p["staleSince"]) { p["staleSince"].clone() } else { p["updatedAt"].clone() }); return m.into()
         } v
     }
     fn key(provider: &str, id: Option<&str>) -> String { format!("{provider}:{}", id.filter(|i| !i.is_empty()).unwrap_or("default")) }
@@ -173,7 +180,7 @@ impl Usage {
         let result=slot.1.lock().unwrap().as_ref().map(|(_,v)|v.clone());
         result
     }
-    /// The limits of one provider, kept for a minute; `force` asks again. Never fails.
+    /// The limits of one provider, kept for a while (see ttl); `force` asks again. Never fails.
     pub fn get_usage(&self, provider: &str, o: &Opts) -> Value {
         let now = || js::iso(js::now());
         if !SUPPORTED.contains(&provider) { return json!({ "provider": provider, "windows": [], "updatedAt": now(), "source": "none", "error": "Usage limits are not available for this provider.", "errorCode": "unsupported" }) }
@@ -184,7 +191,7 @@ impl Usage {
             let prev = known.as_ref().map(|k| k.1.clone()).filter(|v| v["windows"].as_array().is_some_and(|w| !w.is_empty())).or_else(|| saved_for(&self.saved()).filter(truthy));
             return match prev.filter(|p| p["windows"].as_array().is_some_and(|w| !w.is_empty())) { Some(mut p) => { p["stale"] = true.into(); p } None => json!({ "provider": provider, "windows": [], "updatedAt": now(), "source": "agy /usage", "error": "Press Refresh to read the Antigravity limit. Reading it spends one model turn.", "errorCode": "manual" }) };
         }
-        if !o.force && let Some((at, v)) = &known && at.elapsed() < TTL { return v.clone() }
+        if let Some((at, v)) = &known && at.elapsed() < if o.force { stay_away(v) } else { ttl(provider).max(stay_away(v)) } { return v.clone() }
         // Whoever comes while a reading is under way gets that one.
         let began = Instant::now(); let _turn = slot.0.lock().unwrap(); if let Some((at, v)) = slot.1.lock().unwrap().as_ref() && *at >= began { return v.clone() }
         let prev = known.map(|k| k.1).or_else(|| saved_for(&self.saved())); let v = self.load(provider, o, prev); *slot.1.lock().unwrap() = Some((Instant::now(), v.clone()));
@@ -203,4 +210,21 @@ pub fn demo() -> Value {
     json!({ "claude": mk("claude", Some("max"), json!([{ "id": "session", "label": "Session (5h)", "usedPercent": 38, "resetsAt": h(3.2), "windowMinutes": 300 }, { "id": "weekly", "label": "Weekly", "usedPercent": 64, "resetsAt": h(96.), "windowMinutes": 10080 }, { "id": "weekly-scoped-0", "label": "Weekly Opus", "usedPercent": 91, "resetsAt": h(96.), "windowMinutes": 10080 }])),
         "codex": mk("codex", Some("plus"), json!([{ "id": "primary", "label": "Session (5h)", "usedPercent": 12, "resetsAt": h(4.1), "windowMinutes": 300 }, { "id": "secondary", "label": "Weekly", "usedPercent": 22, "resetsAt": h(120.), "windowMinutes": 10080 }])),
         "antigravity": mk("antigravity", None, json!([{ "id": "gemini-weekly", "label": "Gemini Weekly", "usedPercent": 8, "resetsAt": h(150.), "windowMinutes": 10080, "group": "Gemini" }, { "id": "3p-weekly", "label": "Claude/GPT Weekly", "usedPercent": 96, "resetsAt": h(150.), "windowMinutes": 10080, "group": "Claude/GPT" }])) })
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    /// Claude's side: the first question gets an answer, every later one "too many requests".
+    #[test] fn claude_is_not_asked_again_while_it_wants_quiet() {
+        let asked = Arc::new(AtomicUsize::new(0)); let n = asked.clone();
+        let port = super::super::httpd::serve("127.0.0.1:0", 1024, Arc::new(move |_: super::super::httpd::Request, _: &mut std::net::TcpStream| if n.fetch_add(1, Ordering::SeqCst) == 0 { super::super::httpd::json(200, &json!({ "five_hour": { "utilization": 19.0, "resets_at": "2099-01-01T00:00:00Z" } })) } else { super::super::httpd::Reply::Send(429, "text/plain", vec![]) })).unwrap();
+        let dir = std::env::temp_dir().join(format!("dispatch-usage-{}", js::hex(4))); std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".credentials.json"), json!({ "claudeAiOauth": { "accessToken": "t", "subscriptionType": "pro" } }).to_string()).unwrap();
+        let u = Usage::new(&format!("http://127.0.0.1:{port}/")); let ask = |force| u.get_usage("claude", &Opts { force, account_dir: Some(dir.to_string_lossy().into_owned()), ..Default::default() });
+        assert_eq!(ask(false)["windows"][0]["usedPercent"], 19.0); ask(false); assert_eq!(asked.load(Ordering::SeqCst), 1);
+        let v = ask(true); assert_eq!(asked.load(Ordering::SeqCst), 2); assert!(v["error"].is_null() && v["stale"].is_null(), "{v}"); assert_eq!(v["windows"][0]["usedPercent"], 19.0);
+        ask(true); ask(false); assert_eq!(asked.load(Ordering::SeqCst), 2); let _ = std::fs::remove_dir_all(dir);
+    }
 }

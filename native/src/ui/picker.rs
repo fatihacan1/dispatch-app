@@ -61,14 +61,13 @@ impl Picker {
     pub fn new(store: Entity<Store>, value: Choice, window: &mut Window, cx: &mut Context<Self>) -> Self { let query = cx.new(|cx| InputState::new(window, cx)); let sub = cx.observe(&query, |_, _, cx| cx.notify()); Self { store, browse: value.provider.clone(), value, open: false, opens: 0, from_below: true, query, flat: false, plain: false, health: Default::default(), rail: Rc::default(), _sub: sub } }
     /// Always open, as a part of a form.
     pub fn inline(mut self) -> Self { self.flat = true; self }
-    /// Only who and which model, from the providers that can be called directly.
+    /// Only who and which model.
     pub fn simple(mut self) -> Self { self.plain = true; self }
     /// Shows another choice without counting as a change.
     pub fn show(&mut self, v: Choice, window: &mut Window, cx: &mut Context<Self>) { self.browse = v.provider.clone(); self.value = v; self.opens += 1; let hint = format!("Search {} models", self.name(&self.browse, cx)); self.query.update(cx, |q, cx| { q.set_value("", window, cx); q.set_placeholder(hint, window, cx); }); cx.notify(); }
     /// The CLIs, then the providers the user added.
     fn providers(&self, cx: &App) -> Vec<(String, String)> {
-        let mut l: Vec<(String, String)> = PROVIDERS.iter().map(|p| (p.to_string(), provider_name(p).to_string())).collect(); if self.flat { l.insert(5, ("gemini".into(), provider_name("gemini").into())); }
-        if self.plain { l.truncate(2); }
+        let mut l: Vec<(String, String)> = PROVIDERS.iter().map(|p| (p.to_string(), provider_name(p).to_string())).collect(); if self.flat || self.plain { l.insert(5, ("gemini".into(), provider_name("gemini").into())); }
         // A provider the user added is saved once per model; here it is one row with its models.
         let now = self.group(&self.value.provider, cx); for (id, g, _) in self.own(cx) { if l.iter().any(|x| x.1 == g && x.0.starts_with("local:")) { continue } let id = if g == now { self.value.provider.clone() } else { id }; l.push((id, g)); } l
     }

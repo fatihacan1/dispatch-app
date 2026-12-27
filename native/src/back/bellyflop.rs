@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, fs, io::{Read, Write}, path::PathBuf, process::{Command, Stdio}, sync::{Arc, Mutex, OnceLock}, time::{Duration, Instant}};
 use super::js::Quiet as _;
 
-const CLI: [&str; 2] = ["claude", "codex"];
+/// The agents Dispatch starts with the user's own sign-in; every other provider is one the user added.
+pub const CLI: [&str; 7] = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot"];
 pub fn defaults() -> Value { json!({ "pointer": "own", "speed": "normal", "typing": "normal", "vision": "", "visionProvider": "", "pictures": "vision", "driver": "self", "helper": "claude-haiku-5-5", "helperProvider": "claude", "live": "off", "mic": "always", "talkKey": "0xA3", "speak": "off", "touch": "pause", "goggles": "off" }) }
 pub const CHOICES: [(&str, &[&str]); 11] = [("pointer", &["own", "real"]), ("speed", &["slow", "normal", "fast"]), ("typing", &["careful", "normal", "fast"]), ("pictures", &["vision", "agent"]), ("driver", &["self", "helper"]), ("live", &["off", "on"]), ("mic", &["always", "hold"]), ("talkKey", &["0xA3", "0xA5", "0x91", "0x13"]), ("speak", &["off", "on"]), ("touch", &["pause", "keep", "stop"]), ("goggles", &["off", "auto", "gpu", "cpu"])];
 const TEXT: [&str; 4] = ["vision", "visionProvider", "helper", "helperProvider"];
@@ -76,7 +77,8 @@ impl Bellyflop {
         if let Some(p) = prompt { let mut i = child.stdin.take().unwrap(); let p = p.to_string(); std::thread::spawn(move || { let _ = i.write_all(p.as_bytes()); }); }
         let mut so = child.stdout.take().unwrap(); let mut se = child.stderr.take().unwrap();
         let ho = std::thread::spawn(move || { let mut b = Vec::new(); let _ = so.read_to_end(&mut b); b }); let he = std::thread::spawn(move || { let mut b = Vec::new(); let _ = se.read_to_end(&mut b); b });
-        let start = Instant::now(); let code = loop { if let Some(s) = child.try_wait()? { break s.code().unwrap_or(-1) } if start.elapsed() > limit { let _ = child.kill(); } std::thread::sleep(Duration::from_millis(100)); };
+        // out of time: the whole tree goes, as what cmd.exe started would keep the pipes open
+        let start = Instant::now(); let code = loop { if let Some(s) = child.try_wait()? { break s.code().unwrap_or(-1) } if start.elapsed() > limit { js::kill_tree(pid); let _ = child.kill(); } std::thread::sleep(Duration::from_millis(100)); };
         self.running.lock().unwrap().retain(|p| *p != pid);
         let out = String::from_utf8_lossy(&ho.join().unwrap_or_default()).into_owned(); let err = String::from_utf8_lossy(&he.join().unwrap_or_default()).into_owned();
         Ok((out, js::cut_end(&err, 10000), code))
@@ -92,6 +94,19 @@ impl Bellyflop {
                 let (out, err, _) = self.run_cli("claude", &["-p", "--model", model, "--output-format", "json", "--tools", "Read", "--allowedTools", "Read", "--add-dir", &dir, "--append-system-prompt", SYSTEM].map(String::from), Some(&format!("Read the picture at {pngs}, then answer.\n\n{prompt}")), &[], Duration::from_secs(120))?;
                 let j = last_json(&out); if j.as_ref().is_none_or(|j| js::truthy(&j["is_error"])) { let why = j.as_ref().map(|j| js::text(&j["result"])).filter(|x| !x.is_empty()).unwrap_or_else(|| if err.trim().is_empty() { "no answer".into() } else { err.clone() }); bail!("Claude ({model}) could not answer: {}", js::cut(js::trim(&why), 300)) }
                 return Ok(json!({ "text": js::trim(&js::text(&j.unwrap()["result"])), "name": "Claude", "model": model }))
+            }
+            if provider != "codex" {
+                let name = super::providers::find(provider).map_or(provider, |p| p.name); let ask = format!("{SYSTEM}\n\n{prompt}"); let at = format!("Look at the picture @{pngs} (open the file if you do not see it), then answer. Do nothing else.\n\n{ask}");
+                let a = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>(); let limit = Duration::from_secs(120);
+                let (out, err, _) = match provider {
+                    "antigravity" => self.run_cli("agy", &a(&["-p", &at, "--model", model, "--add-dir", &dir, "--print-timeout", "110s"]), None, &[], limit)?,
+                    "opencode" => { let (o, e, c) = self.run_cli("opencode", &a(&["run", "--print-logs", "--log-level", "ERROR", "--format", "json", "-m", model, "-f", &pngs, "--", &one_line(&ask)]), None, &[("OPENCODE_CONFIG_CONTENT".into(), json!({ "tools": no_tools() }).to_string())], limit)?; (opencode_text(&o), opencode_error(&o, &e).unwrap_or(e), c) }
+                    "qoder" => self.run_cli("qodercli", &a(&["-p", "--model", model, "--attachment", &pngs, "--tools", "", "--no-session-persistence"]), Some(&ask), &[], limit)?,
+                    "gemini" => self.run_cli("gemini", &a(&["--model", model, "--include-directories", &dir]), Some(&at), &[], limit)?,
+                    _ => self.run_cli("copilot", &a(&["-s", "--model", model, "--add-dir", &dir, "--allow-tool", "view"]), Some(&at), &[], limit)?,
+                };
+                let text = js::trim(&out).to_string(); if text.is_empty() || text.starts_with("agy: no output") { bail!("{name} ({model}) could not answer: {}", { let e = js::cut_end(js::trim(if text.is_empty() { &err } else { &text }), 300); if e.is_empty() { "no answer".to_string() } else { e } }) }
+                return Ok(json!({ "text": text, "name": name, "model": model }))
             }
             let last = temp_file("answer.txt"); let ls = last.to_string_lossy().into_owned();
             let (_, err, _) = self.run_cli("codex", &["exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-m", model, "-i", &pngs, "-o", &ls, "-"].map(String::from), Some(&format!("{SYSTEM}\n\n{prompt}")), &[], Duration::from_secs(120))?;
@@ -119,7 +134,26 @@ impl Bellyflop {
             if js::truthy(&j["is_error"]) { bail!("The helper agent failed: {}", js::cut(&(if js::truthy(&j["result"]) { js::text(&j["result"]) } else if js::truthy(&j["subtype"]) { js::text(&j["subtype"]) } else { "unknown error".to_string() }), 400)) }
             let t = js::trim(&js::text(&j["result"])).to_string(); let mut r = json!({ "text": if t.is_empty() { "Done.".into() } else { t }, "model": model }); if j["total_cost_usd"].is_number() { r["cost"] = j["total_cost_usd"].clone(); } return Ok(r)
         }
-        let cfg = if provider == "codex" { None } else { Some(entry(&self.ai, &model, &provider).ok_or_else(|| anyhow!("The helper model \"{model}\" is no longer one of your custom AI providers."))?) };
+        let server = json!({ "command": exe, "args": ["mcp"], "env": { "BELLYFLOP_INNER": "1", "DISPATCH_BELLYFLOP_SETTINGS": settings } });
+        // These start with nothing but the inner Bellyflop allowed: whatever else they would ask for is refused, as nobody is there to answer.
+        if ["antigravity", "qoder", "gemini", "copilot"].contains(&provider.as_str()) {
+            let home = js::dispatch_home(); let a = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>(); let limit = Duration::from_secs(900);
+            let put = |f: &std::path::Path, v: Value| -> Result<String> { if let Some(d) = f.parent() { fs::create_dir_all(d)?; } fs::write(f, v.to_string())?; Ok(f.to_string_lossy().into_owned()) };
+            let (out, err, code) = match provider.as_str() {
+                "antigravity" => {
+                    let dir = home.join("bellyflop-agy"); let plugin = dir.join(".agents").join("plugins").join("dispatch-mcp");
+                    put(&plugin.join("plugin.json"), json!({ "name": "dispatch-mcp" }))?; put(&plugin.join("mcp_config.json"), json!({ "mcpServers": { "bellyflop": server } }))?;
+                    let brief = format!("{brief}\n\nThe Bellyflop tools are on the MCP server dispatch-mcp_bellyflop; when they are not in your tool list, call them through call_mcp_tool with that ServerName. Use no other tools.");
+                    self.run_cli("agy", &a(&["-p", &brief, "--model", &model, "--add-dir", &dir.to_string_lossy(), "--settings", &json!({ "permissions": { "allow": ["mcp(dispatch-mcp_bellyflop/*)"] } }).to_string(), "--print-timeout", "890s"]), None, &[], limit)?
+                }
+                "qoder" => { let f = put(&home.join("bellyflop-helper-mcp.json"), json!({ "mcpServers": { "bellyflop": server } }))?; self.run_cli("qodercli", &a(&["-p", "--model", &model, "--mcp-config", &f, "--strict-mcp-config", "--tools", "", "--allowed-tools", "mcp__bellyflop", "--no-session-persistence"]), Some(&brief), &[], limit)? }
+                "gemini" => { let mut s = server.clone(); s["trust"] = true.into(); let f = put(&home.join("bellyflop-gemini.json"), json!({ "mcpServers": { "bellyflop": s }, "tools": { "core": [] } }))?; self.run_cli("gemini", &a(&["--model", &model, "--allowed-mcp-server-names", "bellyflop"]), Some(&brief), &[("GEMINI_CLI_SYSTEM_SETTINGS_PATH".into(), f)], limit)? }
+                _ => { let mut s = server.clone(); s["type"] = "local".into(); s["tools"] = json!(["*"]); let f = put(&home.join("bellyflop-copilot.json"), json!({ "mcpServers": { "bellyflop": s } }))?; self.run_cli("copilot", &a(&["-s", "--model", &model, "--additional-mcp-config", &format!("@{f}"), "--allow-tool", "bellyflop"]), Some(&brief), &[], limit)? }
+            };
+            let text = js::trim(&out).to_string(); if text.is_empty() || text.starts_with("agy: no output") { return Err(no_report(code, if text.is_empty() { &err } else { &text })) }
+            return Ok(json!({ "text": text, "model": model }))
+        }
+        let cfg = if provider == "codex" || provider == "opencode" { None } else { Some(entry(&self.ai, &model, &provider).ok_or_else(|| anyhow!("The helper model \"{model}\" is no longer one of your custom AI providers."))?) };
         if provider == "codex" || cfg.as_ref().is_some_and(LocalAi::via_codex) {
             let q = |s: &str| serde_json::to_string(s).unwrap();
             let mcp = format!("mcp_servers.bellyflop={{command={},args=[\"mcp\"],env={{BELLYFLOP_INNER=\"1\",DISPATCH_BELLYFLOP_SETTINGS={}}},default_tools_approval_mode=\"approve\"}}", q(&exe), q(&settings));
@@ -130,12 +164,11 @@ impl Bellyflop {
             let text = js::read_text(&last).map(|t| js::trim(&t).to_string()).unwrap_or_default(); let _ = fs::remove_file(&last);
             if text.is_empty() { return Err(no_report(code, &err)) } return Ok(json!({ "text": text, "model": model }))
         }
-        let cfg = cfg.unwrap(); let mut config: Value = serde_json::from_str(&self.ai.env_config(&cfg, None))?;
-        config["tools"] = json!({ "bash": false, "edit": false, "write": false, "patch": false, "webfetch": false, "read": false, "grep": false, "glob": false, "list": false });
+        let mut config: Value = match &cfg { Some(c) => serde_json::from_str(&self.ai.env_config(c, None))?, None => json!({}) };
+        config["tools"] = no_tools();
         config["mcp"] = json!({ "bellyflop": { "type": "local", "command": [exe, "mcp"], "environment": { "BELLYFLOP_INNER": "1", "DISPATCH_BELLYFLOP_SETTINGS": settings }, "enabled": true } });
-        let flat = regex::Regex::new(r"\s*\n\s*").unwrap().replace_all(&brief, " ").into_owned();
-        let (out, err, code) = self.run_cli("opencode", &["run".into(), "--format".into(), "json".into(), "-m".into(), format!("dispatch-local/{}", js::text(&cfg["model"])), flat], None, &[("OPENCODE_CONFIG_CONTENT".into(), config.to_string())], Duration::from_secs(900))?;
-        let text = out.split('\n').filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|e| e["type"] == "text").map(|e| js::text(&e["part"]["text"])).filter(|t| !t.is_empty()).last().unwrap_or_default();
+        let (out, err, code) = self.run_cli("opencode", &["run".into(), "--print-logs".into(), "--log-level".into(), "ERROR".into(), "--format".into(), "json".into(), "-m".into(), cfg.as_ref().map_or(model.clone(), |c| format!("dispatch-local/{}", js::text(&c["model"]))), one_line(&brief)], None, &[("OPENCODE_CONFIG_CONTENT".into(), config.to_string())], Duration::from_secs(900))?;
+        let text = opencode_text(&out); if text.is_empty() && let Some(e) = opencode_error(&out, &err) { bail!("The helper agent failed: {}", js::cut(&e, 400)) }
         if text.is_empty() { return Err(no_report(code, &err)) } Ok(json!({ "text": js::trim(&text), "model": model }))
     }
     /// The bridge: 127.0.0.1 only, behind a random path, started on first use. bellyflop.exe finds it through bellyflop-bridge.json.
@@ -171,6 +204,15 @@ fn ask(cfg: &Value, key: &str, format: &str, prompt: &str, data_url: &str) -> Re
         else { let c = &data["choices"][0]["message"]["content"]; match c.as_array() { Some(l) => l.iter().map(|p| js::text(&p["text"])).collect(), None => js::text(c) } };
     if js::trim(&answer).is_empty() { bail!("{label} ({model}) returned no text. This model probably does not read images.") }
     Ok(js::trim(&answer).to_string())
+}
+/// OpenCode starts through cmd.exe, which cuts an argument at its first line break.
+fn one_line(t: &str) -> String { regex::Regex::new(r"\s*\n\s*").unwrap().replace_all(t, " ").into_owned() }
+fn no_tools() -> Value { json!({ "bash": false, "edit": false, "write": false, "patch": false, "webfetch": false, "read": false, "grep": false, "glob": false, "list": false }) }
+fn opencode_text(out: &str) -> String { out.split('\n').filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|e| e["type"] == "text").map(|e| js::text(&e["part"]["text"])).filter(|t| !t.is_empty()).last().unwrap_or_default() }
+/// Why OpenCode gave no answer: an empty balance is among its events; a used up free limit it only writes to its log, and then waits.
+fn opencode_error(out: &str, log: &str) -> Option<String> {
+    out.split('\n').filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|e| e["type"] == "error").map(|e| js::text(&e["error"]["data"]["message"])).filter(|t| !t.is_empty())
+        .or_else(|| regex::Regex::new(r#"small=false.*?error\.error="(?:AI_APICallError: )?([^"]+)"#).unwrap().captures_iter(log).last().map(|m| m[1].to_string()))
 }
 fn last_json(out: &str) -> Option<Value> { serde_json::from_str(js::trim(out).split('\n').last()?).ok() }
 fn temp_file(name: &str) -> PathBuf { let d = js::dispatch_home().join("bellyflop-tmp"); let _ = fs::create_dir_all(&d); d.join(format!("{}-{}-{name}", js::now(), js::hex(3))) }
@@ -243,4 +285,24 @@ impl Live {
         if !left.is_empty() && self.st.lock().unwrap().on { self.run(left); }
     }
     pub fn quit(&self) { let _ = fs::remove_file(flag_file()); if let Some(mut h) = self.st.lock().unwrap().holder.take() { let _ = h.kill(); } }
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+    #[test] fn every_agent_can_be_the_helper_and_the_image_model() {
+        for p in super::super::providers::ALL.iter() { assert!(CLI.contains(&p.id), "{} is missing", p.id); }
+    }
+    #[test] fn opencode_says_why_it_was_silent() {
+        let log = "level=ERROR small=true agent=title error.error=\"AI_APICallError: empty\"\nlevel=ERROR modelID=x small=false agent=build error.error=\"AI_APICallError: Free usage limit reached. Go on\"";
+        assert_eq!(opencode_error("", log).unwrap(), "Free usage limit reached. Go on"); assert_eq!(opencode_error("{\"type\":\"error\",\"error\":{\"data\":{\"message\":\"no balance\"}}}", log).unwrap(), "no balance"); assert!(opencode_error("", "").is_none());
+    }
+    /// Real calls, by hand: BF_PROVIDER, BF_MODEL, BF_EXE, BF_PNG with DISPATCH_HOME on an empty folder.
+    #[test] #[ignore] fn a_real_agent_answers() {
+        let v = |k: &str| std::env::var(k).unwrap(); let (p, m) = (v("BF_PROVIDER"), v("BF_MODEL")); let ai = LocalAi::new(local_ai::Vault::default()); let bf = Bellyflop::new(ai.clone(), &v("BF_EXE"));
+        set(&ai, &json!({ "helper": m, "helperProvider": p, "vision": m, "visionProvider": p })).unwrap();
+        use base64::Engine as _; let png = base64::engine::general_purpose::STANDARD.encode(fs::read(v("BF_PNG")).unwrap());
+        println!("see: {:?}", bf.see(&json!({ "image": png, "question": "What does the biggest text say? Answer in one line.", "width": 1280, "height": 640 }), None, None));
+        println!("task: {:?}", bf.run_task("Only call the windows tool once and report how many windows are open. Change nothing."));
+    }
 }
