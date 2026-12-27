@@ -12,7 +12,7 @@ const VPNS: [(&str, &str, &str); 3] = [("wireguard", "WireGuard", "A .conf from 
 /// Every one-line field of both forms: key, hint, hidden text.
 const FIELDS: [(&str, &str, bool); 14] = [("name", "Production", false), ("host", "192.168.1.10 or example.com", false), ("port", "22", false), ("user", "root", false), ("password", "Optional: stored encrypted by your system", true), ("key", "Optional: uses ssh-agent and ~/.ssh by default", false), ("passphrase", "Optional: only if your key has one", true),
     ("v-name", "Office WireGuard", false), ("v-host", "", false), ("v-port", "1080", false), ("v-user", "Optional", false), ("v-password", "Optional: stored encrypted by your system", true), ("t-host", "e.g. 10.0.0.5", false), ("t-port", "22", false)];
-#[derive(Clone)] struct Drag(String, SharedString);
+#[derive(Clone)] pub struct Drag(pub String, pub SharedString);
 impl Render for Drag { fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement { let th = t(cx); row().px(px(12.)).h(px(32.)).rounded_full().bg(th.overlay).border_1().border_color(th.line_strong).text_size(px(13.)).text_color(th.text).child(self.1.clone()) } }
 #[derive(Clone, Copy, PartialEq)] enum Form { Server, Vpn }
 pub struct Servers {
@@ -62,7 +62,7 @@ impl Servers {
         ask(&self.store, "servers:connect", json!([id]), window, cx, |s: &mut Self, r, w, cx| match r { Ok(v) => { let n = v.as_str().unwrap_or("").to_string(); let view = s.term(&n, cx); view.update(cx, |v, cx| v.focus(w, cx)); s.active = Some(n); } Err(e) => s.error = e.to_string() });
     }
     fn term(&mut self, name: &str, cx: &mut Context<Self>) -> Entity<TerminalView> { let store = self.store.clone(); self.terms.entry(name.into()).or_insert_with(|| cx.new(|cx| TerminalView::new(name.into(), store, cx))).clone() }
-    fn pass(&mut self, from: &str, to: &str, window: &mut Window, cx: &mut Context<Self>) { if reorder(&mut self.list, from, to) { let ids: Vec<Value> = self.list.iter().map(|x| x["id"].clone()).collect(); ask(&self.store, "servers:order", json!([ids]), window, cx, |_: &mut Self, _, _, _| {}); cx.notify(); } }
+    pub fn pass(&mut self, from: &str, to: &str, window: &mut Window, cx: &mut Context<Self>) { if reorder(&mut self.list, from, to) { let ids: Vec<Value> = self.list.iter().map(|x| x["id"].clone()).collect(); ask(&self.store, "servers:order", json!([ids]), window, cx, |_: &mut Self, _, _, _| {}); cx.notify(); } }
     fn remove(&self, x: &Value, vpn: bool, cx: &mut Context<Self>) {
         let (id, name) = (g(x, "id"), g(x, "name")); let used: Vec<String> = self.list.iter().filter(|s| vpn && g(s, "vpnId") == id).map(|s| g(s, "name")).collect(); let me = cx.entity().downgrade();
         let text = if !vpn { "Only the saved entry is removed. Nothing changes on the server.".into() } else if used.is_empty() { "Only the saved VPN is removed.".into() } else { format!("Used by {} server{} ({}). Removing it will clear their VPN setting.", used.len(), if used.len() > 1 { "s" } else { "" }, used.join(", ")) };
@@ -197,13 +197,8 @@ impl Servers {
         let log = col().id("srv-log").flex_none().max_h(relative(0.3)).overflow_y_scroll().gap(px(6.)).child(display("Agent activity", 18., cx).text_color(th.text_3)).map(|d| if g(&x, "access") == "off" { d.child(quiet("Agents cannot use this server. Turn it on under Edit, Agents.")) } else if calls.is_empty() { d.child(quiet("No agent commands yet.")) } else { d.children(calls.into_iter().map(|c| { let st = g(c, "status"); row().gap(px(10.)).py(px(4.)).text_size(px(12.5)).child(div().w(px(64.)).flex_none().text_color(match st.as_str() { "waiting" => th.waiting, "running" => th.working, "failed" | "denied" | "error" => th.danger, _ => th.text_3 }).child(st)).child(div().flex_none().font_weight(FontWeight::MEDIUM).child(g(c, "agent"))).child(mono(g(c, "action").replace('\n', " "), 12., cx).flex_1().min_w_0().truncate().text_color(th.text_2)).child(div().flex_none().text_color(th.text_3).child(ago(c["time"].as_i64().unwrap_or(clock), clock))) })) });
         col().flex_1().min_w_0().h_full().px(px(24.)).py(px(20.)).gap(px(14.)).child(head).when(!self.error.is_empty(), |d| d.child(div().text_size(px(12.5)).text_color(th.danger).child(self.error.clone()))).child(body).child(log).into_any_element()
     }
-    /// The saved servers in the bar at the bottom of the window.
-    pub fn bar(&self, open: impl Fn(String, &mut Window, &mut App) + 'static, cx: &mut Context<Self>) -> Div {
-        let th = t(cx); let hover = th.raised; let open = Rc::new(open);
-        row().gap(px(8.)).min_w_0().overflow_hidden().when(!self.list.is_empty(), |d| d.child(display("Servers", 13., cx).mr(px(4.)).flex_none().text_color(th.text_3))).children(self.list.iter().enumerate().map(|(i, x)| { let id = g(x, "id"); let (i1, i2, open) = (id.clone(), id.clone(), open.clone());
-            row().id(("bar-srv", i)).control(format!("Open {}", g(x, "name"))).h(px(30.)).pl(px(4.)).pr(px(12.)).gap(px(6.)).flex_none().rounded_full().bg(th.surface).cursor_pointer().soft(hover).active(|s| s.opacity(0.7)).text_size(px(12.5)).text_color(th.text_2).child(self.badge(&g(x, "name"), self.icons.get(&id).cloned(), 20., cx)).child(g(x, "name")).on_click(move |_, w, cx| open(i1.clone(), w, cx))
-                .on_drag(Drag(id, g(x, "name").into()), |d, _, _, cx| { let d = d.clone(); cx.new(|_| d) }).on_drag_move(cx.listener(move |s, e: &DragMoveEvent<Drag>, w, cx| if e.bounds.contains(&e.event.position) { let from = e.drag(cx).0.clone(); s.pass(&from, &i2, w, cx); })) }))
-    }
+    /// The picture of a server, for the shelf.
+    pub fn face(&self, id: &str, size: f32, cx: &App) -> AnyElement { self.badge(&self.list.iter().find(|x| x["id"] == json!(id)).map(|x| g(x, "name")).unwrap_or_default(), self.icons.get(id).cloned(), size, cx) }
     pub fn asking(&self) -> bool { !self.waiting.is_empty() }
     /// An agent wants to run something on a server that is set to "Ask me". Shown over any page; only a button answers, so a click beside it denies nothing.
     pub fn approval(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {

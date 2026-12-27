@@ -1,9 +1,9 @@
-//! The user's own tools in the rail (with folders) and their pages: a web page inside the window, as in the old app.
+//! The user's own tools and their pages: a web page inside the window, as in the old app. The shelf (shelf.rs) shows which run.
 //! The browser is a window of the system and lies over everything we draw, so while a menu or a dialog is open its last
 //! picture stands in for it.
 use crate::pic::img;
 use super::{extensions::picture, kit::*, overlay::{Ask, Item}};
-use crate::{model::{Feed, Store}, motion::{self, Soft as _}, theme::t};
+use crate::{model::{Feed, Store}, motion, theme::t};
 use futures::{StreamExt as _, channel::mpsc::{UnboundedSender, unbounded}};
 use gpui_kit::{component::input::{Input, InputEvent, InputState}, prelude::FluentBuilder as _, *};
 use gpui_webview::WebView;
@@ -12,10 +12,9 @@ use std::{collections::{HashMap, HashSet}, sync::Arc, time::Duration};
 
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 fn stays(tool: Option<&Value>, status: Option<&Value>) -> bool { tool.is_some_and(|x| x["keepAlive"] == json!(true) || status.is_some_and(|s| s["keep"] == json!(true))) }
-fn short(x: &str) -> String { if x.chars().count() > 9 { x.chars().take(8).chain(['…']).collect() } else { x.into() } }
 
-#[derive(Clone, Debug, PartialEq, Default)] pub struct Folder { id: String, name: String, items: Vec<String>, open: bool }
-#[derive(Clone, Debug, PartialEq, Default)] pub struct Layout { order: Vec<String>, folders: Vec<Folder> }
+#[derive(Clone, Debug, PartialEq, Default)] pub struct Folder { pub(super) id: String, pub(super) name: String, pub(super) items: Vec<String>, pub(super) open: bool }
+#[derive(Clone, Debug, PartialEq, Default)] pub struct Layout { pub(super) order: Vec<String>, pub(super) folders: Vec<Folder> }
 impl Layout {
     fn read(v: &Value) -> Option<Self> {
         let words = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>());
@@ -42,12 +41,12 @@ impl Layout {
 }
 
 /// The tool under the pointer while it is dragged.
-#[derive(Clone)] struct Held(String, Option<Arc<Image>>);
+#[derive(Clone)] pub(super) struct Held(String, Option<Arc<Image>>);
 impl Render for Held { fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement { let th = t(cx); div().p(px(8.)).rounded(px(12.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().opacity(0.9).child(match &self.1 { _ if self.0 == "bellyflop" => img("tools/bellyflop.png").size(px(22.)).rounded(px(6.)).into_any_element(), Some(i) => img(i.clone()).size(px(22.)).into_any_element(), None => icon("globe", 20., th.text_2).into_any_element() }) } }
 
 enum News { Status(String, Value), Link(String), Still(String, Vec<u8>) }
 pub enum ToolEvent { Open(String) }
-pub struct Tools { voice: Value, opening: HashSet<String>,
+pub struct Tools { want: HashMap<String, bool>, failed: HashMap<String, String>, put_away: HashSet<String>, seen: HashSet<String>, awaited: HashSet<String>, voice: Value, opening: HashSet<String>,
     store: Entity<Store>, items: Vec<Value>, layout: Layout, pub current: String, up: HashMap<String, bool>, views: HashMap<String, Entity<WebView>>, status: HashMap<String, Value>, marks: HashMap<String, Arc<Image>>, asked: HashSet<String>,
     own: Entity<super::bellyflop::Bellyflop>, shown: bool, covered: bool, still: Option<Arc<RenderImage>>, ready: bool, turn: u64, shape: Option<(Bounds<Pixels>, f32)>, send: UnboundedSender<News>, name: Entity<InputState>, renaming: Option<(String, Point<Pixels>)>, _subs: Vec<Subscription>,
 }
@@ -109,12 +108,13 @@ impl Tools {
         ];
         // A page that does not answer is asked again every three seconds, like the old one.
         cx.spawn_in(window, async move |this, cx| loop { cx.background_executor().timer(Duration::from_secs(3)).await; if this.update_in(cx, |s, w, cx| { s.retry_marks(cx); s.probe(w, cx) }).is_err() { break } }).detach();
-        Self { voice: Value::Null, opening: HashSet::new(), store, items: vec![], layout: Layout::default(), current: String::new(), up: HashMap::new(), views: HashMap::new(), status: HashMap::new(), marks: HashMap::new(), asked: HashSet::new(), own, shown: false, covered: false, still: None, ready: false, turn: 0, shape: None, send, name, renaming: None, _subs: subs }
+        Self { want: HashMap::new(), failed: HashMap::new(), put_away: HashSet::new(), seen: HashSet::new(), awaited: HashSet::new(), voice: Value::Null, opening: HashSet::new(), store, items: vec![], layout: Layout::default(), current: String::new(), up: HashMap::new(), views: HashMap::new(), status: HashMap::new(), marks: HashMap::new(), asked: HashSet::new(), own, shown: false, covered: false, still: None, ready: false, turn: 0, shape: None, send, name, renaming: None, _subs: subs }
     }
     pub fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        ask(&self.store.clone(), "ui:get", json!([]), window, cx, |s: &mut Self, r, _, _| if let Some(l) = r.ok().and_then(|v| Layout::read(&v["railFolders"])) { s.layout = l; });
+        ask(&self.store.clone(), "ui:get", json!([]), window, cx, |s: &mut Self, r, _, cx| if let Ok(v) = r { if let Some(l) = Layout::read(&v["railFolders"]) { s.layout = l; } s.put_away = v["shelfAway"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(); cx.notify(); });
         ask(&self.store.clone(), "custom-tools:list", json!([]), window, cx, |s: &mut Self, r, w, cx| if let Ok(v) = r {
             let built = s.tool("bellyflop").cloned(); s.items = v.as_array().into_iter().flatten().filter(|x| !g(x, "pageUrl").is_empty()).cloned().collect(); s.items.extend(built); let have: HashSet<String> = s.items.iter().map(|x| g(x, "id")).collect(); s.views.retain(|k, _| have.contains(k)); s.status.retain(|k, _| have.contains(k));
+            for x in s.items.clone() { let id = g(&x, "id"); if x["running"] == json!(true) { s.await_page(&id, cx); } else if !s.want.contains_key(&id) { s.seen.remove(&id); } }
             for x in s.items.clone() { let id = g(&x, "id"); if !s.marks.contains_key(&id) && let Some(i) = picture(&g(&x, "iconData")) { s.marks.insert(id.clone(), i); } if word_icon(&g(&x, "pageIcon")).is_none() && id != "bellyflop" && s.asked.insert(format!("{id} {}", g(&x, "pageUrl"))) { s.find_mark(id, g(&x, "pageUrl"), g(&x, "pageIcon"), cx); } } s.probe(w, cx);
         });
         // Bellyflop is part of Dispatch, and sits with the tools where this build has it.
@@ -122,7 +122,6 @@ impl Tools {
     }
     /// Every tool with a page of its own: id, name, address and icon.
     pub fn pages(&self) -> Vec<(String, String, String, Option<Arc<Image>>)> { self.items.iter().filter(|x| g(x, "pageUrl").starts_with("http")).map(|x| { let id = g(x, "id"); let m = self.marks.get(&id).cloned(); (id, g(x, "name"), g(x, "pageUrl"), m) }).collect() }
-    pub fn rows(&self) -> usize { self.items.len() }
     fn tool(&self, id: &str) -> Option<&Value> { self.items.iter().find(|x| g(x, "id") == id) }
     /// A tool that was not up yet when the list came has no icon: it is asked for again until the tool answers, then kept.
     fn retry_marks(&mut self, cx: &mut Context<Self>) {
@@ -218,7 +217,7 @@ impl Tools {
     fn change(&mut self, act: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
         let ids: Vec<String> = self.items.iter().map(|x| g(x, "id")).collect(); let mut l = self.layout.tidy(&ids); act(&mut l); self.layout = l.tidy(&ids); let v = self.layout.value(); self.store.update(cx, |s, cx| s.act("ui:set", json!([{ "railFolders": v }]), cx)); cx.notify();
     }
-    fn mark(&self, x: &Value, size: f32, cx: &App) -> AnyElement {
+    pub(super) fn mark(&self, x: &Value, size: f32, cx: &App) -> AnyElement {
         let th = t(cx); let id = g(x, "id"); let st = self.status.get(&id);
         if size > 12. && self.calls(&id) && let Some(st) = st {
             let people: Vec<Value> = st["people"].as_array().cloned().unwrap_or_default(); let yes = |p: &Value, k: &str| p[k] == json!(true); let talking: Vec<_> = people.iter().filter(|p| yes(p, "speaking")).collect(); let awake: Vec<_> = people.iter().filter(|p| !yes(p, "muted")).collect();
@@ -232,34 +231,53 @@ impl Tools {
         let new = st.map_or(0, |s| s["unread"].as_u64().unwrap_or(0) + s["pending"].as_u64().unwrap_or(0)).min(99);
         div().relative().child(art).when(new > 0 && size > 12., |d| d.child(div().absolute().top(px(-5.)).right(px(-10.)).min_w(px(15.)).h(px(15.)).px(px(4.)).rounded_full().bg(th.danger).text_color(th.text).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_center().child(new.to_string()))).into_any_element()
     }
-    fn press(&self, i: usize, x: &Value, cx: &mut Context<Self>) -> AnyElement {
-        let th = t(cx); let id = g(x, "id"); let name = g(x, "name"); let on = self.shown && self.current == id; let (a, b) = (id.clone(), id.clone()); let held = Held(id.clone(), self.marks.get(&id).cloned()); let (text, line) = (th.text, th.line_strong);
-        let key = SharedString::from(format!("rail-{id}")); let inside = col().size_full().items_center().justify_center().gap(px(4.)).child(self.mark(x, 22., cx)).child(div().text_size(px(10.5)).when(on, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if on { th.text } else { th.text_3 }).group_hover("rail-tool", move |s| s.text_color(text)).child(short(&name)));
-        let pill = on.then(|| motion::rise(div().size_full().rounded(px(16.)).bg(th.selected).border(px(1.5)).border_color(th.text), (key.clone(), 1usize), 0., 0, cx));
-        let d = div().id(key).control(name.clone()).relative().w(px(60.)).h(px(52.)).flex_none().rounded(px(16.)).cursor_pointer().group("rail-tool").when(!on, |d| d.soft(th.hover)).drag_over::<Held>(move |s, _, _, _| s.border_1().border_color(line)).children(pill.map(|p| div().absolute().inset_0().child(p))).child(div().relative().size_full().child(inside))
-            .on_drag(held, |d, _, _, cx| { let d = d.clone(); cx.new(|_| d) }).on_drop(cx.listener(move |s, h: &Held, _, cx| { let fresh = format!("{:x}", jiff::Timestamp::now().as_millisecond() & 0xff_ffff); let (t, m) = (b.clone(), h.0.clone()); cx.stop_propagation(); s.change(|l| l.join(&t, &m, fresh), cx); }))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ToolEvent::Open(a.clone())))); let full = name.chars().count() > 9;
-        motion::rise(div().child(d.when(full, |d| { let n = SharedString::from(name.clone()); d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(n.clone()).build(w, cx)) })), ("rail-tool-in", i), 6., if i < 100 { 30 * i.min(8) as u64 } else { 0 }, cx).into_any_element()
+    /// Whether it stands in the bar at the bottom: a program that runs, or a page without a program that was not put away. What the
+    /// user just asked for counts at once.
+    pub(super) fn on(&self, x: &Value) -> bool { let id = g(x, "id"); if let Some(w) = self.want.get(&id) { return *w } if g(x, "command").is_empty() { !self.put_away.contains(&id) } else { x["running"] == json!(true) } }
+    /// Its page answers, so it can be used. Until then it stands there faded.
+    pub(super) fn lit(&self, x: &Value) -> bool { g(x, "command").is_empty() || self.seen.contains(&g(x, "id")) }
+    /// Why it is not running although it should be.
+    pub(super) fn trouble(&self, x: &Value) -> Option<String> { let id = g(x, "id"); self.failed.get(&id).cloned().or_else(|| (x["running"] != json!(true) && x["stopped"] != json!(true) && x["exitCode"].as_i64().is_some_and(|c| c != 0)).then(|| tr("Could not start").to_string())) }
+    pub(super) fn turn_on(&mut self, id: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(x) = self.tool(id).cloned() else { return }; if self.on(&x) == on { return } let id = id.to_string(); self.failed.remove(&id); cx.notify();
+        if g(&x, "command").is_empty() { if on { self.put_away.remove(&id); } else { self.put_away.insert(id); } let l: Vec<String> = self.put_away.iter().cloned().collect(); self.store.update(cx, |s, cx| s.act("ui:set", json!([{ "shelfAway": l }]), cx)); return }
+        self.want.insert(id.clone(), on); self.seen.remove(&id); let i = id.clone();
+        ask(&self.store.clone(), if on { "custom-tools:start" } else { "custom-tools:stop" }, json!([id]), window, cx, move |s: &mut Self, r, w, cx| {
+            s.want.remove(&i); match r { Ok(_) => { if let Some(x) = s.items.iter_mut().find(|x| g(x, "id") == i) { x["running"] = on.into(); x["stopped"] = (!on).into(); x["exitCode"] = Value::Null; } if on { s.await_page(&i, cx); } } Err(e) => { s.failed.insert(i.clone(), e.to_string()); } } s.load(w, cx); cx.notify();
+        });
+    }
+    pub(super) fn again(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let i = id.to_string(); self.seen.remove(id); self.want.insert(i.clone(), true); cx.notify();
+        ask(&self.store.clone(), "custom-tools:stop", json!([id]), window, cx, move |s: &mut Self, _, w, cx| { let i2 = i.clone(); ask(&s.store.clone(), "custom-tools:start", json!([i]), w, cx, move |s: &mut Self, r, w, cx| { s.want.remove(&i2); if let Err(e) = r { s.failed.insert(i2.clone(), e.to_string()); } s.load(w, cx); cx.notify(); }); });
+    }
+    /// Asks a tool that runs until its page answers, quickly at first.
+    fn await_page(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.seen.contains(id) || !self.awaited.insert(id.into()) { return } let id = id.to_string();
+        cx.spawn(async move |this, cx| { let mut n = 0u32; loop {
+            let Ok(Some(url)) = this.update(cx, |s, _| s.tool(&id).filter(|x| x["running"] == json!(true)).map(|x| g(x, "pageUrl"))) else { break };
+            if cx.background_spawn(async move { answers(&url) }).await { let _ = this.update(cx, |s, cx| { s.seen.insert(id.clone()); cx.notify(); }); break }
+            n += 1; cx.background_executor().timer(Duration::from_millis(if n < 60 { 400 } else { 3000 })).await;
+        } let _ = this.update(cx, |s, _| s.awaited.remove(&id)); }).detach();
+    }
+    pub(super) fn all(&self) -> &[Value] { &self.items }
+    pub(super) fn known(&self, id: &str) -> Option<&Value> { self.tool(id) }
+    pub(super) fn in_front(&self, id: &str) -> bool { self.shown && self.current == id }
+    pub(super) fn plan(&self) -> Layout { self.layout.tidy(&self.items.iter().map(|x| g(x, "id")).collect::<Vec<_>>()) }
+    pub(super) fn held(&self, id: &str) -> Held { Held(id.into(), self.marks.get(id).cloned()) }
+    pub(super) fn dropped(&mut self, on: Spot, h: &Held, cx: &mut Context<Self>) { let m = h.0.clone(); let fresh = format!("{:x}", jiff::Timestamp::now().as_millisecond() & 0xff_ffff); self.change(|l| match on { Spot::Tool(t) => l.join(&t, &m, fresh), Spot::Folder(f) => l.into_folder(&f, &m), Spot::Loose => l.loose(&m) }, cx); }
+    pub(super) fn fold(&mut self, id: &str, cx: &mut Context<Self>) { self.change(|l| if let Some(f) = l.folders.iter_mut().find(|f| f.id == id) { f.open = !f.open; }, cx); }
+    pub(super) fn folder_menu(&self, id: String, name: String, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade(); let (m1, m2, i1, i2) = (me.clone(), me, id.clone(), id);
+        cx.emit(Ask::Menu(at, vec![Item::new("Rename", move |_, w, cx| { let (i, n) = (i1.clone(), name.clone()); let _ = m1.update(cx, |s, cx| { s.renaming = Some((i, at)); s.name.update(cx, |x, cx| { x.set_value(n, w, cx); x.focus(w, cx); }); w.on_next_frame(|w, cx| w.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx)); cx.notify(); }); }), Item::new("Ungroup", move |_, _, cx| { let i = i2.clone(); let _ = m2.update(cx, |s, cx| s.change(|l| l.ungroup(&i), cx)); })]));
     }
 }
+/// Where a dragged tool was let go.
+pub(super) enum Spot { Tool(String), Folder(String), Loose }
+/// Only the field for a folder's new name; the tools themselves are drawn by the shelf.
 impl Render for Tools {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = t(cx); let ids: Vec<String> = self.items.iter().map(|x| g(x, "id")).collect(); let l = self.layout.tidy(&ids); let mut rows: Vec<AnyElement> = vec![]; let line = th.line_strong;
-        for (i, key) in l.order.iter().enumerate() {
-            let Some(f) = l.folders.iter().find(|f| key.strip_prefix("f:") == Some(&f.id)).cloned() else { if let Some(x) = self.tool(key).cloned() { rows.push(self.press(i, &x, cx)); } continue };
-            let items: Vec<Value> = f.items.iter().filter_map(|i| self.tool(i).cloned()).collect(); let has = self.shown && f.items.contains(&self.current); let (a, b, c) = (f.id.clone(), f.id.clone(), f.id.clone()); let open = f.open; let name = f.name.clone();
-            let mut grid = div().absolute().inset_0().flex().flex_wrap().gap(px(2.)).p(px(2.)).rounded(px(6.)).bg(th.raised); for x in items.iter().take(4) { grid = grid.child(div().size(px(9.)).overflow_hidden().child(self.mark(x, 9., cx))); }
-            let face = div().relative().size(px(24.)).child(motion::fold(div().absolute().inset_0(), SharedString::from(format!("grid-{}", f.id)), !open, |e, v| e.opacity(v)).map_element(move |e| e.child(grid))).child(motion::fold(div().absolute().inset_0().flex().items_center().justify_center(), SharedString::from(format!("open-{}", f.id)), open, |e, v| e.opacity(v)).map_element({ let c = th.text_2; move |e| e.child(icon("folder", 19., c)) }));
-            let head = col().id(SharedString::from(format!("folder-{}", f.id))).control(format!("{} folder", f.name)).w(px(60.)).h(px(52.)).flex_none().items_center().justify_center().gap(px(4.)).rounded(px(16.)).cursor_pointer().soft(th.hover).when(has && !open, |d| d.border(px(1.5)).border_color(th.line_strong)).drag_over::<Held>(move |s, _, _, _| s.border_1().border_color(line)).child(face).child(div().text_size(px(10.5)).text_color(th.text_3).child(short(&f.name)))
-                .on_click(cx.listener(move |s, _, _, cx| { let a = a.clone(); s.change(|l| if let Some(f) = l.folders.iter_mut().find(|f| f.id == a) { f.open = !f.open; }, cx) })).on_drop(cx.listener(move |s, h: &Held, _, cx| { let (f, m) = (b.clone(), h.0.clone()); cx.stop_propagation(); s.change(|l| l.into_folder(&f, &m), cx); }))
-                .on_mouse_down(MouseButton::Right, cx.listener(move |_, e: &MouseDownEvent, _, cx| { let me = cx.entity().downgrade(); let (m1, m2, i1, i2, n, at) = (me.clone(), me, c.clone(), c.clone(), name.clone(), e.position);
-                    cx.emit(Ask::Menu(at, vec![Item::new("Rename", move |_, w, cx| { let (i, n) = (i1.clone(), n.clone()); let _ = m1.update(cx, |s, cx| { s.renaming = Some((i, at)); s.name.update(cx, |x, cx| { x.set_value(n, w, cx); x.focus(w, cx); }); w.on_next_frame(|w, cx| w.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx)); cx.notify(); }); }), Item::new("Ungroup", move |_, _, cx| { let i = i2.clone(); let _ = m2.update(cx, |s, cx| s.change(|l| l.ungroup(&i), cx)); })])); }));
-            let inner: Vec<AnyElement> = items.iter().enumerate().map(|(j, x)| self.press(100 + i * 20 + j, x, cx)).collect(); let tall = items.len() as f32 * 54.;
-            let body = motion::fold(div().overflow_hidden(), SharedString::from(format!("body-{}", f.id)), open, move |e, v| e.h(px(tall * v)).opacity(v)).map_element(move |e| e.child(col().pt(px(2.)).gap(px(2.)).children(inner)));
-            rows.push(col().flex_none().rounded(px(18.)).when(open, |d| d.bg(th.raised)).child(head).child(body).into_any_element());
-        }
-        let field = self.renaming.as_ref().map(|(_, at)| { let x = at.x.min(window.viewport_size().width - px(220.)); deferred(anchored().position(point(x, at.y)).child(motion::rise(div().occlude().w(px(200.)).p(px(6.)).rounded(px(th.shape.sm)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().on_mouse_down_out(cx.listener(|s, _, _, cx| { s.renaming = None; cx.notify(); })).on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| if e.keystroke.key == "escape" { s.renaming = None; cx.stop_propagation(); cx.notify(); })).child(Input::new(&self.name)), "folder-name", -6., 0, cx))).with_priority(5) });
-        let hover = th.hover; div().id("rail-tools").size_full().overflow_y_scroll().rounded(px(16.)).drag_over::<Held>(move |s, _, _, _| s.bg(hover)).on_drop(cx.listener(|s, h: &Held, _, cx| { let m = h.0.clone(); s.change(|l| l.loose(&m), cx); })).child(col().items_center().gap(px(2.)).children(rows)).children(field)
+        let th = t(cx);
+        div().children(self.renaming.as_ref().map(|(_, at)| { let x = at.x.min(window.viewport_size().width - px(220.)); deferred(anchored().position(point(x, at.y)).child(motion::rise(div().occlude().w(px(200.)).p(px(6.)).rounded(px(th.shape.sm)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().on_mouse_down_out(cx.listener(|s, _, _, cx| { s.renaming = None; cx.notify(); })).on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| if e.keystroke.key == "escape" { s.renaming = None; cx.stop_propagation(); cx.notify(); })).child(Input::new(&self.name)), "folder-name", -6., 0, cx))).with_priority(5) }))
     }
 }
 

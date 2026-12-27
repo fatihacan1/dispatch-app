@@ -79,13 +79,11 @@ impl Shell {
     /// Pages from the top; Settings always sits at the very bottom. On a short window the buttons are lower, so every page stays in sight.
     pub fn rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let last = pages::PAGES.len() - 1; let at = pages::PAGES.iter().position(|p| p.id == self.page).unwrap_or(1); let settings = at == last;
-        let own = self.tools.read(cx).rows(); let tools = own > 0; let own = if tools { own.min(3) as f32 * 54. + 17. } else { 0. };
-        let high = (((f32::from(window.viewport_size().height) - 56. - 40. - 16. - 17. - 2. - own) - RAIL_GAP * last as f32) / (last + 1) as f32).floor().clamp(if tools { 44. } else { 50. }, RAIL);
+        let high = (((f32::from(window.viewport_size().height) - 56. - 40. - 16. - 17. - 2.) - RAIL_GAP * last as f32) / (last + 1) as f32).floor().clamp(50., RAIL);
         let items: Vec<_> = (0..last).map(|i| self.rail_item(i, i == at && self.page != "tool", high, cx)).collect(); let foot = self.rail_item(last, settings, high, cx);
         let th = t(cx); let pill = || div().w(px(60.)).h(px(high)).rounded(px(16.)).bg(th.selected).border(px(1.5)).border_color(th.text);
         let list = div().relative().when(!settings && self.page != "tool", |d| d.child(motion::glide_y(pill(), "rail-pill", at as f32 * (high + RAIL_GAP), cx))).child(col().relative().items_center().gap(px(RAIL_GAP)).children(items));
-        col().w(px(76.)).h_full().flex_none().p(px(8.)).bg(th.surface).rounded(px(26.)).child(div().id("rail").min_h_0().map(|d| if tools { d.flex_initial() } else { d.flex_1() }).overflow_y_scroll().child(list))
-            .when(tools, |d| d.child(row().flex_none().justify_center().py(px(8.)).child(div().w(px(34.)).h(px(1.)).bg(th.line_strong))).child(div().flex_1().min_h(px(64.)).child(self.tools.clone())))
+        col().w(px(76.)).h_full().flex_none().p(px(8.)).bg(th.surface).rounded(px(26.)).child(div().id("rail").min_h_0().flex_1().overflow_y_scroll().child(list))
             .child(row().justify_center().py(px(8.)).child(div().w(px(34.)).h(px(1.)).bg(th.line_strong)))
             .child(div().relative().flex_none().when(settings, |d| d.child(div().absolute().inset_0().child(motion::rise(pill(), "settings-pill", 0., 0, cx)))).child(div().relative().child(foot)))
     }
@@ -124,8 +122,7 @@ impl Shell {
             .tooltip(|_, cx| super::picker::hint(tr("How the models of the other agents are chosen").to_string(), cx)).on_click(cx.listener(|s, _, _, cx| s.routing_menu(placed("routing"), cx))).into_any_element()
     }
     pub fn foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let th = t(cx); let me = cx.entity().downgrade(); let servers = self.servers.update(cx, |s, cx| s.bar(move |id, w, cx| { let _ = me.update(cx, |s, cx| { s.go("servers", w, cx); s.servers.update(cx, |s, cx| s.open(id, w, cx)); }); }, cx));
-        row().h(px(40.)).flex_none().px(px(18.)).gap(px(18.)).child(servers).child(div().flex_1())
+        let th = t(cx); row().h(px(40.)).flex_none().px(px(18.)).gap(px(18.)).child(self.shelf.clone())
             .child(row().id("site").control("Visit site").cursor_pointer().child(mono(crate::lang::literal("Visit site"), 11., cx).text_color(th.text_3)).hover(|s| s.opacity(0.7)).on_click(|_, _, cx| cx.open_url(SITE)))
             .children(self.notes_button(cx)).child(self.version(cx))
     }

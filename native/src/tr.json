@@ -1567,5 +1567,11 @@
 "Dispatch was closed before it finished": "Bitmeden Dispatch kapatıldı",
 "The project was closed before it finished": "Bitmeden proje kapatıldı",
 "Stopped before it finished": "Bitmeden durduruldu",
-"The agent reported an error": "Agent bir hata bildirdi"
+"The agent reported an error": "Agent bir hata bildirdi",
+"Search servers and tools": "Sunucu veya araç ara",
+"Servers and tools": "Sunucular ve araçlar",
+"Could not start": "Başlatılamadı",
+"Put away": "Kaldır",
+"All tools are running.": "Bütün araçlar çalışıyor.",
+"A call is running in it and would end.": "İçinde bir görüşme sürüyor, durdurursan biter."
 }

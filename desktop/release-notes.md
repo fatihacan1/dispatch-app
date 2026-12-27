@@ -1,3 +1,8 @@
+0.2.60
+- **Tools and servers have a place of their own.** The line at the bottom holds the servers you pinned and the tools that run. "All" opens a panel with everything else, a search on top.
+- **Where a tool stands says whether it runs.** Start one and it flies down into the line; stop it and it flies back up. One that could not start goes back and says so.
+- **Pin the servers you use.** As many as fit stand in the line, the others are one press away.
+- **Moving your settings to another computer no longer ends the sign-ins of your connected apps.** Both computers used the same sign-in, and each renewal cancelled the other's. Every computer now signs in once for itself.
 0.2.59
 - **Bellyflop puts longer text in at once.** Typed letter by letter, a touch of the mouse left half a message behind. What was on your clipboard is there again afterwards.
 - **Bellyflop reads WhatsApp's own buttons and fields.** Until now it guessed them from a picture and got names wrong.

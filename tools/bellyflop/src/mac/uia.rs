@@ -189,6 +189,9 @@ fn clean(s: &str, max: usize) -> String {
 }
 
 impl Uia {
+    /// Only Windows has windows that must be read piece by piece.
+    pub fn in_pieces(&self) -> bool { false }
+
     pub fn new() -> Res<Self> {
         if let Some(e) = crate::mac::need_access() { return Err(e) }
         Ok(Uia { ids: HashMap::new(), next: 1, find: None, browser: false, in_doc: false, main: false, hidden: 0, below: vec![], below_n: 0, page_host: String::new(), ad_seen: false, ads: 0, clip: RECT::default() })

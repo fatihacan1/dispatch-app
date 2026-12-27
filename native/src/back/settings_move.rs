@@ -95,6 +95,11 @@ fn put_at(obj: &mut Value, pointer: &str, v: Value) {
     match o { Value::Object(m) => { m.insert((*last).into(), v); } Value::Array(a) => { if let Ok(i) = last.parse::<usize>() { if i < a.len() { a[i] = v; } else if i == a.len() { a.push(v); } } } _ => {} }
 }
 
+/// A sign-in (OAuth) belongs to one computer. Its refresh token works once, so when two computers hold the same one, the first to
+/// renew it ends it for both, and many services then cancel the whole sign-in. The app moves along, signed out; keys the user typed move as they are.
+fn sign_ins_stay(data: &mut Value) {
+    for c in data["connections"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) { if c["auth"] == "oauth" { c["secret"] = "".into(); c["status"] = "expired".into(); c["error"] = "Sign in once on this computer.".into(); } }
+}
 pub struct Build<'a> { pub global_dir: PathBuf, pub password: String, pub vault: &'a Seal, pub local: Value, pub app_version: String, pub host: String, pub extra_tools: Vec<String>, pub repos: Value }
 /// Builds the settings file.
 pub fn build(b: &Build) -> Result<(Vec<u8>, Value)> {
@@ -108,6 +113,7 @@ pub fn build(b: &Build) -> Result<(Vec<u8>, Value)> {
     if g("memory/global.jsonl").exists() { entries.push(("global/memory/global.jsonl".into(), fs::read(g("memory/global.jsonl"))?)); c["memory"] = true.into(); }
     for (f, keys) in SEALED {
         let Some(mut data) = read_json(&g(f)).filter(|v| !v.is_null()) else { continue };
+        if f == "connectors.json" { sign_ins_stay(&mut data); }
         let (mut out, mut lost) = (Map::new(), 0); pull_sealed(&mut data, keys, &|x| b.vault.open(x).ok(), "", &mut out, &mut lost);
         for (k, v) in out { sec_files.insert(format!("{f}#{k}"), v); } c["lostSecrets"] = (c["lostSecrets"].as_i64().unwrap_or(0) + lost).into();
         if f == "servers.json" { if let Some(a) = data.as_array_mut() { for x in a { let key = s(&x["key"]); let id = s(&x["id"]); if !key.is_empty() && !id.is_empty() && Path::new(&key).is_file() { ssh_keys.insert(id, fs::read_to_string(&key).unwrap_or_default().into()); x["key"] = "".into(); x["keyMoved"] = true.into(); } } } }
@@ -215,6 +221,8 @@ pub fn apply(p: &Pkg, a: &Apply) -> Result<Value> {
         if SEALED.iter().any(|x| x.0 == rel) {
             let Some(mut data) = p.json(name).filter(|v| !v.is_null()) else { continue };
             for (k, v) in secrets["files"].as_object().cloned().unwrap_or_default() { if let Some(ptr) = k.strip_prefix(&format!("{rel}#")) { put_at(&mut data, ptr, a.vault.seal(&s(&v))?.into()); inc(&mut done, "secrets"); } }
+            // Files made before 0.2.60 still carry sign-ins. What this computer is signed in to stays as it is.
+            if rel == "connectors.json" { sign_ins_stay(&mut data); let mine = read_json(&file).unwrap_or(json!({})); if let Some(o) = data["connections"].as_object_mut() { o.retain(|id, c| c["auth"] != "oauth" || mine["connections"][id].is_null()); } }
             if rel == "servers.json" { if let Some(list) = data.as_array_mut() { for x in list { if let Some(o) = x.as_object_mut() { o.shift_remove("keyMoved"); } let key = s(&secrets["sshKeys"][s(&x["id"])]); if key.is_empty() { continue }
                 let ssh = a.home.join(".ssh"); fs::create_dir_all(&ssh)?; let id = Regex::new(r"[^A-Za-z0-9_-]").unwrap().replace_all(&s(&x["id"]), "").into_owned(); let kf = ssh.join(format!("dispatch-{id}"));
                 if kf.exists() && fs::read_to_string(&kf).unwrap_or_default() != key { fs::copy(&kf, bak(&kf))?; backup(&mut done, &kf); }
@@ -361,6 +369,18 @@ mod tests {
         assert_eq!(read_json(&b.join("telegram.json")).unwrap()["token"], "tg-secret-77"); assert_eq!(read_json(&b.join("remote.json")).unwrap()["share"], false); assert_eq!(done["local"], json!({ "dispatch.lang": "tr" }));
         assert_eq!(fs::read_to_string(b.join("agents/coder.md")).unwrap(), "Çalışkan coder"); assert_eq!(fs::read_to_string(b.join("agents/coder.md.bak")).unwrap(), "mine");
         let m = fs::read_to_string(b.join("memory/global.jsonl")).unwrap(); assert!(m.contains(r#"["old","new"]"#) && m.contains("not json, kept"), "{m}"); let _ = fs::remove_dir_all(&dir);
+    }
+    /// The same one-time token on two computers signed both of them out.
+    #[test] fn a_sign_in_stays_on_its_computer() {
+        let dir = std::env::temp_dir().join(format!("dispatch sign-ins {}", js::hex(4))); let (a, b) = (dir.join("a"), dir.join("b")); let (va, vb) = (Seal::new(&dir.join("va")), Seal::new(&dir.join("vb")));
+        let app = |v: &Seal, auth: &str, secret: &str| json!({ "auth": auth, "status": "connected", "error": "", "secret": v.seal(secret).unwrap() });
+        put(a.join("connectors.json"), &json!({ "connections": { "canva": app(&va, "oauth", "canva-a"), "vercel": app(&va, "oauth", "vercel-a"), "github": app(&va, "token", "typed-key") } }).to_string());
+        put(b.join("connectors.json"), &json!({ "connections": { "canva": app(&vb, "oauth", "canva-b") } }).to_string());
+        let (file, _) = build(&Build { global_dir: a.clone(), password: "doğru parola".into(), vault: &va, local: json!({}), app_version: "1".into(), host: "A".into(), extra_tools: vec![], repos: json!({}) }).unwrap(); let p = open(&file).unwrap();
+        let inside = decrypt(p.get("secrets.enc").unwrap(), &p.manifest["crypto"], "doğru parola").unwrap().to_string(); assert!(inside.contains("typed-key") && !inside.contains("vercel-a") && !inside.contains("canva-a"), "{inside}");
+        apply(&p, &Apply { global_dir: b.clone(), password: "doğru parola".into(), vault: &vb, projects_root: String::new(), home: dir.join("home"), clone_repos: false }).unwrap();
+        let c = read_json(&b.join("connectors.json")).unwrap()["connections"].clone(); assert_eq!((s(&c["canva"]["status"]), vb.open(&s(&c["canva"]["secret"])).unwrap()), ("connected".into(), "canva-b".into()));
+        assert_eq!((s(&c["vercel"]["status"]), s(&c["vercel"]["secret"])), ("expired".into(), String::new())); assert_eq!(vb.open(&s(&c["github"]["secret"])).unwrap(), "typed-key"); let _ = fs::remove_dir_all(&dir);
     }
     #[test] fn a_file_that_is_not_ours_or_too_new_says_so() {
         let made = |m: Value| zip::write(&[("dispatch.json".into(), m.to_string().into_bytes())]).unwrap(); let say = |b: &[u8]| open(b).err().map(|e| e.to_string()).unwrap_or_default();
