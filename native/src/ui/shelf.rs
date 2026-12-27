@@ -8,8 +8,10 @@ use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc, time::Duration
 
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 const CHIP: f32 = 30.; const GAP: f32 = 6.; const LINE: f32 = 32.; const FLIGHT: u64 = 520;
-/// Until the user pins one, so many servers stand in the line.
-const FIRST: usize = 9;
+/// So many servers can be pinned; until the user pins one, the first ones stand in the line.
+const PINS: usize = 5;
+/// So many running tools stand in the line, the others are in the panel.
+const RUNNING: usize = 7;
 /// The line at the bottom of the window.
 const FOOT: f32 = 40.;
 
@@ -46,9 +48,9 @@ impl Shelf {
         else { cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_millis(420)).await; let _ = this.update(cx, |s, cx| if s.turn == turn { s.there = false; cx.notify(); }); }).detach(); }
         cx.emit(ShelfEvent::Opened(on)); cx.notify();
     }
-    fn pinned(&self, cx: &App) -> HashSet<String> { let l = &self.servers.read(cx).list; match &self.pins { Some(p) => l.iter().map(|x| g(x, "id")).filter(|x| p.contains(x)).collect(), None => l.iter().take(FIRST).map(|x| g(x, "id")).collect() } }
+    fn pinned(&self, cx: &App) -> HashSet<String> { let l = &self.servers.read(cx).list; match &self.pins { Some(p) => l.iter().map(|x| g(x, "id")).filter(|x| p.contains(x)).take(PINS).collect(), None => l.iter().take(PINS).map(|x| g(x, "id")).collect() } }
     fn pin(&mut self, id: &str, cx: &mut Context<Self>) {
-        let mut now = self.pinned(cx); if !now.remove(id) { now.insert(id.into()); } let l: Vec<String> = self.servers.read(cx).list.iter().map(|x| g(x, "id")).filter(|x| now.contains(x)).collect();
+        let mut now = self.pinned(cx); if !now.remove(id) { if now.len() >= PINS { return } now.insert(id.into()); } let l: Vec<String> = self.servers.read(cx).list.iter().map(|x| g(x, "id")).filter(|x| now.contains(x)).collect();
         self.pins = Some(l.clone()); self.store.update(cx, |s, cx| s.act("ui:set", json!([{ "shelfPins": l }]), cx)); cx.notify();
     }
     /// Starts or stops a tool. A call that runs in it is not cut off without asking.
@@ -64,7 +66,7 @@ impl Shelf {
         let b: Vec<String> = { let t = self.tools.read(cx); t.plan().into_iter().filter(|id| t.known(id).is_some_and(|x| t.on(x))).map(|x| format!("t:{x}")).collect() };
         // The rest of the line: its padding, the button, the rules, and what stands at the right end.
         let room = f32::from(window.viewport_size().width) - 36. - 84. - 38. - 236. - 130.; let size = |l: &[String]| l.iter().map(|k| self.wide.borrow().get(k).copied().unwrap_or(48. + 7. * self.name(k, cx).chars().count() as f32)).collect::<Vec<_>>();
-        let (i, j) = fit(&size(&a), &size(&b), room, 48.); self.more = a.len() + b.len() - i - j; let want = [a[..i].to_vec(), b[..j].to_vec()];
+        let some = b.len().min(RUNNING); let (i, j) = fit(&size(&a), &size(&b[..some]), room - if some < b.len() { 48. } else { 0. }, 48.); self.more = a.len() + b.len() - i - j; let want = [a[..i].to_vec(), b[..j].to_vec()];
         let still = self.began.elapsed() < Duration::from_millis(2500) || !self.ready; let old = [std::mem::take(&mut self.left), std::mem::take(&mut self.right)]; let mut next = vec![];
         for (l, w) in old.iter().zip(&want) {
             let n = self.began.elapsed().as_micros() as u64; let new = arrange(l, w, n, still);
@@ -141,9 +143,9 @@ impl Shelf {
     fn server_list(&self, w: f32, q: &str, cx: &mut Context<Self>) -> (usize, f32, Vec<AnyElement>) {
         let th = t(cx); let pins = self.pinned(cx); let mut l: Vec<(String, String)> = self.servers.read(cx).list.iter().map(|x| (g(x, "id"), g(x, "name"))).filter(|x| q.is_empty() || x.1.to_lowercase().contains(q)).collect(); l.sort_by_key(|x| !pins.contains(&x.0));
         let rows = l.iter().enumerate().map(|(i, (id, name))| {
-            let on = pins.contains(id); let key = format!("s:{id}"); let (a, b) = (id.clone(), id.clone());
+            let on = pins.contains(id); let full = !on && pins.len() >= PINS; let hint = if full { "At most 5 servers can be pinned" } else if on { "Unpin" } else { "Pin" }; let key = format!("s:{id}"); let (a, b) = (id.clone(), id.clone());
             let el = self.line(&key, None, cx).id(SharedString::from(format!("row-{key}"))).control(format!("Open {name}")).cursor_pointer().on_click(cx.listener(move |s, _, w, cx| { s.show(false, w, cx); cx.emit(ShelfEvent::Server(a.clone())); }))
-                .child(row().id(SharedString::from(format!("pin-{key}"))).control(format!("{} {name}", if on { "Unpin" } else { "Pin" })).size(px(26.)).flex_none().justify_center().rounded_full().soft(th.hover).child(icon(if on { "pin-full" } else { "pin" }, 15., if on { th.text } else { th.text_3 })).tooltip(move |_, cx| super::picker::hint(tr(if on { "Unpin" } else { "Pin" }).to_string(), cx)).on_click(cx.listener(move |s, _, _, cx| { cx.stop_propagation(); s.pin(&b, cx); })));
+                .child(row().id(SharedString::from(format!("pin-{key}"))).control(format!("{} {name}", if on { "Unpin" } else { "Pin" })).size(px(26.)).flex_none().justify_center().rounded_full().soft(th.hover).child(icon(if on { "pin-full" } else { "pin" }, 15., if on { th.text } else if full { th.text_3.opacity(0.4) } else { th.text_3 })).tooltip(move |_, cx| super::picker::hint(tr(hint).to_string(), cx)).on_click(cx.listener(move |s, _, _, cx| { cx.stop_propagation(); s.pin(&b, cx); })));
             Self::at(&key, 0., i as f32 * LINE, w, el.into_any_element())
         }).collect(); (l.len(), l.len() as f32 * LINE, rows)
     }

@@ -1573,5 +1573,6 @@
 "Could not start": "Başlatılamadı",
 "Put away": "Kaldır",
 "All tools are running.": "Bütün araçlar çalışıyor.",
-"A call is running in it and would end.": "İçinde bir görüşme sürüyor, durdurursan biter."
+"A call is running in it and would end.": "İçinde bir görüşme sürüyor, durdurursan biter.",
+"At most 5 servers can be pinned": "En çok 5 sunucu pinlenebilir"
 }
