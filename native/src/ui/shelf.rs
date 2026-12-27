@@ -1,13 +1,13 @@
 //! The shelf: the line at the bottom with the servers the user pinned and the tools that run, and the panel over it with all the
 //! others. Where a tool stands says whether it runs: started, it flies down into the line; stopped, it flies back up.
-use super::{kit::*, overlay::{Ask, Confirm, Item}, servers::{Drag, Servers}, tools::{Held, Spot, ToolEvent, Tools}};
+use super::{kit::*, overlay::{Ask, Confirm, Item}, servers::{Drag, Servers}, tools::{Held, ToolEvent, Tools}};
 use crate::{model::Store, motion::{self, Soft as _}, theme::t};
 use gpui_kit::{component::input::{Input, InputEvent, InputState}, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc, time::Duration};
 
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
-const CHIP: f32 = 30.; const GAP: f32 = 6.; const LINE: f32 = 32.; const HEAD: f32 = 30.; const FLIGHT: u64 = 520;
+const CHIP: f32 = 30.; const GAP: f32 = 6.; const LINE: f32 = 32.; const FLIGHT: u64 = 520;
 /// Until the user pins one, so many servers stand in the line.
 const FIRST: usize = 9;
 /// The line at the bottom of the window.
@@ -61,7 +61,7 @@ impl Shelf {
     /// What stands in the line now, and what flies there or back because it just changed.
     fn follow(&mut self, window: &Window, cx: &mut Context<Self>) {
         let pins = self.pinned(cx); let a: Vec<String> = self.servers.read(cx).list.iter().map(|x| g(x, "id")).filter(|x| pins.contains(x)).map(|x| format!("s:{x}")).collect();
-        let b: Vec<String> = { let t = self.tools.read(cx); let l = t.plan(); l.order.iter().flat_map(|k| match l.folders.iter().find(|f| k.strip_prefix("f:") == Some(&f.id)) { Some(f) => f.items.clone(), None => vec![k.clone()] }).filter(|id| t.known(id).is_some_and(|x| t.on(x))).map(|x| format!("t:{x}")).collect() };
+        let b: Vec<String> = { let t = self.tools.read(cx); t.plan().into_iter().filter(|id| t.known(id).is_some_and(|x| t.on(x))).map(|x| format!("t:{x}")).collect() };
         // The rest of the line: its padding, the button, the rules, and what stands at the right end.
         let room = f32::from(window.viewport_size().width) - 36. - 84. - 26. - 236.; let size = |l: &[String]| l.iter().map(|k| self.wide.borrow().get(k).copied().unwrap_or(48. + 7. * self.name(k, cx).chars().count() as f32)).collect::<Vec<_>>();
         let (i, j) = fit(&size(&a), &size(&b), room, 48.); self.more = a.len() + b.len() - i - j; let want = [a[..i].to_vec(), b[..j].to_vec()];
@@ -152,41 +152,33 @@ impl Shelf {
         // Those in the line below are not here too; the search finds them all the same.
         let (plan, items): (_, HashMap<String, (Value, bool, Option<String>)>) = { let r = tools.read(cx); (r.plan(), r.all().iter().map(|x| (g(x, "id"), (x.clone(), r.on(x), r.trouble(x)))).collect()) };
         let shown = |id: &String| items.get(id).is_some_and(|(x, ..)| if q.is_empty() { !below.contains(id.as_str()) } else { g(x, "name").to_lowercase().contains(q) });
-        let (mut out, mut y, mut n) = (vec![], 0f32, 0usize);
         // Down the first column, then the second: when one leaves, the others move up and only one crosses over.
-        let put = |group: &mut Vec<&String>, y: &mut f32, out: &mut Vec<AnyElement>, cx: &mut Context<Self>| { let tall = group.len().div_ceil(2); for (i, id) in group.drain(..).enumerate() {
+        let l: Vec<&String> = plan.iter().filter(|k| shown(k)).collect(); let tall = l.len().div_ceil(2); let mut out = vec![];
+        for (i, id) in l.iter().copied().enumerate() {
             let (x, on, bad) = &items[id]; let key = format!("t:{id}"); let (on, a, b, name) = (*on, id.clone(), id.clone(), g(x, "name")); let program = !g(x, "command").is_empty(); let word = match (on, program) { (true, true) => "Stop", (true, false) => "Put away", (false, true) => "Start", _ => "Show" }; let held = tools.read(cx).held(id); let line = th.line_strong;
             let why = bad.clone().filter(|_| !on); let full = why.clone();
             let el = self.line(&key, why, cx).id(SharedString::from(format!("row-{key}"))).control(format!("{word} {name}")).cursor_pointer().drag_over::<Held>(move |s, _, _, _| s.border_1().border_color(line)).child(div().flex_none().text_size(px(12.)).text_color(th.text_3).child(tr(word)))
                 .when_some(full, |d, f| d.tooltip(move |_, cx| super::picker::hint(f.clone(), cx)))
-                .on_drag(held, |d, _, _, cx| { let d = d.clone(); cx.new(|_| d) }).on_drop(cx.listener(move |s, h: &Held, _, cx| { cx.stop_propagation(); let b = b.clone(); s.tools.update(cx, |t, cx| t.dropped(Spot::Tool(b), h, cx)); })).on_click(cx.listener(move |s, _, w, cx| s.turn_tool(&a, !on, w, cx)));
-            out.push(Self::at(&key, (i / tall) as f32 * (half + 14.), *y + (i % tall) as f32 * LINE, half, el.into_any_element()));
-        } *y += tall as f32 * LINE; };
-        // Those without a folder come first: under a folder they would look as if they were in it.
-        let mut loose: Vec<&String> = plan.order.iter().filter(|k| !plan.folders.iter().any(|f| k.strip_prefix("f:") == Some(&f.id)) && shown(k)).collect(); if !loose.is_empty() { n += loose.len(); put(&mut loose, &mut y, &mut out, cx); }
-        for k in &plan.order {
-            let Some(f) = plan.folders.iter().find(|f| k.strip_prefix("f:") == Some(&f.id)) else { continue };
-            let mut inside: Vec<&String> = f.items.iter().filter(|i| shown(i)).collect(); if inside.is_empty() { continue } n += inside.len(); if y > 0. { y += 6.; }
-            let open = f.open || !q.is_empty(); let (a, b, c, nm, line) = (f.id.clone(), f.id.clone(), f.id.clone(), f.name.clone(), th.line_strong);
-            let head = row().id(SharedString::from(format!("folder-{}", f.id))).control(format!("{} folder", f.name)).w_full().h(px(HEAD)).px(px(8.)).gap(px(6.)).rounded(px(10.)).cursor_pointer().soft(th.hover).text_size(px(12.)).text_color(th.text_3).drag_over::<Held>(move |s, _, _, _| s.border_1().border_color(line)).child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., th.text_3)).child(f.name.clone()).when(!open, |d| d.child(inside.len().to_string()))
-                .on_click(cx.listener(move |s, _, _, cx| s.tools.update(cx, |t, cx| t.fold(&a, cx)))).on_drop(cx.listener(move |s, h: &Held, _, cx| { cx.stop_propagation(); let b = b.clone(); s.tools.update(cx, |t, cx| t.dropped(Spot::Folder(b), h, cx)); }))
-                .on_mouse_down(MouseButton::Right, cx.listener(move |s, e: &MouseDownEvent, _, cx| s.tools.update(cx, |t, cx| t.folder_menu(c.clone(), nm.clone(), e.position, cx))));
-            out.push(Self::at(&format!("f:{}", f.id), 0., y, w, head.into_any_element())); y += HEAD; if open { put(&mut inside, &mut y, &mut out, cx); }
+                .on_drag(held, |d, _, _, cx| { let d = d.clone(); cx.new(|_| d) }).on_drop(cx.listener(move |s, h: &Held, _, cx| { cx.stop_propagation(); let b = b.clone(); s.tools.update(cx, |t, cx| t.dropped(&b, h, cx)); })).on_click(cx.listener(move |s, _, w, cx| s.turn_tool(&a, !on, w, cx)));
+            out.push(Self::at(&key, (i / tall) as f32 * (half + 14.), (i % tall) as f32 * LINE, half, el.into_any_element()));
         }
-        (n, y, out)
+        (l.len(), tall as f32 * LINE, out)
     }
     fn panel(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let view = window.viewport_size(); let (vw, vh) = (f32::from(view.width), f32::from(view.height)); let w = 880f32.min(vw - 32.); let h = 500f32.min(vh - FOOT - 60.); let inner = w - 36. - 28.; let (lw, rw) = (inner / 3., inner * 2. / 3.);
         let q = self.query.read(cx).value().trim().to_lowercase(); let (sn, sh, servers) = self.server_list(lw, &q, cx); let (tn, th_, tools) = self.tool_list(rw, &q, cx); let art = h > 430.; let bg = th.surface;
         let list = |i: usize, name: &'static str, n: usize, tall: f32, rows: Vec<AnyElement>, none: &'static str, cx: &mut Context<Self>| col().min_h_0().flex_1()
             .child(row().flex_none().h(px(28.)).pl(px(8.)).gap(px(8.)).child(display(name, 16., cx)).child(div().text_size(px(12.5)).text_color(th.text_3).child(n.to_string())))
-            .child(div().relative().flex_1().min_h_0().child(place(format!("shelf-list-{i}"))).child(div().id(("shelf-scroll", i)).size_full().overflow_y_scroll().track_scroll(&self.lists[i]).when(i == 1, |d| d.on_drop(cx.listener(|s, h: &Held, _, cx| s.tools.update(cx, |t, cx| t.dropped(Spot::Loose, h, cx))))).child(div().relative().w_full().h(px(tall + 12.)).children(rows)))
+            .child(div().relative().flex_1().min_h_0().child(place(format!("shelf-list-{i}"))).child(div().id(("shelf-scroll", i)).size_full().overflow_y_scroll().track_scroll(&self.lists[i]).child(div().relative().w_full().h(px(tall + 12.)).children(rows)))
                 .when(n == 0, |d| d.child(div().absolute().top(px(6.)).left(px(8.)).text_size(px(12.5)).text_color(th.text_3).child(tr(none))))
                 .child(div().absolute().left_0().right_0().bottom_0().h(px(16.)).bg(linear_gradient(180., linear_color_stop(bg.opacity(0.), 0.), linear_color_stop(bg, 1.)))));
         let found = !q.is_empty(); let a = list(0, "Servers", sn, sh, servers, if found { "Nothing matches." } else { "Nothing here yet" }, cx).w(px(lw)).flex_none(); let b = list(1, "Tools", tn, th_, tools, if found { "Nothing matches." } else { "All tools are running." }, cx);
         let card = col().id("shelf-panel").occlude().w(px(w)).h(px(h)).p(px(16.)).pb(px(14.)).gap(px(12.)).rounded(px(22.)).bg(bg).border_1().border_color(th.line_strong).shadow_lg()
             .child(row().h(px(36.)).flex_none().px(px(12.)).gap(px(6.)).rounded_full().bg(th.bg).child(icon("search", 14., th.text_3)).child(div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.query).appearance(false))))
-            .child(div().flex().flex_1().min_h_0().gap(px(28.)).child(a.h_full()).child(col().w(px(rw)).h_full().min_h_0().gap(px(10.)).child(b).when(art, |d| d.child(crate::pic::img("shelf-harbour.jpg").w_full().h(px(140.)).flex_none().rounded(px(14.)).object_fit(ObjectFit::Cover)))));
+            .child(div().flex().flex_1().min_h_0().gap(px(28.)).child(a.h_full()).child(col().w(px(rw)).h_full().min_h_0().gap(px(10.)).child(b).when(art, |d| d.child(div().relative().w_full().h(px(140.)).flex_none().child(crate::pic::img("shelf-harbour.jpg").size_full().rounded(px(14.)).object_fit(ObjectFit::Cover))
+                // Its sky comes out of the panel: no edge at the top, in two steps so the end of the shadow is not seen.
+                .child(div().absolute().left_0().right_0().top(px(-1.)).h(px(43.)).bg(linear_gradient(180., linear_color_stop(bg, 0.12), linear_color_stop(bg.opacity(0.55), 1.))))
+                .child(div().absolute().left_0().right_0().top(px(42.)).h(px(56.)).bg(linear_gradient(180., linear_color_stop(bg.opacity(0.55), 0.), linear_color_stop(bg.opacity(0.), 1.))))))));
         let open = self.open; let back = div().id("shelf-back").absolute().left_0().top_0().w(px(vw)).h(px(vh - FOOT)).when(open, |d| d.occlude().on_mouse_down(MouseButton::Left, cx.listener(|s, _, w, cx| s.show(false, w, cx))));
         div().absolute().left_0().top_0().w(px(vw)).h(px(vh)).child(back).child(div().absolute().left(px(12.)).with_spring("shelf-in", SpringAnimation::new(SpringConfig::new(420., 40., 1.)).to(if open { 1f32 } else { 0. }).from(0.), move |e, v| e.bottom(px(FOOT + 6. - 18. * (1. - v))).opacity(v.clamp(0., 1.))).map_element(move |e| e.child(card))).into_any_element()
     }
@@ -199,7 +191,7 @@ impl Render for Shelf {
         row().min_w_0().flex_1().h(px(FOOT)).when(some, |d| d.child(row().id("shelf-all").control("Servers and tools").relative().child(place("shelf-all")).h(px(28.)).px(px(13.)).flex_none().rounded_full().cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).map(|d| if open { d.bg(th.text).text_color(th.bg) } else { d.bg(th.raised).text_color(th.text).soft(th.hover) }).child(tr("All")).on_click(cx.listener(|s, _, w, cx| { let on = !s.open; s.show(on, w, cx); }))))
             .when(!left.is_empty(), |d| d.child(rule())).children(left).when(!right.is_empty(), |d| d.child(rule())).children(right)
             .when(self.more > 0, |d| d.child(row().id("shelf-more").control("More").h(px(28.)).px(px(11.)).flex_none().rounded_full().bg(th.surface).cursor_pointer().soft(th.hover).text_size(px(12.5)).text_color(th.text_2).child(format!("+{}", self.more)).on_click(cx.listener(|s, _, w, cx| s.show(true, w, cx)))))
-            .child(self.tools.clone()).children(over.map(|e| top(e, 1))).when(!flies.is_empty(), |d| d.child(top(div().absolute().left_0().top_0().w(full.width).h(full.height).children(flies).into_any_element(), 2)))
+            .children(over.map(|e| top(e, 1))).when(!flies.is_empty(), |d| d.child(top(div().absolute().left_0().top_0().w(full.width).h(full.height).children(flies).into_any_element(), 2)))
     }
 }
 

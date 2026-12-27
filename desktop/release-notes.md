@@ -1,5 +1,5 @@
-0.2.60
-- **Tools and servers have a place of their own.** The line at the bottom holds the servers you pinned and the tools that run. "All" opens a panel with everything else, a search on top.
+0.2.61
+- **Tools and servers have a place of their own.** The line at the bottom holds the servers you pinned and the tools that run. "All" opens a panel with everything else in one plain list, a search on top. Folders are gone; drag a tool to change the order.
 - **Where a tool stands says whether it runs.** Start one and it flies down into the line; stop it and it flies back up. One that could not start goes back and says so.
 - **Pin the servers you use.** As many as fit stand in the line, the others are one press away.
 - **Moving your settings to another computer no longer ends the sign-ins of your connected apps.** Both computers used the same sign-in, and each renewal cancelled the other's. Every computer now signs in once for itself.

@@ -2,10 +2,10 @@
 //! The browser is a window of the system and lies over everything we draw, so while a menu or a dialog is open its last
 //! picture stands in for it.
 use crate::pic::img;
-use super::{extensions::picture, kit::*, overlay::{Ask, Item}};
+use super::{extensions::picture, kit::*, overlay::Ask};
 use crate::{model::{Feed, Store}, motion, theme::t};
 use futures::{StreamExt as _, channel::mpsc::{UnboundedSender, unbounded}};
-use gpui_kit::{component::input::{Input, InputEvent, InputState}, prelude::FluentBuilder as _, *};
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use gpui_webview::WebView;
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, sync::Arc, time::Duration};
@@ -13,32 +13,15 @@ use std::{collections::{HashMap, HashSet}, sync::Arc, time::Duration};
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 fn stays(tool: Option<&Value>, status: Option<&Value>) -> bool { tool.is_some_and(|x| x["keepAlive"] == json!(true) || status.is_some_and(|s| s["keep"] == json!(true))) }
 
-#[derive(Clone, Debug, PartialEq, Default)] pub struct Folder { pub(super) id: String, pub(super) name: String, pub(super) items: Vec<String>, pub(super) open: bool }
-#[derive(Clone, Debug, PartialEq, Default)] pub struct Layout { pub(super) order: Vec<String>, pub(super) folders: Vec<Folder> }
-impl Layout {
-    fn read(v: &Value) -> Option<Self> {
-        let words = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>());
-        Some(Self { order: words(&v["order"])?, folders: v["folders"].as_array()?.iter().map(|f| Folder { id: g(f, "id"), name: g(f, "name"), items: words(&f["items"]).unwrap_or_default(), open: f["open"] == json!(true) }).collect() })
-    }
-    fn value(&self) -> Value { json!({ "order": self.order, "folders": self.folders.iter().map(|f| json!({ "id": f.id, "name": f.name, "items": f.items, "open": f.open })).collect::<Vec<_>>() }) }
-    /// Drops tools that are gone, adds new ones at the end, dissolves folders with fewer than two tools.
-    fn tidy(&self, ids: &[String]) -> Self {
-        let mut folders = self.folders.clone(); for f in &mut folders { f.items.retain(|i| ids.contains(i)); } let mut order: Vec<String> = vec![];
-        for id in &self.order { if let Some(f) = folders.iter().find(|f| id.strip_prefix("f:") == Some(&f.id)) { if f.items.len() >= 2 { order.push(id.clone()); } else if let Some(i) = f.items.first() { order.push(i.clone()); } } else if ids.contains(id) && !folders.iter().any(|f| f.items.contains(id)) { order.push(id.clone()); } }
-        folders.retain(|f| f.items.len() >= 2 && order.contains(&format!("f:{}", f.id)));
-        for id in ids { if !order.contains(id) && !folders.iter().any(|f| f.items.contains(id)) { order.push(id.clone()); } } let mut seen = HashSet::new(); order.retain(|x| seen.insert(x.clone())); Self { order, folders }
-    }
-    fn detach(&mut self, id: &str) { self.order.retain(|x| x != id); for f in &mut self.folders { f.items.retain(|x| x != id); } }
-    /// One tool dropped on another: into its folder, or into a new one together.
-    fn join(&mut self, target: &str, moved: &str, fresh: String) {
-        if target == moved { return } self.detach(moved);
-        if let Some(f) = self.folders.iter_mut().find(|f| f.items.iter().any(|i| i == target)) { let at = f.items.iter().position(|i| i == target).unwrap_or(0); f.items.insert(at + 1, moved.into()); return }
-        for x in &mut self.order { if x == target { *x = format!("f:{fresh}"); } } self.folders.push(Folder { id: fresh, name: "Folder".into(), items: vec![target.into(), moved.into()], open: true });
-    }
-    fn into_folder(&mut self, folder: &str, moved: &str) { self.detach(moved); if let Some(f) = self.folders.iter_mut().find(|f| f.id == folder) { f.items.push(moved.into()); f.open = true; } }
-    fn loose(&mut self, moved: &str) { self.detach(moved); self.order.push(moved.into()); }
-    fn ungroup(&mut self, folder: &str) { let items = self.folders.iter().find(|f| f.id == folder).map(|f| f.items.clone()).unwrap_or_default(); self.folders.retain(|f| f.id != folder); self.order = std::mem::take(&mut self.order).into_iter().flat_map(|x| if x.strip_prefix("f:") == Some(folder) { items.clone() } else { vec![x] }).collect(); }
+/// The user's order of the tools. Tools could once be put into folders; what was saved then is read as one plain list.
+fn in_order(v: &Value) -> Option<Vec<String>> {
+    let words = |v: &Value| v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>();
+    Some(v["order"].as_array()?.iter().filter_map(Value::as_str).flat_map(|k| match k.strip_prefix("f:") { Some(f) => v["folders"].as_array().into_iter().flatten().find(|x| x["id"] == json!(f)).map(|x| words(&x["items"])).unwrap_or_default(), None => vec![k.into()] }).collect())
 }
+/// Without tools that are gone; new ones stand at the end.
+fn tidy(order: &[String], ids: &[String]) -> Vec<String> { let mut seen = HashSet::new(); order.iter().filter(|x| ids.contains(x)).chain(ids).filter(|x| seen.insert(x.as_str())).cloned().collect() }
+/// One tool takes the place of another, which moves on.
+fn move_to(order: &mut Vec<String>, moved: &str, target: &str) { let (Some(a), Some(b)) = (order.iter().position(|x| x == moved), order.iter().position(|x| x == target)) else { return }; let x = order.remove(a); order.insert(b, x); }
 
 /// The tool under the pointer while it is dragged.
 #[derive(Clone)] pub(super) struct Held(String, Option<Arc<Image>>);
@@ -47,8 +30,8 @@ impl Render for Held { fn render(&mut self, _: &mut Window, cx: &mut Context<Sel
 enum News { Status(String, Value), Link(String), Still(String, Vec<u8>) }
 pub enum ToolEvent { Open(String) }
 pub struct Tools { want: HashMap<String, bool>, failed: HashMap<String, String>, put_away: HashSet<String>, seen: HashSet<String>, awaited: HashSet<String>, voice: Value, opening: HashSet<String>,
-    store: Entity<Store>, items: Vec<Value>, layout: Layout, pub current: String, up: HashMap<String, bool>, views: HashMap<String, Entity<WebView>>, status: HashMap<String, Value>, marks: HashMap<String, Arc<Image>>, asked: HashSet<String>,
-    own: Entity<super::bellyflop::Bellyflop>, shown: bool, covered: bool, still: Option<Arc<RenderImage>>, ready: bool, turn: u64, shape: Option<(Bounds<Pixels>, f32)>, send: UnboundedSender<News>, name: Entity<InputState>, renaming: Option<(String, Point<Pixels>)>, _subs: Vec<Subscription>,
+    store: Entity<Store>, items: Vec<Value>, order: Vec<String>, pub current: String, up: HashMap<String, bool>, views: HashMap<String, Entity<WebView>>, status: HashMap<String, Value>, marks: HashMap<String, Arc<Image>>, asked: HashSet<String>,
+    own: Entity<super::bellyflop::Bellyflop>, shown: bool, covered: bool, still: Option<Arc<RenderImage>>, ready: bool, turn: u64, shape: Option<(Bounds<Pixels>, f32)>, send: UnboundedSender<News>, _subs: Vec<Subscription>,
 }
 impl EventEmitter<Ask> for Tools {}
 impl EventEmitter<ToolEvent> for Tools {}
@@ -98,20 +81,18 @@ fn word_icon(x: &str) -> Option<&'static str> { Some(match x.to_lowercase().as_s
 
 impl Tools {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let own = { let s = store.clone(); cx.new(|cx| super::bellyflop::Bellyflop::new(s, window, cx)) }; let (send, mut inbox) = unbounded(); let name = cx.new(|cx| InputState::new(window, cx));
-        cx.spawn_in(window, async move |this, cx| while let Some(n) = inbox.next().await { if this.update_in(cx, |s, w, cx| s.hear(n, w, cx)).is_err() { break } }).detach();
+        let own = { let s = store.clone(); cx.new(|cx| super::bellyflop::Bellyflop::new(s, window, cx)) }; let (send, mut inbox) = unbounded();         cx.spawn_in(window, async move |this, cx| while let Some(n) = inbox.next().await { if this.update_in(cx, |s, w, cx| s.hear(n, w, cx)).is_err() { break } }).detach();
         let subs = vec![
             cx.subscribe(&own, |_, _, e: &Ask, cx| cx.emit(e.clone())),
             cx.observe_in(&store, window, |s: &mut Self, st, w, cx| { let on = st.read(cx).core.is_some(); if on != s.ready { s.ready = on; if on { s.load(w, cx); } } }),
             cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, _) = e && c == "custom-tools-changed" { s.load(w, cx); }),
-            cx.subscribe_in(&name, window, |s: &mut Self, n, e: &InputEvent, _, cx| if let InputEvent::PressEnter { .. } = e { let v: String = n.read(cx).value().trim().chars().take(24).collect(); if let Some((id, _)) = s.renaming.take() && !v.is_empty() { s.change(|l| if let Some(f) = l.folders.iter_mut().find(|f| f.id == id) { f.name = v; }, cx); } cx.notify(); }),
         ];
         // A page that does not answer is asked again every three seconds, like the old one.
         cx.spawn_in(window, async move |this, cx| loop { cx.background_executor().timer(Duration::from_secs(3)).await; if this.update_in(cx, |s, w, cx| { s.retry_marks(cx); s.probe(w, cx) }).is_err() { break } }).detach();
-        Self { want: HashMap::new(), failed: HashMap::new(), put_away: HashSet::new(), seen: HashSet::new(), awaited: HashSet::new(), voice: Value::Null, opening: HashSet::new(), store, items: vec![], layout: Layout::default(), current: String::new(), up: HashMap::new(), views: HashMap::new(), status: HashMap::new(), marks: HashMap::new(), asked: HashSet::new(), own, shown: false, covered: false, still: None, ready: false, turn: 0, shape: None, send, name, renaming: None, _subs: subs }
+        Self { want: HashMap::new(), failed: HashMap::new(), put_away: HashSet::new(), seen: HashSet::new(), awaited: HashSet::new(), voice: Value::Null, opening: HashSet::new(), store, items: vec![], order: vec![], current: String::new(), up: HashMap::new(), views: HashMap::new(), status: HashMap::new(), marks: HashMap::new(), asked: HashSet::new(), own, shown: false, covered: false, still: None, ready: false, turn: 0, shape: None, send, _subs: subs }
     }
     pub fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        ask(&self.store.clone(), "ui:get", json!([]), window, cx, |s: &mut Self, r, _, cx| if let Ok(v) = r { if let Some(l) = Layout::read(&v["railFolders"]) { s.layout = l; } s.put_away = v["shelfAway"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(); cx.notify(); });
+        ask(&self.store.clone(), "ui:get", json!([]), window, cx, |s: &mut Self, r, _, cx| if let Ok(v) = r { if let Some(l) = in_order(&v["railFolders"]) { s.order = l; } s.put_away = v["shelfAway"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(); cx.notify(); });
         ask(&self.store.clone(), "custom-tools:list", json!([]), window, cx, |s: &mut Self, r, w, cx| if let Ok(v) = r {
             let built = s.tool("bellyflop").cloned(); s.items = v.as_array().into_iter().flatten().filter(|x| !g(x, "pageUrl").is_empty()).cloned().collect(); s.items.extend(built); let have: HashSet<String> = s.items.iter().map(|x| g(x, "id")).collect(); s.views.retain(|k, _| have.contains(k)); s.status.retain(|k, _| have.contains(k));
             for x in s.items.clone() { let id = g(&x, "id"); if x["running"] == json!(true) { s.await_page(&id, cx); } else if !s.want.contains_key(&id) { s.seen.remove(&id); } }
@@ -180,8 +161,6 @@ impl Tools {
     }
     /// Something of ours lies over the page now, or no longer does.
     pub fn cover(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // The field for a folder's name is drawn here and not by the window, but it lies over the page just the same.
-        let on = on || self.renaming.is_some();
         if on == self.covered { return } self.covered = on; self.turn += 1; if !self.shown { return } let Some(v) = self.views.get(&self.current).cloned() else { return };
         if on { self.snap(&v, cx); } else { v.update(cx, |v, _| v.show()); self.shape = None; cx.on_next_frame(window, |s, w, cx| { cx.notify(); cx.on_next_frame(w, |s, _, cx| if !s.covered { s.still = None; cx.notify(); }); let _ = s; }); } cx.notify();
     }
@@ -214,9 +193,6 @@ impl Tools {
         }
     }
 
-    fn change(&mut self, act: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.items.iter().map(|x| g(x, "id")).collect(); let mut l = self.layout.tidy(&ids); act(&mut l); self.layout = l.tidy(&ids); let v = self.layout.value(); self.store.update(cx, |s, cx| s.act("ui:set", json!([{ "railFolders": v }]), cx)); cx.notify();
-    }
     pub(super) fn mark(&self, x: &Value, size: f32, cx: &App) -> AnyElement {
         let th = t(cx); let id = g(x, "id"); let st = self.status.get(&id);
         if size > 12. && self.calls(&id) && let Some(st) = st {
@@ -262,32 +238,18 @@ impl Tools {
     pub(super) fn all(&self) -> &[Value] { &self.items }
     pub(super) fn known(&self, id: &str) -> Option<&Value> { self.tool(id) }
     pub(super) fn in_front(&self, id: &str) -> bool { self.shown && self.current == id }
-    pub(super) fn plan(&self) -> Layout { self.layout.tidy(&self.items.iter().map(|x| g(x, "id")).collect::<Vec<_>>()) }
+    pub(super) fn plan(&self) -> Vec<String> { tidy(&self.order, &self.items.iter().map(|x| g(x, "id")).collect::<Vec<_>>()) }
     pub(super) fn held(&self, id: &str) -> Held { Held(id.into(), self.marks.get(id).cloned()) }
-    pub(super) fn dropped(&mut self, on: Spot, h: &Held, cx: &mut Context<Self>) { let m = h.0.clone(); let fresh = format!("{:x}", jiff::Timestamp::now().as_millisecond() & 0xff_ffff); self.change(|l| match on { Spot::Tool(t) => l.join(&t, &m, fresh), Spot::Folder(f) => l.into_folder(&f, &m), Spot::Loose => l.loose(&m) }, cx); }
-    pub(super) fn fold(&mut self, id: &str, cx: &mut Context<Self>) { self.change(|l| if let Some(f) = l.folders.iter_mut().find(|f| f.id == id) { f.open = !f.open; }, cx); }
-    pub(super) fn folder_menu(&self, id: String, name: String, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let me = cx.entity().downgrade(); let (m1, m2, i1, i2) = (me.clone(), me, id.clone(), id);
-        cx.emit(Ask::Menu(at, vec![Item::new("Rename", move |_, w, cx| { let (i, n) = (i1.clone(), name.clone()); let _ = m1.update(cx, |s, cx| { s.renaming = Some((i, at)); s.name.update(cx, |x, cx| { x.set_value(n, w, cx); x.focus(w, cx); }); w.on_next_frame(|w, cx| w.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx)); cx.notify(); }); }), Item::new("Ungroup", move |_, _, cx| { let i = i2.clone(); let _ = m2.update(cx, |s, cx| s.change(|l| l.ungroup(&i), cx)); })]));
-    }
-}
-/// Where a dragged tool was let go.
-pub(super) enum Spot { Tool(String), Folder(String), Loose }
-/// Only the field for a folder's new name; the tools themselves are drawn by the shelf.
-impl Render for Tools {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = t(cx);
-        div().children(self.renaming.as_ref().map(|(_, at)| { let x = at.x.min(window.viewport_size().width - px(220.)); deferred(anchored().position(point(x, at.y)).child(motion::rise(div().occlude().w(px(200.)).p(px(6.)).rounded(px(th.shape.sm)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().on_mouse_down_out(cx.listener(|s, _, _, cx| { s.renaming = None; cx.notify(); })).on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| if e.keystroke.key == "escape" { s.renaming = None; cx.stop_propagation(); cx.notify(); })).child(Input::new(&self.name)), "folder-name", -6., 0, cx))).with_priority(5) }))
-    }
+    pub(super) fn dropped(&mut self, on: &str, h: &Held, cx: &mut Context<Self>) { let mut l = self.plan(); move_to(&mut l, &h.0, on); self.order = l.clone(); self.store.update(cx, |s, cx| s.act("ui:set", json!([{ "railFolders": { "order": l, "folders": [] } }]), cx)); cx.notify(); }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn ids(l: &[&str]) -> Vec<String> { l.iter().map(|x| x.to_string()).collect() }
-    #[::core::prelude::v1::test] fn folders_form_and_dissolve() {
-        let all = ids(&["a", "b", "c"]); let mut l = Layout::default().tidy(&all); assert_eq!(l.order, ids(&["a", "b", "c"])); l.join("a", "c", "x".into()); let l2 = l.tidy(&all); assert_eq!(l2.order, ids(&["f:x", "b"])); assert_eq!(l2.folders[0].items, ids(&["a", "c"]));
-        assert_eq!(Layout::read(&l2.value()), Some(l2.clone())); assert_eq!(l2.tidy(&ids(&["a", "b"])).order, ids(&["a", "b"])); let mut l3 = l2.clone(); l3.ungroup("x"); assert_eq!(l3.tidy(&all).order, ids(&["a", "c", "b"])); let mut l4 = l2; l4.into_folder("x", "b"); assert_eq!(l4.tidy(&all).folders[0].items, ids(&["a", "c", "b"]));
+    #[::core::prelude::v1::test] fn old_folders_become_one_list_and_a_drop_moves_a_tool() {
+        let old = json!({ "order": ["f:x", "b"], "folders": [{ "id": "x", "name": "Folder", "items": ["a", "c"], "open": false }] }); let mut l = in_order(&old).unwrap(); assert_eq!(l, ids(&["a", "c", "b"])); assert!(in_order(&Value::Null).is_none());
+        assert_eq!(tidy(&l, &ids(&["a", "b", "d"])), ids(&["a", "b", "d"])); move_to(&mut l, "b", "a"); assert_eq!(l, ids(&["b", "a", "c"])); move_to(&mut l, "b", "c"); assert_eq!(l, ids(&["a", "c", "b"]));
     }
     #[::core::prelude::v1::test] fn the_page_gets_the_language() { assert_eq!(address("http://127.0.0.1:3220"), "http://127.0.0.1:3220?lang=en"); assert_eq!(address("http://x/?a=1#b"), "http://x/?a=1&amp;lang=en#b"); assert_eq!(origin("http://127.0.0.1:3220/a?b").as_deref(), Some("http://127.0.0.1:3220")); }
 }
