@@ -1,6 +1,6 @@
 //! The shelf: the line at the bottom with the servers the user pinned and the tools that run, and the panel over it with all the
-//! others. Every tool has its own pit in the panel: started, its icon drops out of it and lands in the line; stopped, it leaves the
-//! line and comes up in the same pit. Nothing else changes its place, so nothing crosses anything.
+//! others. Every tool has its own place in the panel: one that runs stands there bright on its plate, one that does not is faded.
+//! Started, it also comes into the line; stopped, it leaves it. Nothing else changes its place, so nothing crosses anything.
 use super::{kit::*, overlay::{Ask, Confirm, Item}, servers::{Drag, Servers}, tools::{Held, ToolEvent, Tools}};
 use crate::{model::Store, motion::Soft as _, theme::t};
 use gpui_kit::{component::input::{Input, InputEvent, InputState}, prelude::FluentBuilder as _, *};
@@ -13,6 +13,8 @@ const CHIP: f32 = 30.; const GAP: f32 = 6.; const LINE: f32 = 32.; const TILE: f
 const PINS: usize = 5;
 /// So many running tools stand in the line, the others are in the panel.
 const RUNNING: usize = 7;
+/// The pictures of the panel: each time it opens, the last one slides out and the next one comes in. Whose turn it is is kept in the settings.
+const ART: [&str; 2] = ["shelf-harbour.jpg", "shelf-workshop.jpg"];
 /// The line at the bottom of the window.
 const FOOT: f32 = 40.;
 
@@ -20,7 +22,7 @@ const FOOT: f32 = 40.;
 #[derive(Clone, Debug, PartialEq)] struct Slot { key: String, leaving: Option<u64>, fresh: bool }
 pub enum ShelfEvent { Server(String), Opened(bool) }
 impl EventEmitter<ShelfEvent> for Shelf {}
-pub struct Shelf { store: Entity<Store>, tools: Entity<Tools>, servers: Entity<Servers>, pub open: bool, there: bool, turn: u64, query: Entity<InputState>, pins: Option<Vec<String>>, ready: bool, began: std::time::Instant, left: Vec<Slot>, right: Vec<Slot>, more: usize, wide: Rc<RefCell<HashMap<String, f32>>>, lists: [ScrollHandle; 2], _subs: Vec<Subscription> }
+pub struct Shelf { store: Entity<Store>, tools: Entity<Tools>, servers: Entity<Servers>, pub open: bool, there: bool, turn: u64, query: Entity<InputState>, pins: Option<Vec<String>>, art: usize, ready: bool, began: std::time::Instant, left: Vec<Slot>, right: Vec<Slot>, more: usize, wide: Rc<RefCell<HashMap<String, f32>>>, lists: [ScrollHandle; 2], _subs: Vec<Subscription> }
 
 /// The line as it should be next: what stays keeps its slot, what goes stays a moment beside the one before it.
 fn arrange(old: &[Slot], want: &[String], n: u64, still: bool) -> Vec<Slot> {
@@ -41,11 +43,12 @@ fn short(x: &str) -> String { if x.chars().count() > 22 { x.chars().take(21).cha
 impl Shelf {
     pub fn new(store: Entity<Store>, tools: Entity<Tools>, servers: Entity<Servers>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search servers and tools"))); let _subs = vec![cx.observe(&tools, |_, _, cx| cx.notify()), cx.observe(&servers, |_, _, cx| cx.notify()), cx.subscribe(&query, |_, _, e: &InputEvent, cx| if let InputEvent::Change = e { cx.notify(); }),
-            cx.observe_in(&store, window, |s: &mut Self, st, w, cx| { let on = st.read(cx).core.is_some(); if on == s.ready { return } s.ready = on; if on { ask(&st, "ui:get", json!([]), w, cx, |s: &mut Self, r, _, cx| if let Ok(v) = r { s.pins = v["shelfPins"].as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()); cx.notify(); }); } })];
-        Self { store, tools, servers, open: false, there: false, turn: 0, query, pins: None, ready: false, began: std::time::Instant::now(), left: vec![], right: vec![], more: 0, wide: Rc::default(), lists: [ScrollHandle::new(), ScrollHandle::new()], _subs }
+            cx.observe_in(&store, window, |s: &mut Self, st, w, cx| { let on = st.read(cx).core.is_some(); if on == s.ready { return } s.ready = on; if on { ask(&st, "ui:get", json!([]), w, cx, |s: &mut Self, r, _, cx| if let Ok(v) = r { s.pins = v["shelfPins"].as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()); s.art = v["shelfArt"].as_u64().unwrap_or(0) as usize % ART.len(); cx.notify(); }); } })];
+        Self { store, tools, servers, open: false, there: false, turn: 0, query, pins: None, art: 0, ready: false, began: std::time::Instant::now(), left: vec![], right: vec![], more: 0, wide: Rc::default(), lists: [ScrollHandle::new(), ScrollHandle::new()], _subs }
     }
     pub fn show(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         if on == self.open { return } self.open = on; self.turn += 1; let turn = self.turn;
+        if on { self.art = (self.art + 1) % ART.len(); let n = self.art; if self.ready { self.store.update(cx, |s, cx| s.act("ui:set", json!([{ "shelfArt": n }]), cx)); } }
         if on { self.there = true; self.query.update(cx, |q, cx| { q.set_value("", window, cx); q.focus(window, cx); }); }
         else { cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_millis(420)).await; let _ = this.update(cx, |s, cx| if s.turn == turn { s.there = false; cx.notify(); }); }).detach(); }
         cx.emit(ShelfEvent::Opened(on)); cx.notify();
@@ -126,32 +129,35 @@ impl Shelf {
             Self::at(&key, 0., i as f32 * LINE, w, el.into_any_element())
         }).collect(); (l.len(), l.len() as f32 * LINE, rows)
     }
-    /// The pit of a tool: its icon stands on a plate, or has dropped out of it into the line and left its trace.
-    fn pit(&self, key: &str, below: bool, cx: &App) -> Div {
-        let th = t(cx); let goes = || SpringAnimation::new(slow()).to(if below { 0f32 } else { 1. }); let face = || div().absolute().left_0().size(px(PIT)).flex().items_center().justify_center().child(self.mark(key, 30., cx)); let id = |s: &str| SharedString::from(format!("{s}-{key}"));
-        div().relative().flex_none().size(px(PIT)).rounded(px(13.)).overflow_hidden().child(div().absolute().inset_0().rounded(px(13.)).border_1().border_color(th.line_strong)).child(face().top_0().opacity(0.2))
+    /// The place of a tool: faded while it is off; started, its plate comes up in full colour.
+    fn pit(&self, key: &str, on: bool, cx: &App) -> Div {
+        let th = t(cx); let goes = || SpringAnimation::new(slow()).to(if on { 1f32 } else { 0. }); let face = || div().absolute().left_0().size(px(PIT)).flex().items_center().justify_center().child(self.mark(key, 30., cx)); let id = |s: &str| SharedString::from(format!("{s}-{key}"));
+        div().relative().flex_none().size(px(PIT)).rounded(px(13.)).overflow_hidden().child(div().absolute().inset_0().rounded(px(13.)).border_1().border_color(th.line_strong)).child(face().top_0().opacity(0.35))
             .child(div().absolute().left_0().size(px(PIT)).rounded(px(13.)).bg(th.raised).child(face().top_0()).with_spring(id("drop"), goes(), |e, v| e.top(px((PIT + 2.) * (1. - part(v, 0.3, 1.))))))
     }
     fn tool_list(&self, w: f32, q: &str, cx: &mut Context<Self>) -> (usize, f32, Vec<AnyElement>) {
-        let th = t(cx); let tools = self.tools.clone(); let across = ((w / 104.) as usize).max(2); let wide = w / across as f32; let below: HashSet<&str> = self.right.iter().filter(|s| s.leaving.is_none()).map(|s| &s.key[2..]).collect();
+        let th = t(cx); let tools = self.tools.clone(); let across = ((w / 104.) as usize).max(2); let wide = w / across as f32;
         let (plan, items): (_, HashMap<String, (Value, bool, bool, Option<String>)>) = { let r = tools.read(cx); (r.plan(), r.all().iter().map(|x| (g(x, "id"), (x.clone(), r.on(x), r.lit(x), r.trouble(x)))).collect()) };
         let l: Vec<&String> = plan.iter().filter(|id| items.get(*id).is_some_and(|(x, ..)| q.is_empty() || g(x, "name").to_lowercase().contains(q))).collect(); let mut out = vec![];
         for (i, id) in l.iter().copied().enumerate() {
             let (x, on, lit, bad) = &items[id]; let key = format!("t:{id}"); let (on, a, b, name) = (*on, id.clone(), id.clone(), g(x, "name")); let program = !g(x, "command").is_empty(); let held = tools.read(cx).held(id); let line = th.line_strong;
             let (word, sign) = match (on, program) { (true, true) => ("Stop", "stop"), (true, false) => ("Put away", "x"), (false, true) => ("Start", "play-full"), _ => ("Show", "plus") }; let why = bad.clone().filter(|_| !on); let group = SharedString::from(format!("tile-{key}"));
             // Its state in a word; under the pointer, what a click does.
-            let small = || div().absolute().inset_0().text_center().text_size(px(11.)).line_height(px(14.)); let state = if why.is_some() { Some(("Did not start", th.danger)) } else if on { Some((if *lit { "Running" } else { "Starting" }, th.text_3)) } else { None };
+            let small = || div().absolute().inset_0().text_center().text_size(px(11.)).line_height(px(14.)); let state = if why.is_some() { Some(("Did not start", th.danger)) } else if on { Some((if *lit { "Running" } else { "Starting" }, th.text_3)) } else { Some((word, th.text_2)) };
             let words = div().relative().w_full().h(px(14.)).when_some(state, |d, (s, c)| d.child(small().text_color(c).group_hover(group.clone(), |s| s.opacity(0.)).child(tr(s)))).child(small().text_color(th.text_2).opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).child(tr(word)));
-            let in_line = below.contains(id.as_str()); let badge = |cx: &App| { let th = t(cx); div().absolute().opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).map(|d| if in_line { d.inset_0().flex().items_center().justify_center().child(row().size(px(24.)).justify_center().rounded_full().bg(th.text).child(icon(sign, 11., th.bg))) } else { d.right(px(-5.)).bottom(px(-4.)).size(px(20.)).rounded_full().bg(th.text).border_2().border_color(th.surface).flex().items_center().justify_center().child(icon(sign, 9., th.bg)) }) };
-            // The sign for stopping waits until the icon has left.
-            let badge = div().absolute().inset_0().child(badge(cx)).with_spring(SharedString::from(format!("sign-{key}")), SpringAnimation::new(slow()).to(if in_line { 0f32 } else { 1. }), move |e, v| e.opacity(if in_line { part(1. - v, 0.75, 1.) } else { part(v, 0.75, 1.) }));
-            let el = col().w(px(wide - 4.)).h(px(TILE - 4.)).pt(px(8.)).px(px(4.)).items_center().rounded(px(14.)).soft(th.hover).child(div().relative().flex_none().child(self.pit(&key, in_line, cx)).child(badge))
-                .child(div().mt(px(6.)).w_full().truncate().text_center().text_size(px(12.5)).line_height(px(17.)).text_color(if in_line { th.text_3 } else { th.text }).child(name.clone())).child(words)
+            let badge = div().absolute().right(px(-5.)).bottom(px(-4.)).size(px(20.)).rounded_full().bg(th.text).border_2().border_color(th.surface).flex().items_center().justify_center().child(icon(sign, 9., th.bg)).opacity(0.).group_hover(group.clone(), |s| s.opacity(1.));
+            let el = col().w(px(wide - 4.)).h(px(TILE - 4.)).pt(px(8.)).px(px(4.)).items_center().rounded(px(14.)).soft(th.hover).child(div().relative().flex_none().child(self.pit(&key, on, cx)).child(badge))
+                .child(div().mt(px(6.)).w_full().truncate().text_center().text_size(px(12.5)).line_height(px(17.)).text_color(if on { th.text } else { th.text_3 }).child(name.clone())).child(words)
                 .id(SharedString::from(format!("row-{key}"))).control(format!("{word} {name}")).group(group).cursor_pointer().drag_over::<Held>(move |s, _, _, _| s.border_1().border_color(line)).when_some(why, |d, f| d.tooltip(move |_, cx| super::picker::hint(f.clone(), cx)))
                 .on_drag(held, |d, _, _, cx| { let d = d.clone(); cx.new(|_| d) }).on_drop(cx.listener(move |s, h: &Held, _, cx| { cx.stop_propagation(); let b = b.clone(); s.tools.update(cx, |t, cx| t.dropped(&b, h, cx)); })).on_click(cx.listener(move |s, _, w, cx| s.turn_tool(&a, !on, w, cx)));
             out.push(Self::at(&key, (i % across) as f32 * wide, (i / across) as f32 * TILE, wide, el.into_any_element()));
         }
         (l.len(), l.len().div_ceil(across) as f32 * TILE, out)
+    }
+    /// Two pictures beside each other, like a picture scroll: opening the panel rolls it on by one.
+    fn art_strip(&self, w: f32) -> AnyElement {
+        let one = |n: usize| crate::pic::img(ART[n % ART.len()]).w(px(w)).h(px(140.)).flex_none().rounded(px(14.)).object_fit(ObjectFit::Cover); let step = w + 12.;
+        div().absolute().top_0().flex().gap(px(12.)).child(one(self.art + ART.len() - 1)).child(one(self.art)).with_spring(SharedString::from(format!("art-{}", self.art)), SpringAnimation::new(SpringConfig::new(60., 16., 1.)).to(1f32).from(0.), move |e, v| e.left(px(-step * part(v, 0.12, 1.)))).into_any_element()
     }
     fn panel(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let view = window.viewport_size(); let (vw, vh) = (f32::from(view.width), f32::from(view.height)); let w = 880f32.min(vw - 32.); let h = 500f32.min(vh - FOOT - 60.); let inner = w - 36. - 28.; let (lw, rw) = (inner / 3., inner * 2. / 3.);
@@ -165,10 +171,9 @@ impl Shelf {
         let found = !q.is_empty(); let a = list(0, "Servers", sn.to_string(), sn, sh, servers, if found { "Nothing matches." } else { "Nothing here yet" }, cx).w(px(lw)).flex_none(); let b = list(1, "Tools", tr("Click one to start it. Those that run stand in the line below.").to_string(), tn, high, tools, if found { "Nothing matches." } else { "Nothing here yet" }, cx);
         let card = col().id("shelf-panel").occlude().w(px(w)).h(px(h)).p(px(16.)).pb(px(14.)).gap(px(12.)).rounded(px(22.)).bg(bg).border_1().border_color(th.line_strong).shadow_lg()
             .child(row().h(px(36.)).flex_none().px(px(12.)).gap(px(6.)).rounded_full().bg(th.bg).child(icon("search", 14., th.text_3)).child(div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.query).appearance(false))))
-            .child(div().flex().flex_1().min_h_0().gap(px(28.)).child(a.h_full()).child(div().w(px(1.)).h_full().flex_none().mx(px(-14.5)).bg(th.line_strong)).child(col().w(px(rw)).h_full().min_h_0().gap(px(10.)).child(b).when(art, |d| d.child(div().relative().w_full().h(px(140.)).flex_none().child(crate::pic::img("shelf-harbour.jpg").size_full().rounded(px(14.)).object_fit(ObjectFit::Cover))
-                // Its sky comes out of the panel: no edge at the top, in two steps so the end of the shadow is not seen.
-                .child(div().absolute().left_0().right_0().top(px(-1.)).h(px(43.)).bg(linear_gradient(180., linear_color_stop(bg, 0.12), linear_color_stop(bg.opacity(0.55), 1.))))
-                .child(div().absolute().left_0().right_0().top(px(42.)).h(px(56.)).bg(linear_gradient(180., linear_color_stop(bg.opacity(0.55), 0.), linear_color_stop(bg.opacity(0.), 1.))))))));
+            .child(div().flex().flex_1().min_h_0().gap(px(28.)).child(a.h_full()).child(div().w(px(1.)).h_full().flex_none().mx(px(-14.5)).bg(th.line_strong)).child(col().w(px(rw)).h_full().min_h_0().gap(px(10.)).child(b).when(art, |d| d.child(div().relative().w_full().h(px(140.)).flex_none().overflow_hidden().child(self.art_strip(rw))
+                // Its upper edge comes softly out of the panel.
+                .child(div().absolute().left_0().right_0().top(px(-1.)).h(px(30.)).bg(linear_gradient(180., linear_color_stop(bg, 0.), linear_color_stop(bg.opacity(0.), 1.))))))));
         let open = self.open; let back = div().id("shelf-back").absolute().left_0().top_0().w(px(vw)).h(px(vh - FOOT)).when(open, |d| d.occlude().on_mouse_down(MouseButton::Left, cx.listener(|s, _, w, cx| s.show(false, w, cx))));
         div().absolute().left_0().top_0().w(px(vw)).h(px(vh)).child(back).child(div().absolute().left(px(12.)).with_spring("shelf-in", SpringAnimation::new(SpringConfig::new(420., 40., 1.)).to(if open { 1f32 } else { 0. }).from(0.), move |e, v| e.bottom(px(FOOT + 6. - 18. * (1. - v))).opacity(v.clamp(0., 1.))).map_element(move |e| e.child(card))).into_any_element()
     }

@@ -359,6 +359,7 @@ impl Engine {
             let folders: Vec<Value> = rf["folders"].as_array().unwrap().iter().take(50).filter(|f| f.is_object()).map(|f| { let nm = st(&f["name"], 24); json!({ "id": st(&f["id"], 20), "name": if nm.is_empty() { "Folder".into() } else { nm }, "open": js::truthy(&f["open"]), "items": f["items"].as_array().map(|l| l.iter().take(100).map(|x| st(x, 200)).filter(|x| !x.is_empty()).collect::<Vec<_>>()).unwrap_or_default() }) }).filter(|f| f["id"] != "").collect();
             next.insert("railFolders".into(), json!({ "order": order, "folders": folders }));
         }
+        if let Some(n) = o.get("shelfArt").and_then(Value::as_u64) { next.insert("shelfArt".into(), n.min(99).into()); }
         for k in ["shelfPins", "shelfAway"] { if let Some(l) = o.get(k).and_then(Value::as_array) { next.insert(k.into(), l.iter().filter_map(Value::as_str).filter(|x| !x.is_empty()).take(300).map(|x| js::cut(x, 200).to_string()).collect::<Vec<_>>().into()); } }
         let mut indexing = None; if let Some(ix) = o.get("indexing").filter(|v| v.is_object()) { let n = super::skip_dirs::normalize(ix); next.insert("indexing".into(), n.clone()); indexing = Some(n); }
         fs::create_dir_all(self.global_dir())?; fs::write(self.ui_file(), serde_json::to_string_pretty(&Value::from(next.clone()))?)?;

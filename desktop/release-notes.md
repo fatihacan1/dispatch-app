@@ -1,3 +1,6 @@
+0.2.63
+- **Running tools are bright in the panel, the others are faded.** It was the wrong way round. Under each one that is off stands "Start", so you see that you can click it.
+- **The panel has a second picture:** a craftsman takes a tool from the wall by lantern light. Each time you open the panel, the pictures roll on by one.
 0.2.62
 - **Every tool has its own place in the panel.** Start one and its icon drops out of its place and lands in the line at the bottom; stop it and it comes back to the same place. Nothing moves across anything else any more.
 - **A tool you close in the line lifts out where it stood,** and the others close the gap after it.
