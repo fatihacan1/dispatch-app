@@ -133,8 +133,8 @@ Dispatch is young, and bug reports, provider support, new tools, translations an
 
 ## License
 
-Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE): free to use, study, change and share for any noncommercial purpose (personal use, research, education, hobby projects, nonprofits). Commercial use is not permitted; for a commercial license, open an issue or contact the author.
+Dispatch is open source under the [GNU Affero General Public License v3.0](LICENSE). You can use it for anything, including at work, and you can study, change and share it. If you pass on a changed version, or let others use one over a network, you share its source under the same license.
 
-**Why noncommercial?** Dispatch is built for the community, not as a product to be resold. Anyone can use it, read the code, change it and share it for free. The only thing the license stops is a company taking it and selling it as their own.
+Versions up to 0.2.58 were released under the PolyForm Noncommercial License 1.0.0. Tools in repositories of their own, such as Bellyflop, keep their own licenses.
 
 Third-party assets and code are listed in [desktop/THIRD_PARTY_LICENSES.md](desktop/THIRD_PARTY_LICENSES.md).
