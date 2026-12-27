@@ -63,7 +63,7 @@ impl Shelf {
         let pins = self.pinned(cx); let a: Vec<String> = self.servers.read(cx).list.iter().map(|x| g(x, "id")).filter(|x| pins.contains(x)).map(|x| format!("s:{x}")).collect();
         let b: Vec<String> = { let t = self.tools.read(cx); t.plan().into_iter().filter(|id| t.known(id).is_some_and(|x| t.on(x))).map(|x| format!("t:{x}")).collect() };
         // The rest of the line: its padding, the button, the rules, and what stands at the right end.
-        let room = f32::from(window.viewport_size().width) - 36. - 84. - 26. - 236.; let size = |l: &[String]| l.iter().map(|k| self.wide.borrow().get(k).copied().unwrap_or(48. + 7. * self.name(k, cx).chars().count() as f32)).collect::<Vec<_>>();
+        let room = f32::from(window.viewport_size().width) - 36. - 84. - 38. - 236. - 130.; let size = |l: &[String]| l.iter().map(|k| self.wide.borrow().get(k).copied().unwrap_or(48. + 7. * self.name(k, cx).chars().count() as f32)).collect::<Vec<_>>();
         let (i, j) = fit(&size(&a), &size(&b), room, 48.); self.more = a.len() + b.len() - i - j; let want = [a[..i].to_vec(), b[..j].to_vec()];
         let still = self.began.elapsed() < Duration::from_millis(2500) || !self.ready; let old = [std::mem::take(&mut self.left), std::mem::take(&mut self.right)]; let mut next = vec![];
         for (l, w) in old.iter().zip(&want) {
@@ -175,7 +175,7 @@ impl Shelf {
         let found = !q.is_empty(); let a = list(0, "Servers", sn, sh, servers, if found { "Nothing matches." } else { "Nothing here yet" }, cx).w(px(lw)).flex_none(); let b = list(1, "Tools", tn, th_, tools, if found { "Nothing matches." } else { "All tools are running." }, cx);
         let card = col().id("shelf-panel").occlude().w(px(w)).h(px(h)).p(px(16.)).pb(px(14.)).gap(px(12.)).rounded(px(22.)).bg(bg).border_1().border_color(th.line_strong).shadow_lg()
             .child(row().h(px(36.)).flex_none().px(px(12.)).gap(px(6.)).rounded_full().bg(th.bg).child(icon("search", 14., th.text_3)).child(div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.query).appearance(false))))
-            .child(div().flex().flex_1().min_h_0().gap(px(28.)).child(a.h_full()).child(col().w(px(rw)).h_full().min_h_0().gap(px(10.)).child(b).when(art, |d| d.child(div().relative().w_full().h(px(140.)).flex_none().child(crate::pic::img("shelf-harbour.jpg").size_full().rounded(px(14.)).object_fit(ObjectFit::Cover))
+            .child(div().flex().flex_1().min_h_0().gap(px(28.)).child(a.h_full()).child(div().w(px(1.)).h_full().flex_none().mx(px(-14.5)).bg(th.line_strong)).child(col().w(px(rw)).h_full().min_h_0().gap(px(10.)).child(b).when(art, |d| d.child(div().relative().w_full().h(px(140.)).flex_none().child(crate::pic::img("shelf-harbour.jpg").size_full().rounded(px(14.)).object_fit(ObjectFit::Cover))
                 // Its sky comes out of the panel: no edge at the top, in two steps so the end of the shadow is not seen.
                 .child(div().absolute().left_0().right_0().top(px(-1.)).h(px(43.)).bg(linear_gradient(180., linear_color_stop(bg, 0.12), linear_color_stop(bg.opacity(0.55), 1.))))
                 .child(div().absolute().left_0().right_0().top(px(42.)).h(px(56.)).bg(linear_gradient(180., linear_color_stop(bg.opacity(0.55), 0.), linear_color_stop(bg.opacity(0.), 1.))))))));
@@ -185,11 +185,11 @@ impl Shelf {
 }
 impl Render for Shelf {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.follow(window, cx); let th = t(cx); let open = self.open; let rule = || div().w(px(1.)).h(px(16.)).mx(px(6.)).flex_none().bg(th.line_strong); let (a, b) = (self.left.clone(), self.right.clone());
+        self.follow(window, cx); let th = t(cx); let open = self.open; let rule = || div().w(px(1.)).h(px(20.)).ml(px(6.)).mr(px(12.)).flex_none().bg(th.text_3.opacity(0.55)); let word = |s: Div| s.flex_none().mr(px(10.)).text_color(th.text_3); let (w1, w2) = (word(display("Servers", 13., cx)), word(display("Tools", 13., cx))); let (a, b) = (self.left.clone(), self.right.clone());
         let left: Vec<_> = a.iter().map(|s| self.chip(s, cx)).collect(); let right: Vec<_> = b.iter().map(|s| self.chip(s, cx)).collect(); let (over, flies) = (self.there.then(|| self.panel(window, cx)), self.ghosts(cx)); let top = |e: AnyElement, n: usize| deferred(anchored().position(point(px(0.), px(0.))).child(e)).with_priority(n);
         let full = window.viewport_size(); let some = !self.tools.read(cx).all().is_empty() || !self.servers.read(cx).list.is_empty();
         row().min_w_0().flex_1().h(px(FOOT)).when(some, |d| d.child(row().id("shelf-all").control("Servers and tools").relative().child(place("shelf-all")).h(px(28.)).px(px(13.)).flex_none().rounded_full().cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).map(|d| if open { d.bg(th.text).text_color(th.bg) } else { d.bg(th.raised).text_color(th.text).soft(th.hover) }).child(tr("All")).on_click(cx.listener(|s, _, w, cx| { let on = !s.open; s.show(on, w, cx); }))))
-            .when(!left.is_empty(), |d| d.child(rule())).children(left).when(!right.is_empty(), |d| d.child(rule())).children(right)
+            .when(!left.is_empty(), |d| d.child(rule()).child(w1)).children(left).when(!right.is_empty(), |d| d.child(rule()).child(w2)).children(right)
             .when(self.more > 0, |d| d.child(row().id("shelf-more").control("More").h(px(28.)).px(px(11.)).flex_none().rounded_full().bg(th.surface).cursor_pointer().soft(th.hover).text_size(px(12.5)).text_color(th.text_2).child(format!("+{}", self.more)).on_click(cx.listener(|s, _, w, cx| s.show(true, w, cx)))))
             .children(over.map(|e| top(e, 1))).when(!flies.is_empty(), |d| d.child(top(div().absolute().left_0().top_0().w(full.width).h(full.height).children(flies).into_any_element(), 2)))
     }
