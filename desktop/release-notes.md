@@ -1,3 +1,8 @@
+0.2.62
+- **Every tool has its own place in the panel.** Start one and its icon drops out of its place and lands in the line at the bottom; stop it and it comes back to the same place. Nothing moves across anything else any more.
+- **A tool you close in the line lifts out where it stood,** and the others close the gap after it.
+- **The panel says what it does.** One sentence instead of "Start" on every row, larger icons, and under each tool whether it is starting, running or did not start. With many tools the list scrolls.
+- **Pinned servers stay where they are in the list** instead of jumping to the top.
 0.2.61
 - **Tools and servers have a place of their own.** The line at the bottom holds the servers you pinned and the tools that run. "All" opens a panel with everything else in one plain list, a search on top. Folders are gone; drag a tool to change the order.
 - **Where a tool stands says whether it runs.** Start one and it flies down into the line; stop it and it flies back up. One that could not start goes back and says so.

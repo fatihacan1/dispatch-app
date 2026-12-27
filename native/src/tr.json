@@ -1572,7 +1572,8 @@
 "Servers and tools": "Sunucular ve araçlar",
 "Could not start": "Başlatılamadı",
 "Put away": "Kaldır",
-"All tools are running.": "Bütün araçlar çalışıyor.",
+"Click one to start it. Those that run stand in the line below.": "Başlatmak için tıkla. Çalışanlar alttaki çubukta durur.",
+"Did not start": "Açılamadı",
 "A call is running in it and would end.": "İçinde bir görüşme sürüyor, durdurursan biter.",
 "At most 5 servers can be pinned": "En çok 5 sunucu pinlenebilir"
 }
