@@ -31,12 +31,16 @@ function fetchAgentBrowser() {
 function buildBellyflop() {
   if (process.platform !== 'win32' && process.platform !== 'darwin') return;
   const src = path.join(root, 'tools/bellyflop');
-  const r = spawnSync('cargo', ['build', '--release', '--manifest-path', path.join(src, 'Cargo.toml')], { cwd: process.platform === 'win32' ? path.join(root, 'native') : root, stdio: 'inherit' });
+  // --target-dir: a machine's own cargo config may send builds elsewhere, and an old exe would be copied from here
+  const r = spawnSync('cargo', ['build', '--release', '--manifest-path', path.join(src, 'Cargo.toml'), '--target-dir', path.join(src, 'target')], { cwd: process.platform === 'win32' ? path.join(root, 'native') : root, stdio: 'inherit' });
   if (r.status !== 0 && process.env.DISPATCH_REQUIRE_HELPERS === '1') throw new Error('Bellyflop build failed: a release must not ship without it.');
   if (r.status !== 0) { console.warn('Bellyflop build failed (is Rust installed?); the build goes on without it.'); return; }
   const exe = process.platform === 'win32' ? 'bellyflop.exe' : 'bellyflop';
   fs.copyFileSync(path.join(src, 'target/release', exe), path.join(dir, exe));
   if (process.platform !== 'win32') fs.chmodSync(path.join(dir, exe), 0o755);
   // the bundled version, so the app only downloads a Bellyflop release that is newer than this one
-  fs.writeFileSync(path.join(dir, 'bellyflop.version'), /^version\s*=\s*"([^"]+)"/m.exec(fs.readFileSync(path.join(src, 'Cargo.toml'), 'utf8'))?.[1] || '0.0.0');
+  const version = /^version\s*=\s*"([^"]+)"/m.exec(fs.readFileSync(path.join(src, 'Cargo.toml'), 'utf8'))?.[1] || '0.0.0';
+  const says = String(spawnSync(path.join(dir, exe), ['--version'], { encoding: 'utf8' }).stdout || '').trim();
+  if (says !== `bellyflop ${version}`) throw new Error(`The built Bellyflop says "${says}", expected ${version}.`);
+  fs.writeFileSync(path.join(dir, 'bellyflop.version'), version);
 }
