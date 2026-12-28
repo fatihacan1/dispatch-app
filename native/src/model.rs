@@ -233,7 +233,10 @@ impl Store {
             "agent-action" => match v["action"].as_str() { Some("dismiss") => self.agents.retain(|a| a.name != name), Some(a) => { let stop = a == "stop"; if let Some(x) = self.agents.iter_mut().find(|x| x.name == name) { x.stopped = stop; } if a == "restart" && !self.behind { self.started(name, cx); } } None => {} },
             "agent-setting-applied" => { let x = v["value"].as_str().unwrap_or("").to_string(); self.set_field(&name, v["field"].as_str().unwrap_or(""), x); }
             "tabs" => { self.shelves.retain(|id, _| v["tabs"].as_array().is_some_and(|l| l.iter().any(|t| t["id"].as_u64() == Some(*id)))); self.tabs = v; }
-            "side-chat" => { self.load_side(cx); return }
+            "side-chat" => {
+                // The answer as far as it is written; the whole of it is read again when it is done.
+                if v["done"] == true { self.load_side(cx); return } let Some(m) = self.side["messages"].as_array_mut().and_then(|l| l.iter_mut().find(|m| m["id"] == v["id"])) else { return }; m["text"] = v["text"].clone();
+            }
             "provider:done" => { cx.emit(Feed::ProviderDone(v)); return }
             "templates-changed" | "teams-changed" | "workflows-changed" => { if e.channel == "templates-changed" { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); } cx.emit(Feed::Files(e.channel)); return }
             "schedules" => { self.pages.insert("schedules:list".into(), Ok(v.clone())); cx.emit(Feed::Note(e.channel, v)); }
@@ -371,7 +374,7 @@ pub fn keep_usage(old: &Value, new: Value, add: bool) -> Value {
     let mut out = if add { old.as_object().cloned().unwrap_or_default() } else { serde_json::Map::new() };
     for (k, v) in n {
         let empty = v["windows"].as_array().is_none_or(|w| w.is_empty()); let had = old[k]["windows"].as_array().is_some_and(|w| !w.is_empty());
-        out.insert(k.clone(), if empty && had && v["errorCode"] != json!("off") { old[k].clone() } else { v.clone() });
+        out.insert(k.clone(), if empty && had && v["errorCode"] != json!("off") && v["errorCode"] != json!("clear") { old[k].clone() } else { v.clone() });
     }
     Value::Object(out)
 }

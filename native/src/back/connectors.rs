@@ -8,9 +8,11 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::{HashMap, HashSet}, fs, io::{Read as _, Write as _}, net::TcpStream, path::{Path, PathBuf}, sync::{Arc, LazyLock, Mutex, Weak, mpsc}, time::{Duration, Instant}};
 
+/// Says who Dispatch is to servers that read it instead of registering apps (dispatch-web/public/oauth/client.json).
+const CLIENT: &str = "https://dispatch.mehmetfatihacan.com/oauth/client.json";
 static CATALOG_JSON: &str = include_str!("connectors_catalog.json");
 pub static CATALOG: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(CATALOG_JSON).unwrap_or(json!({ "groups": [], "items": [] })));
-fn items() -> &'static Vec<Value> { CATALOG["items"].as_array().unwrap() }
+pub fn items() -> &'static Vec<Value> { CATALOG["items"].as_array().unwrap() }
 fn s(v: &Value) -> String { js::text(v) }
 pub fn slug(t: &str) -> String { let l = t.to_lowercase(); let x = Regex::new(r"[^a-z0-9]+").unwrap().replace_all(&l, "_"); let x = x.trim_matches('_'); let x: String = x.chars().take(40).collect(); if x.is_empty() { "mcp".into() } else { x } }
 const T: Duration = Duration::from_secs(15);
@@ -48,7 +50,7 @@ pub fn discover(url: &str, want_auth: bool) -> Result<Value> {
         .or_else(|| if p.is_empty() { None } else { get_json(&format!("{ao}{p}/.well-known/openid-configuration")) }).or_else(|| if p.is_empty() { None } else { get_json(&format!("{ao}/.well-known/oauth-authorization-server")) });
     let host = host_of(url);
     let Some(meta) = meta.filter(|m| js::truthy(&m["authorization_endpoint"]) && js::truthy(&m["token_endpoint"])) else { bail!("{host} needs a sign-in Dispatch cannot start (no OAuth metadata). Use a token instead.") };
-    if !js::truthy(&meta["registration_endpoint"]) { bail!("{host} only signs in apps it approved in advance, so Dispatch cannot connect to it by itself.") }
+    if !js::truthy(&meta["registration_endpoint"]) && meta["client_id_metadata_document_supported"] != true { bail!("{host} only signs in apps it approved in advance, so Dispatch cannot connect to it by itself.") }
     let mut scope = Regex::new(r#"scope="([^"]+)""#).unwrap().captures(&www).map(|m| m[1].to_string()).unwrap_or_else(|| prm.as_ref().and_then(|p| p["scopes_supported"].as_array()).map(|l| l.iter().map(s).collect::<Vec<_>>().join(" ")).unwrap_or_default());
     if meta["scopes_supported"].as_array().is_some_and(|l| l.iter().any(|x| x == "offline_access")) && !scope.split(' ').any(|x| x == "offline_access") { scope = js::trim(&format!("{scope} offline_access")).to_string(); }
     let resource = prm.as_ref().map(|p| s(&p["resource"])).filter(|r| !r.is_empty()).unwrap_or_else(|| url.into());
@@ -196,8 +198,9 @@ impl Hub {
         });
         let port = httpd::serve("127.0.0.1:0", 1 << 20, handler)?; let redirect = format!("http://127.0.0.1:{port}/callback");
         let mut reg = json!({ "client_name": "Dispatch", "redirect_uris": [redirect], "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "token_endpoint_auth_method": "none" }); if !scope.is_empty() { reg["scope"] = scope.clone().into(); }
-        let (r, _) = post_json(&s(&meta["registration_endpoint"]), &[("accept", "application/json")], &reg, T)?; let client: Value = serde_json::from_slice(&r.body).unwrap_or(json!({}));
-        if !r.ok() || !js::truthy(&client["client_id"]) { bail!("The server refused to register Dispatch ({}).", [s(&client["error_description"]), s(&client["error"])].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| r.status.to_string())) }
+        // A server without registration reads who Dispatch is from a page of ours.
+        let client = if js::truthy(&meta["registration_endpoint"]) { let (r, _) = post_json(&s(&meta["registration_endpoint"]), &[("accept", "application/json")], &reg, T)?; let client: Value = serde_json::from_slice(&r.body).unwrap_or(json!({}));
+        if !r.ok() || !js::truthy(&client["client_id"]) { bail!("The server refused to register Dispatch ({}).", [s(&client["error_description"]), s(&client["error"])].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| r.status.to_string())) } client } else { if get_json(CLIENT).is_none_or(|v| v["client_id"] != CLIENT) { bail!("{} asks who Dispatch is, and the page that says it is not online yet. Try again later.", host_of(&s(&meta["authorization_endpoint"]))) } json!({ "client_id": CLIENT }) };
         let verifier = B64URL.encode(js::random(32)); let challenge = B64URL.encode(Sha256::digest(verifier.as_bytes()));
         let mut auth = url::Url::parse(&s(&meta["authorization_endpoint"]))?;
         { let mut q: Vec<(String, String)> = auth.query_pairs().map(|(a, b)| (a.into_owned(), b.into_owned())).collect(); let mut set = |k: &str, v: String| { q.retain(|x| x.0 != k); q.push((k.into(), v)); };

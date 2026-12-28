@@ -1,13 +1,13 @@
 //! Home: a new operation on the courier print, then recent operations and workspaces.
 use crate::pic::img;
-use super::{kit::*, overlay::Item, pages::provider_name};
+use super::{kit::*, overlay::Item, picker::{Changed, Choice, Picker}};
 use crate::{model::Store, motion::{self, Soft as _}, theme::t};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
 
 pub enum HomeEvent { Menu(Bounds<Pixels>, Vec<Item>), Started, Resume(String), Delete(String), Project(Option<String>) }
 pub struct Home { store: Entity<Store>, boss: String, provider: String, model: String, /// The user chose the provider or model here; a template list that loads later must not undo it.
-    picked: bool, team: String, _sub: Subscription }
+    picked: bool, team: String, picker: Entity<Picker>, _subs: [Subscription; 2] }
 impl EventEmitter<HomeEvent> for Home {}
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 
@@ -23,25 +23,27 @@ pub fn ago(iso: &str, now: jiff::Timestamp) -> String {
 pub fn scope_name(s: &str) -> &'static str { match s { "built-in" => "Default", "project" => "Project", "global" => "Global", _ => "Claude Code" } }
 
 impl Home {
-    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&store, |s: &mut Self, _, cx| { s.fill(cx); cx.notify(); });
-        let mut s = Self { store, boss: String::new(), provider: String::new(), model: String::new(), picked: false, team: String::new(), _sub: sub }; s.fill(cx); s
+        let s2 = store.clone(); let picker = cx.new(|cx| Picker::new(s2, Choice::default(), window, cx).slim());
+        let picks = cx.subscribe(&picker, |s: &mut Self, p, _: &Changed, cx| { let c = p.read(cx).value.clone(); s.picked = true; s.provider = c.provider; s.model = c.model; cx.notify(); });
+        let mut s = Self { store, boss: String::new(), provider: String::new(), model: String::new(), picked: false, team: String::new(), picker, _subs: [sub, picks] }; s.fill(cx); s
     }
     pub fn load(&self, cx: &mut Context<Self>) { self.store.update(cx, |s, cx| { for c in ["operations:list", "teams:list", "ui:get"] { s.load_page(c, cx); } s.load_recent(cx); }); }
     /// The first boss template is chosen until the user picks another.
     fn fill(&mut self, cx: &mut Context<Self>) {
         let list = bosses(&self.store.read(cx).templates); if list.is_empty() || list.iter().any(|b| g(b, "file") == self.boss) { return }
-        let (provider, model) = (self.provider.clone(), self.model.clone()); self.choose(&list[0].clone()); if self.picked { self.provider = provider; self.model = model; }
+        let (provider, model) = (self.provider.clone(), self.model.clone()); self.choose(&list[0].clone()); if self.picked { self.provider = provider; self.model = model; } self.show(cx);
     }
     fn choose(&mut self, b: &Value) { self.boss = g(b, "file"); self.provider = g(b, "provider"); self.model = if g(b, "model").is_empty() { "default".into() } else { g(b, "model") }; }
+    fn show(&self, cx: &mut Context<Self>) { let (p, m) = (self.provider.clone(), self.model.clone()); self.picker.update(cx, |x, cx| x.follow(&p, &m, "", cx)); }
     fn page(&self, channel: &str, cx: &App) -> Value { self.store.read(cx).pages.get(channel).and_then(|r| r.as_ref().ok()).cloned().unwrap_or(Value::Null) }
     fn field(&self, label: &'static str, value: String, items: impl Fn(&mut Self, &mut Context<Self>) -> Vec<Item> + 'static, cx: &mut Context<Self>) -> Div {
         let th = t(cx); let line = th.text_3;
-        col().flex_1().min_w_0().gap(px(6.)).child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(row().child(tr(label)).when(label == "Provider", |d| d.children(super::picker::small_window(&self.store.read(cx).templates, &self.provider, &self.model, "home-ctx")))))
+        col().flex_1().min_w_0().gap(px(6.)).child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(tr(label)))
             .child(row().relative().id(label).control(label).h(px(34.)).px(px(12.)).gap(px(8.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line_strong).cursor_pointer().hover(move |s| s.border_color(line)).text_size(px(13.)).font_weight(FontWeight::MEDIUM)
                 .child(place(label)).child(div().flex_1().min_w_0().truncate().child(value)).child(icon("chevron-down", 12., th.text_3)).on_click(cx.listener(move |s, _, _, cx| { let l = items(s, cx); cx.emit(HomeEvent::Menu(placed(label), l)); })))
     }
-    fn who(&self, cx: &App) -> String { self.store.read(cx).templates["localProviders"].as_array().into_iter().flatten().find(|p| g(p, "id") == self.provider).map(|p| g(p, "name")).unwrap_or_else(|| provider_name(&self.provider).into()) }
     fn start(&mut self, cx: &mut Context<Self>) {
         let Some(mut b) = bosses(&self.store.read(cx).templates).into_iter().find(|b| g(b, "file") == self.boss) else { return }; b["provider"] = json!(self.provider); b["model"] = json!(self.model);
         let args = if self.team.is_empty() { json!([b]) } else { json!([b, self.team]) }; self.store.update(cx, |s, cx| s.start(args, cx)); self.picked = false; cx.emit(HomeEvent::Started);
@@ -50,7 +52,7 @@ impl Home {
         let th = t(cx); let templates = self.store.read(cx).templates.clone(); let teams = self.page("teams:list", cx).as_array().cloned().unwrap_or_default(); let team = teams.iter().find(|x| g(x, "file") == self.team).cloned();
         let big = (f32::from(window.viewport_size().height) * 0.08).clamp(48., 80.);
         let boss = bosses(&templates).iter().find(|b| g(b, "file") == self.boss).map(|b| format!("{} · {}", g(b, "name"), scope_name(&g(b, "scope")))).unwrap_or_default();
-        let me = cx.entity().downgrade(); let (a, b, c, d) = (me.clone(), me.clone(), me.clone(), me);
+        let me = cx.entity().downgrade(); let (a, d) = (me.clone(), me);
         let mut line = row().items_end().gap(px(10.)).mt(px(120.)).p(px(14.)).rounded(px(18.)).bg(th.surface.opacity(0.9));
         if !teams.is_empty() {
             let name = team.as_ref().map(|x| format!("{} · boss + {}", g(x, "name"), x["members"].as_array().map_or(0, |m| m.len()))).unwrap_or_else(|| "Boss only".into());
@@ -60,9 +62,8 @@ impl Home {
             let who = x["members"].as_array().into_iter().flatten().map(|m| g(m, "name")).collect::<Vec<_>>().join(", ");
             line = line.child(div().flex_1().pb(px(8.)).text_size(px(12.5)).text_color(th.text_2).child(format!("Boss ({}) with {}. Edit it in Agents, Teams.", g(&x["boss"], "template"), if who.is_empty() { "no members".into() } else { who })));
         } else {
-            line = line.child(self.field("Boss template", boss, move |s, cx| { let me = a.clone(); bosses(&s.store.read(cx).templates).into_iter().map(|b| { let (me, on) = (me.clone(), g(&b, "file") == s.boss); Item::new(format!("{} · {}", g(&b, "name"), scope_name(&g(&b, "scope"))), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = false; s.choose(&b); cx.notify(); }); }).on(on) }).collect() }, cx))
-                .child(self.field("Provider", self.who(cx), move |s, cx| { let me = b.clone(); let models = s.store.read(cx).templates["models"].clone(); ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot"].into_iter().filter(|p| models[*p].is_array()).map(|p| { let (me, first) = (me.clone(), super::picker::usual(p, &super::picker::strings(&models[p])).unwrap_or_else(|| "default".into())); Item::new(provider_name(p), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = true; s.provider = p.into(); s.model = first.clone(); cx.notify(); }); }).provider(p).on(p == s.provider) }).chain(s.store.read(cx).templates["localProviders"].as_array().into_iter().flatten().map(|p| { let (me, id, model) = (me.clone(), g(p, "id"), g(p, "model")); let (on, mark) = (id == s.provider, id.clone()); Item::new(g(p, "name"), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = true; s.provider = id.clone(); s.model = model.clone(); cx.notify(); }); }).provider(&mark).on(on) })).collect() }, cx))
-                .child(self.field("Model", self.model.clone(), move |s, cx| { let me = c.clone(); let mut v: Vec<String> = s.store.read(cx).templates["models"][&s.provider].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(String::from)).collect(); if !v.contains(&s.model) { v.push(s.model.clone()); } v.into_iter().map(|m| { let (me, on) = (me.clone(), m == s.model); Item::new(m.clone(), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = true; s.model = m.clone(); cx.notify(); }); }).on(on) }).chain(std::iter::once({ let (me, now) = (me.clone(), s.model.clone()); Item::new("Custom…", move |s, w, cx| { let me = me.clone(); s.open_sheet(super::windows::Kind::Model(Some(std::rc::Rc::new(move |m, cx| { let _ = me.update(cx, |s, cx| { s.picked = true; s.model = m; cx.notify(); }); }))), now.clone(), w, cx) }) })).collect() }, cx));
+            line = line.child(self.field("Boss template", boss, move |s, cx| { let me = a.clone(); bosses(&s.store.read(cx).templates).into_iter().map(|b| { let (me, on) = (me.clone(), g(&b, "file") == s.boss); Item::new(format!("{} · {}", g(&b, "name"), scope_name(&g(&b, "scope"))), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = false; s.choose(&b); s.show(cx); cx.notify(); }); }).on(on) }).collect() }, cx))
+                .child(col().flex_grow(2.).flex_basis(px(0.)).min_w_0().gap(px(6.)).child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(row().child(tr("Model")).children(super::picker::small_window(&templates, &self.provider, &self.model, "home-ctx")))).child(self.picker.clone()));
         }
         let go = if team.is_some() { "Start team" } else { "Start operation" };
         let line = line.child(row().id("start").control(go).h(px(34.)).px(px(16.)).flex_none().rounded_full().bg(th.primary).text_color(th.on_primary).text_size(px(13.)).font_weight(FontWeight::MEDIUM).cursor_pointer().hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.75)).child(go).on_click(cx.listener(|s, _, _, cx| s.start(cx))));

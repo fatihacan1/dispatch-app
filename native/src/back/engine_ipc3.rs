@@ -22,6 +22,14 @@ impl Engine {
         let start = if only_new { self.outputs_offset.min(lines.len()) } else { 0 }; self.outputs_offset = lines.len();
         lines[start..].iter().filter_map(|l| serde_json::from_str(l).ok()).collect()
     }
+    /// Takes a file the agents made to the Recycle Bin and off the list. One that is already gone only leaves the list.
+    fn delete_output(&mut self, file: &str) -> Result<()> {
+        let text = js::read_text(&self.outputs_file()).unwrap_or_default(); let lines: Vec<&str> = text.split('\n').filter(|l| !l.is_empty()).collect();
+        let its = |l: &str| serde_json::from_str::<Value>(l).is_ok_and(|v| v["file"] == file); if file.is_empty() || !lines.iter().any(|l| its(l)) { bail!("This file is not in the outputs.") }
+        if Path::new(file).exists() && !self.host.trash(file) { bail!("Could not delete {file}") }
+        let before = lines.iter().take(self.outputs_offset).filter(|l| !its(l)).count(); let left: String = lines.iter().filter(|l| !its(l)).map(|l| format!("{l}\n")).collect();
+        self.outputs_offset = before; fs::write(self.outputs_file(), left)?; self.outputs_seen = None; Ok(())
+    }
     fn lsp_hub(&mut self) -> Arc<lsp::Lsp> {
         if let Some(l) = &self.lsp { return l.clone() }
         let (a, b) = (self.me.clone(), self.me.clone());
@@ -31,12 +39,12 @@ impl Engine {
     fn side_chat(&mut self) -> Arc<side_chat::SideChat> {
         if let Some(c) = &self.side { return c.clone() }
         let me = self.me.clone();
-        let c = Arc::new(side_chat::SideChat::new(Arc::new(|cmd: &str| { let r = super::providers::resolve_command(cmd)?; Ok((r.file, r.args)) }), Arc::new(move |v: Value| { let ch = s(&v["channel"]); let val = v["value"].clone(); me.post(move |e| e.notify(if ch.is_empty() { "side:update" } else { &ch }, val)) })));
+        let c = Arc::new(side_chat::SideChat::new(Arc::new(|cmd: &str| { let r = super::providers::resolve_command(cmd)?; Ok((r.file, r.args)) }), Arc::new(move |v: Value| { me.post(move |e| e.notify("side-chat", v)) })));
         self.side = Some(c.clone()); c
     }
     fn side_custom(&self) -> Option<side_chat::Custom> {
         let st = side_chat::SideChat::state_now(); let p = s(&st["provider"]); if p != "local" && !p.starts_with("local:") { return None }
-        let item = self.local.read(&s(&st["model"]))?;
+        let item = self.local.read(&super::engine_agent::local_model_of(&p, &s(&st["model"])))?;
         let codex = super::local_ai::LocalAi::via_codex(&item).then(|| { let k = self.local.api_key(&s(&item["model"])); (self.local.codex_args(&item), super::local_ai::PROVIDER_ENV.to_string(), if k.is_empty() { "none".into() } else { k }) });
         Some(side_chat::Custom { model: s(&item["model"]), config: self.local.env_config(&item, None), codex })
     }
@@ -124,6 +132,7 @@ impl Engine {
                 if let (Some(n), Some((k, v))) = (now, &self.outputs_seen) && n == *k { return Ok(v.clone()) }
                 let l = self.read_outputs(false); let v = Value::from(l[l.len().saturating_sub(300)..].to_vec()); self.outputs_seen = now.map(|n| (n, v.clone())); v
             }
+            "outputs:delete" => { self.delete_output(&s(&arg(a, 0)))?; let l = self.read_outputs(false); Value::from(l[l.len().saturating_sub(300)..].to_vec()) }
             "outputs:preview" => { let f = js::full(&s(&arg(a, 0))); if !inside(&self.outputs_dir().to_string_lossy(), &f) || !regex::Regex::new(r"(?i)\.(png|jpe?g|webp|gif)$").unwrap().is_match(&f) { return Ok(Value::Null) } self.host.image_url(&f, 96).map_or(Value::Null, Value::from) }
             "outputs:reveal" => { let f = if js::truthy(&arg(a, 0)) { js::full(&s(&arg(a, 0))) } else { String::new() }; if !f.is_empty() && inside(&self.outputs_dir().to_string_lossy(), &f) && Path::new(&f).exists() { self.host.reveal(&f); return Ok(true.into()) } let d = self.outputs_dir(); let _ = fs::create_dir_all(&d); self.host.open_path(&d.to_string_lossy()); false.into() }
             // ── Music scene ──
@@ -194,6 +203,7 @@ mod tests {
         assert_eq!(ask(&mut e, "outputs:list", json!([])).0, json!([])); fs::write(&f, "{\"id\":\"a\"}\n").unwrap();
         for _ in 0..2 { assert_eq!(ask(&mut e, "outputs:list", json!([])).0, json!([{ "id": "a" }])); }
         writeln!(fs::OpenOptions::new().append(true).open(&f).unwrap(), "{{\"id\":\"b\"}}").unwrap(); assert_eq!(ask(&mut e, "outputs:list", json!([])).0, json!([{ "id": "a" }, { "id": "b" }]));
+        fs::write(&f, "{\"file\":\"/gone/a.png\"}\n{\"file\":\"/gone/b.png\"}\n").unwrap(); assert!(e.delete_output("/etc/passwd").is_err(), "only what the agents made"); assert_eq!(ask(&mut e, "outputs:delete", json!(["/gone/a.png"])).0, json!([{ "file": "/gone/b.png" }]));
         fs::remove_file(&f).unwrap(); assert_eq!(ask(&mut e, "outputs:list", json!([])).0, json!([])); let _ = fs::remove_dir_all(d);
     }
 }

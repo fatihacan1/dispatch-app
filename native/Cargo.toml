@@ -1,6 +1,6 @@
 [package]
 name = "dispatch-native"
-version = "0.2.67"
+version = "0.2.68"
 edition = "2024"
 publish = false
 
@@ -34,6 +34,7 @@ sha2 = "0.10"
 rust-embed = "8"
 jiff = "0.2"
 cpal = "0.18"
+symphonia = { version = "0.6", default-features = false, features = ["aac", "adpcm", "aiff", "alac", "caf", "flac", "id3v1", "id3v2", "isomp4", "mkv", "mp1", "mp2", "mp3", "ogg", "opt-simd", "pcm", "vorbis", "wav"] }
 base64 = "0.22"
 tree-sitter = "0.27"
 tree-sitter-c = "0.24"

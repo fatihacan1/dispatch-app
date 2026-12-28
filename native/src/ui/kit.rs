@@ -80,9 +80,13 @@ pub fn section_tabs(id: &'static str, names: &[&'static str], at: usize, pick: i
 }
 
 /// A text field in the look every page shares.
-pub fn input_box(e: &Entity<gpui_kit::component::input::InputState>, cx: &App) -> Div { let th = t(cx); div().flex_1().min_w_0().px(px(4.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line_strong).text_size(px(13.)).child(gpui_kit::component::input::Input::new(e).appearance(false).bordered(false)) }
+/// The ground of everything one can fill in: a soft fill without a line round it, a little lighter while one writes in it.
+pub fn well(cx: &App) -> Div { div().rounded(px(12.)).bg(well_bg(cx)) }
+pub fn well_bg(cx: &App) -> Hsla { t(cx).text.opacity(0.065) }
+fn lit(d: Div, at: &FocusHandle, cx: &App) -> Div { let on = t(cx).text.opacity(0.115); d.track_focus(at).in_focus(move |s| s.bg(on)) }
+pub fn input_box(e: &Entity<gpui_kit::component::input::InputState>, cx: &App) -> Div { lit(well(cx), &e.focus_handle(cx), cx).flex_1().min_w_0().px(px(4.)).text_size(px(13.)).child(gpui_kit::component::input::Input::new(e).appearance(false).bordered(false)) }
 /// The same for several lines.
-pub fn area_box(e: &Entity<gpui_kit::component::input::TextareaState>, cx: &App) -> Div { let th = t(cx); div().flex_1().min_w_0().px(px(4.)).py(px(2.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line_strong).text_size(px(13.)).child(gpui_kit::component::input::Textarea::new(e).appearance(false).bordered(false)) }
+pub fn area_box(e: &Entity<gpui_kit::component::input::TextareaState>, cx: &App) -> Div { lit(well(cx), &e.focus_handle(cx), cx).flex_1().min_w_0().px(px(4.)).py(px(2.)).text_size(px(13.)).child(gpui_kit::component::input::Textarea::new(e).appearance(false).bordered(false)) }
 /// A field with its name above it and a quiet word about it.
 pub fn labeled(name: impl Into<SharedString>, hint: &str, child: impl IntoElement, cx: &App) -> Div {
     let th = t(cx); col().min_w_0().gap(px(6.)).child(div().flex().flex_wrap().gap(px(6.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(tr(name)).when(!hint.is_empty(), |d| d.child(div().text_color(th.text_3).font_weight(FontWeight::NORMAL).child(tr(hint.to_string()))))).child(child)

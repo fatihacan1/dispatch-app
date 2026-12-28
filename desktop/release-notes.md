@@ -1,4 +1,11 @@
-0.2.67
-- Agents find the code index right away, also after Dispatch or the computer crashed.
-- A search shows a short list of uses whole, so agents no longer search a second time for the rest.
-- Words beside the arrows of a flow drawing no longer lie on each other.
+0.2.68
+- A sound in the chat shows its real wave and plays right there. Drag over the wave to go to a place.
+- ElevenLabs has its own card: the words fill with ink as the voice reads them. Higgsfield and ElevenLabs show what they are making while they work.
+- A video plays as a preview in the chat first, with its light around it. The button or Alt+Enter makes it as large as the window.
+- A new viewer for pictures and videos, with controls of its own.
+- Share, Agents and Servers are calmer: fewer lines and boxes. Share shows the pack you are putting together.
+- Ask has a new look, a model filter that finds any part of a name, and settings for effort.
+- The time of a message always stands under its words, with the reader beside it.
+- Usage limits of OpenCode are shown in the top bar.
+- Right click on an output to show it in its folder or delete it.
+- Visit site moved into this window.

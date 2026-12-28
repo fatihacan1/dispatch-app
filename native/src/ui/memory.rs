@@ -150,7 +150,7 @@ impl Render for Memory {
 
 /// The scroll at the bottom right: one suggestion at a time, Save or Not now. Folded to the brain until the pointer comes.
 #[derive(Clone, Copy, PartialEq)] enum Phase { In, Saved, Out }
-pub struct Bubble { place: std::path::PathBuf, store: Entity<Store>, items: Vec<Value>, shown: Option<Value>, phase: Phase, open: bool, over: bool, approved: bool, exact: bool, to: Option<String>, error: String, ready: bool, turn: usize, nudge: usize, _subs: Vec<Subscription> }
+pub struct Bubble { place: std::path::PathBuf, store: Entity<Store>, items: Vec<Value>, shown: Option<Value>, phase: Phase, open: bool, over: bool, approved: bool, exact: bool, to: Option<String>, error: String, ready: bool, turn: usize, nudge: usize, /* over the message box of "Ask" when that stands in this corner */ pub high: bool, _subs: Vec<Subscription> }
 impl Bubble {
     pub fn waits(&self) -> bool { self.shown.is_some() }
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -160,7 +160,7 @@ impl Bubble {
             else if s.ready && s.place != st.read(cx).project { s.place = st.read(cx).project.clone(); s.items.clear(); s.shown = None; s.phase = Phase::In; s.open = false; s.approved = false; s.error.clear(); s.load(w, cx); cx.notify(); }
         }), cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, _) = e && (c == "memory-changed" || c == "memory-candidates") { s.load(w, cx); })];
         cx.spawn(async move |this, cx| loop { cx.background_executor().timer(Duration::from_millis(2700)).await; if this.update(cx, |s: &mut Self, cx| if s.open || s.shown.is_none() { s.nudge = 0; } else { s.nudge += 1; cx.notify(); }).is_err() { break } }).detach();
-        Self { place: Default::default(), store, items: vec![], shown: None, phase: Phase::In, open: false, over: false, approved: false, exact: false, to: None, error: String::new(), ready: false, turn: 0, nudge: 0, _subs: subs }
+        Self { place: Default::default(), store, items: vec![], shown: None, phase: Phase::In, open: false, over: false, approved: false, exact: false, to: None, error: String::new(), ready: false, turn: 0, nudge: 0, high: false, _subs: subs }
     }
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) { let place = self.place.clone(); ask(&self.store, "memory:candidates", json!([]), window, cx, move |s: &mut Self, r, _, _| if let Ok(Value::Array(l)) = r && s.place == place { s.items = l; if s.phase == Phase::In { s.settle(); } }); }
     /// Shows the oldest one that waits; keeps the one on screen while it is still there.
@@ -183,7 +183,7 @@ impl Render for Bubble {
             // It comes in rolling from the right, then fidgets now and then while it waits.
             let turn = self.nudge; let scroll = div().relative().size(px(56.)); let scroll = if turn == 0 { scroll.with_animation("mb-tuck", Animation::new(Duration::from_millis(520)).with_easing(motion::bezier([0.16, 1., 0.3, 1.])), |e, v| e.left(px(70. * (1. - v))).opacity(v).child(motion::turned_scroll(30. * (1. - v), 56.))).into_any_element() } else { scroll.with_animation(("mb-nudge", turn), Animation::new(Duration::from_millis(918)), |e, v| { let (x, y, d) = motion::nudge(v * 918.); e.left(px(x)).top(px(y)).child(motion::turned_scroll(d, 56.)) }).into_any_element() };
             let badge = row().absolute().right(px(-2.)).bottom(px(0.)).min_w(px(24.)).h(px(24.)).px(px(5.)).justify_center().rounded_full().border_2().border_color(th.bg).bg(th.danger).text_color(white()).text_size(px(11.)).line_height(px(11.)).font_weight(FontWeight::BOLD).child(n.to_string());
-            return deferred(row().id("mb-pill").control("Show memory suggestion").absolute().right(px(12.)).bottom(px(84.)).size(px(60.)).justify_center().cursor_pointer().child(scroll).child(badge).on_hover(cx.listener(|s, h: &bool, w, cx| if *h { s.hover(true, w, cx) })).on_click(cx.listener(|s, _, w, cx| s.hover(true, w, cx)))).with_priority(2).into_any_element()
+            return deferred(row().id("mb-pill").control("Show memory suggestion").absolute().right(px(12.)).bottom(px(if self.high { 156. } else { 84. })).size(px(60.)).justify_center().cursor_pointer().child(scroll).child(badge).on_hover(cx.listener(|s, h: &bool, w, cx| if *h { s.hover(true, w, cx) })).on_click(cx.listener(|s, _, w, cx| s.hover(true, w, cx)))).with_priority(1).into_any_element()
         }
         let at = self.items.iter().position(|x| x["id"] == c["id"]).unwrap_or(0) + 1; let off = self.phase != Phase::In; let exact = self.exact; let note = if g(&c, "note").is_empty() { "The boss wants to change memory.".into() } else { g(&c, "note") };
         let seal = (self.approved && off).then(|| row().absolute().left(px(22.)).bottom(px(13.)).justify_center().rounded(px(9.)).bg(th.danger).text_color(white()).text_size(px(20.)).font_weight(FontWeight::BOLD).child(if forget { "消" } else { "記" }).with_spring("mb-seal", SpringAnimation::new(SpringConfig::new(520., 20., 1.)).to(1f32).from(1.9f32), |e, v| e.size(px(38. * v)).opacity((2.2 - v).clamp(0., 1.))));

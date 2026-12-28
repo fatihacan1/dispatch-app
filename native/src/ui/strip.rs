@@ -1,7 +1,7 @@
 //! Any number of pictures in one row, and the big view one of them opens in. They overlap like pages once they no longer
 //! fit; the one under the pointer opens up and grows, its neighbours make room.
 use crate::pic::img;
-use super::{kit::*, parts::{Load, picture}};
+use super::{kit::*, parts::{Drawn, Load, Pic, picture}};
 use crate::{motion, theme::t};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::{path::PathBuf, time::Instant};
@@ -51,30 +51,60 @@ impl Render for Strip {
     }
 }
 
-/// One picture over the whole window; arrows go to the next.
-pub struct Look { items: Vec<(String, PathBuf)>, at: usize, sizes: Vec<Option<(u32, u32)>>, turn: u64, focus: FocusHandle }
+/// The ground round a picture or a video before its colour is known.
+pub const GROUND: [u8; 3] = [16, 16, 17];
+/// A dark ground in the picture's own colour. The page of the video player does the same sum.
+pub fn tone(c: [f32; 3]) -> [u8; 3] { let k = (110. / c[0].max(c[1]).max(c[2]).max(1.)).min(1.); std::array::from_fn(|i| (GROUND[i] as f32 * 0.72 + c[i] * k * 0.28).round() as u8) }
+pub fn ground(c: [u8; 3]) -> Hsla { rgb((c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).into() }
+/// The colour of a picture on the whole: its bytes are blue, green, red, alpha.
+fn mean(p: &Pic) -> Option<[u8; 3]> { let Drawn::Still(i) = &p.image else { return None }; let b = i.as_bytes(0)?; let n = (b.len() / 4).max(1) as f32; let mut c = [0f32; 3]; for x in b.chunks_exact(4) { for k in 0..3 { c[k] += x[2 - k] as f32 / n; } } Some(tone(c)) }
+/// The line over a picture or a video: its name, and what can be done with the file.
+pub fn head(name: String, count: Option<String>, path: &std::path::Path, close: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> Div {
+    let th = t(cx); let (there, outside) = (path.to_path_buf(), path.to_path_buf());
+    row().flex_none().w_full().h(px(56.)).pl(px(20.)).pr(px(12.)).gap(px(4.)).text_size(px(13.)).child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name)).when_some(count, |d, c| d.child(div().flex_none().pl(px(8.)).text_color(th.text_2).child(c))).child(div().flex_1())
+        .child(round("look-show", "folder-down", "Show in folder", cx).on_click(move |_, _, cx| { cx.stop_propagation(); cx.reveal_path(&there); })).child(round("look-outside", "external", "Open with default app", cx).on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_with_system(&outside); })).child(round("look-close", "x", "Close preview", cx).on_click(move |_, w, cx| { cx.stop_propagation(); close(w, cx); }))
+}
+
+/// One picture over the whole window, on a ground of its own colour; the others wait in a row under it.
+pub struct Look { items: Vec<(String, PathBuf)>, at: usize, sizes: Vec<Option<(u32, u32)>>, small: Vec<(Load, Option<[u8; 3]>)>, /* the ground it comes from */ from: [u8; 3], turn: u64, focus: FocusHandle, row: ScrollHandle }
 pub struct Shut;
 impl EventEmitter<Shut> for Look {}
 impl Look {
-    pub fn new(items: Vec<(String, PathBuf)>, at: usize, window: &mut Window, cx: &mut Context<Self>) -> Self { let focus = cx.focus_handle(); focus.focus(window, cx); Self { sizes: items.iter().map(|(_, p)| image::image_dimensions(p).ok()).collect(), items, at, turn: 0, focus } }
-    fn step(&mut self, by: isize, cx: &mut Context<Self>) { let n = self.items.len() as isize; if n > 1 { self.at = (self.at as isize + by).rem_euclid(n) as usize; self.turn += 1; cx.notify(); } }
-    fn arrow(&self, id: &'static str, label: &'static str, by: isize, top: f32, cx: &mut Context<Self>) -> Stateful<Div> { let th = t(cx); let over = th.selected; row().id(id).absolute().top(px(top)).size(px(40.)).justify_center().rounded_full().bg(th.raised).border_1().border_color(th.line_strong).cursor_pointer().hover(move |s| s.bg(over)).tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx)).child(icon(if by < 0 { "chevron-left" } else { "chevron-right" }, 18., th.text)).on_click(cx.listener(move |s, _, _, cx| { s.step(by, cx); cx.stop_propagation(); })) }
+    pub fn new(items: Vec<(String, PathBuf)>, at: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle(); focus.focus(window, cx);
+        for (i, (_, p)) in items.iter().enumerate() {
+            let p = p.clone(); let job = cx.background_spawn(async move { let r = picture(&p, 72., 48., true).ok(); let c = r.as_ref().and_then(mean); (r, c) });
+            cx.spawn(async move |this, cx| { let (r, c) = job.await; let _ = this.update(cx, |s: &mut Self, cx| { if i == s.at { s.turn += 1; } s.small[i] = (r.map_or(Load::Missing, Load::Ready), c); cx.notify(); }); }).detach();
+        }
+        Self { sizes: items.iter().map(|(_, p)| image::image_dimensions(p).ok()).collect(), small: items.iter().map(|_| (Load::Wait, None)).collect(), items, at, from: GROUND, turn: 0, focus, row: ScrollHandle::new() }
+    }
+    fn go(&mut self, to: usize, cx: &mut Context<Self>) { if to == self.at { return } self.from = self.small[self.at].1.unwrap_or(GROUND); self.at = to; self.turn += 1; self.row.scroll_to_item(to); cx.notify(); }
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) { let n = self.items.len() as isize; if n > 1 { self.go((self.at as isize + by).rem_euclid(n) as usize, cx); } }
 }
 impl Render for Look {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = t(cx); let v = window.viewport_size(); let (bw, bh) = (f32::from(v.width) - 144., f32::from(v.height) - 96.); let (name, path) = self.items[self.at].clone(); let there = path.clone(); let n = self.items.len(); let (w, h) = self.sizes[self.at].map_or((bw, bh), |(w, h)| (w as f32, h as f32)); let k = (bw / w).min(bh / h).min(1.); let (w, h) = (w * k, h * k);
-        let mid = f32::from(v.height) / 2. - 20.; let (prev, next) = (self.arrow("look-prev", "Previous image", -1, mid, cx).left(px(16.)), self.arrow("look-next", "Next image", 1, mid, cx).right(px(16.)));
+        let th = t(cx); let v = window.viewport_size(); let n = self.items.len(); let many = n > 1; let foot = if many { 80. } else { 24. };
+        let (bw, bh) = ((f32::from(v.width) - if many { 136. } else { 48. }).max(80.), (f32::from(v.height) - 56. - foot).max(80.)); let (name, path) = self.items[self.at].clone();
+        let (w, h) = self.sizes[self.at].map_or((bw, bh), |(w, h)| (w as f32, h as f32)); let k = (bw / w).min(bh / h).min(1.); let (w, h) = (w * k, h * k);
+        let me = cx.entity().downgrade(); let bar = head(name, many.then(|| format!("{} / {n}", self.at + 1)), &path, move |_, cx| { let _ = me.update(cx, |_, cx| cx.emit(Shut)); }, cx);
         let pic = div().id("look-pic").child(img(path).w(px(w)).h(px(h)).rounded(px(th.shape.md)).object_fit(ObjectFit::Contain)).on_click(|_, _, cx| cx.stop_propagation());
-        let bar = row().absolute().top_0().left_0().right_0().h(px(56.)).pl(px(20.)).pr(px(16.)).gap(px(12.)).text_size(px(13.)).child(div().min_w_0().truncate().child(name)).when(n > 1, |d| d.child(div().text_color(th.text_3).child(format!("{} / {n}", self.at + 1)))).child(div().flex_1()).child(round("look-show", "folder-down", "Show in folder", cx).on_click(move |_, _, cx| { cx.stop_propagation(); cx.reveal_path(&there); })).child(round("look-close", "x", "Close preview", cx).on_click(cx.listener(|_, _, _, cx| cx.emit(Shut))));
-        let back = div().id("look").occlude().track_focus(&self.focus).size_full().flex().items_center().justify_center().pt(px(40.)).bg(th.bg.opacity(0.94)).on_click(cx.listener(|_, _, _, cx| cx.emit(Shut)))
+        let arrow = |id: &'static str, sign: &'static str, label: &'static str, by: isize, cx: &mut Context<Self>| round(id, sign, label, cx).size(px(44.)).on_click(cx.listener(move |s, _, _, cx| { cx.stop_propagation(); s.step(by, cx); }));
+        let stage = row().flex_1().min_h_0().w_full().px(px(12.)).justify_center().when(many, |d| d.child(arrow("look-prev", "chevron-left", "Previous image", -1, cx))).child(row().flex_1().min_w_0().h_full().justify_center().child(motion::rise(div().child(pic), ("look-in", self.at), 8., 0, cx))).when(many, |d| d.child(arrow("look-next", "chevron-right", "Next image", 1, cx)));
+        let line = many.then(|| div().id("look-row").flex_none().w_full().h(px(foot)).overflow_x_scroll().track_scroll(&self.row).child(row().mx_auto().w(px(n as f32 * 80. + 32.)).h_full().px(px(16.)).gap(px(8.)).children(self.items.iter().enumerate().map(|(i, (name, _))| {
+            let on = i == self.at; let shown = match &self.small[i].0 { Load::Ready(p) => Some(p.image.source()), _ => None };
+            div().id(("look-at", i)).control(format!("Show {name}")).flex_none().w(px(72.)).h(px(48.)).rounded(px(th.shape.sm)).overflow_hidden().border_2().border_color(if on { th.text } else { transparent_black() }).cursor_pointer().opacity(if on { 1. } else { 0.5 }).when(!on, |d| d.hover(|s| s.opacity(0.85))).when_some(shown, |d, p| d.child(img(p).size_full().rounded(px(th.shape.sm - 2.)).object_fit(ObjectFit::Cover))).on_click(cx.listener(move |s, _, _, cx| { cx.stop_propagation(); s.go(i, cx); }))
+        }))));
+        let now = ground(self.small[self.at].1.unwrap_or(self.from));
+        let back = col().id("look").occlude().track_focus(&self.focus).size_full().relative().bg(ground(self.from)).on_click(cx.listener(|_, _, _, cx| cx.emit(Shut)))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| { match e.keystroke.key.as_str() { "escape" => cx.emit(Shut), "right" => s.step(1, cx), "left" => s.step(-1, cx), _ => return } cx.stop_propagation(); }))
-            .child(motion::rise(div().child(pic), ("look-in", self.turn), 12., 0, cx)).child(bar).when(n > 1, |d| d.child(prev).child(next));
+            .child(div().absolute().inset_0().child(motion::rise(div().size_full().bg(now), ("look-ground", self.turn), 0., 0, cx))).child(bar).child(stage).when_none(&line, |d| d.pb(px(foot))).children(line);
         div().absolute().inset_0().child(motion::rise(div().size_full().child(back), "look-back", 0., 0, cx))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[::core::prelude::v1::test] fn the_ground_stays_dark_under_any_picture() { for c in [[255., 255., 255.], [255., 0., 0.], [0., 0., 0.]] { assert!(tone(c).iter().all(|x| *x <= 43), "{c:?}"); } }
     #[::core::prelude::v1::test] fn cards_that_fit_lie_side_by_side_and_others_overlap_inside_the_row() {
         let g = goal(3, 100., 312., None); assert_eq!(g.iter().map(|p| p.x).collect::<Vec<_>>(), [0., 106., 212.]);
         let g = goal(10, 100., 400., Some(200.)); assert!(g.windows(2).all(|w| w[1].x > w[0].x) && g[9].x <= 300.5, "{:?}", g.iter().map(|p| p.x).collect::<Vec<_>>());

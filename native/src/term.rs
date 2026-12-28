@@ -171,7 +171,7 @@ impl Render for TerminalView {
         let th = t(cx); let small = self.small; let (size, line_h) = if small { (px(11.), px(16.)) } else { (px(13.), px(19.)) }; let me = cx.entity(); let focused = self.focus.is_focused(window);
         let mono = font(th.fonts.mono.clone()); let id = window.text_system().resolve_font(&mono); let cell_w = window.text_system().advance(id, size, 'm').map(|a| a.width).unwrap_or(px(7.8));
         let paint_me = me.clone(); let input_focus = self.focus.clone(); let th2 = th.clone();
-        div().id("terminal").track_focus(&self.focus).key_context("Terminal").size_full().when(!small, |d| d.bg(th.term_bg).map(|d| if self.pane { d.pt(px(6.)).pb(px(6.)).pl(px(10.)) } else { d.p(px(14.)) }).cursor_text()
+        div().id("terminal").track_focus(&self.focus).key_context("Terminal").size_full().when(!small, |d| d.map(|d| if self.pane { d.bg(th.term_bg).pt(px(6.)).pb(px(6.)).pl(px(10.)) } else { d.p(px(14.)) }).cursor_text()
             .on_key_down(cx.listener(Self::key)).on_mouse_down(MouseButton::Left, cx.listener(Self::down)).on_mouse_move(cx.listener(Self::moved)).on_mouse_up(MouseButton::Left, cx.listener(Self::up)).on_mouse_up_out(MouseButton::Left, cx.listener(Self::up))
             .on_mouse_down(MouseButton::Right, cx.listener(|s, _, w, cx| { w.focus(&s.focus, cx); if !s.copy(cx) { s.paste_clipboard(cx); } }))
             .on_scroll(cx.listener(Self::wheel)))

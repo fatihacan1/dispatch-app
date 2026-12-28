@@ -2,7 +2,7 @@
 //! Nothing here is loaded ahead of time. A 3D or pixel scene starts only when it is picked or clicked, and its whole page
 //! is thrown away when another scene is picked, the office is closed, another page is opened or the window is left alone.
 use super::{kit::*, overlay};
-use crate::{model::Store, motion::Soft as _, theme::t};
+use crate::{lang::tr, model::Store, motion::Soft as _, theme::t};
 use futures::{StreamExt as _, channel::mpsc::{UnboundedSender, unbounded}};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use gpui_webview::WebView;
@@ -14,8 +14,8 @@ use wry::http::{Request, Response};
 const SCENES: [(&str, &str); 4] = [("office", "Office"), ("studio", "Studio"), ("pixel", "Pixel"), ("music", "Music")];
 /// A scene that costs memory and work: it waits for a click.
 fn heavy(kind: &str) -> bool { kind != "music" }
-type Reply = Response<std::borrow::Cow<'static, [u8]>>;
-fn reply(code: u16, kind: &str, body: Vec<u8>) -> Reply { Response::builder().status(code).header("content-type", kind).body(body.into()).unwrap_or_default() }
+pub type Reply = Response<std::borrow::Cow<'static, [u8]>>;
+pub fn reply(code: u16, kind: &str, body: Vec<u8>) -> Reply { Response::builder().status(code).header("content-type", kind).body(body.into()).unwrap_or_default() }
 
 /// The picture of a page, for the moments something of ours lies over it.
 #[cfg(windows)]
@@ -86,7 +86,7 @@ pub async fn make(window: isize, builder: impl for<'a> FnOnce(wry::WebViewBuilde
     builder(wry::WebViewBuilder::new_with_web_context(&mut web)).build_as_child(&into).map_err(|e| anyhow::anyhow!("{e}"))
 }
 pub fn number(window: &Window) -> isize { use raw_window_handle::{HasWindowHandle, RawWindowHandle}; match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) { Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(), Ok(RawWindowHandle::AppKit(h)) => h.ns_view.as_ptr() as isize, _ => 0 } }
-async fn build(scheme: &'static str, start: String, serve: impl Fn(Request<Vec<u8>>) -> Reply + Send + Sync + 'static, heard: impl Fn(Value) + 'static, window: isize) -> anyhow::Result<wry::WebView> {
+pub async fn build(scheme: &'static str, start: String, serve: impl Fn(Request<Vec<u8>>) -> Reply + Send + Sync + 'static, heard: impl Fn(Value) + 'static, window: isize) -> anyhow::Result<wry::WebView> {
     make(window, move |b| dark(b).with_custom_protocol(scheme.into(), move |_, r| serve(r)).with_url(format!("{scheme}://localhost/{start}"))
         .with_background_color((16, 16, 17, 255)).with_focused(false).with_permission_handler(|_| wry::PermissionResponse::Deny)
         .with_ipc_handler(move |r| if let Ok(v) = serde_json::from_str(r.body()) { heard(v) }).with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)).await
@@ -197,7 +197,7 @@ impl Render for Office {
 }
 
 /// Part of a file for the player: at most four megabytes at a time, so a long video is never read whole.
-fn part(path: &Path, range: Option<&str>) -> Reply {
+pub fn part(path: &Path, range: Option<&str>) -> Reply {
     let Ok(mut f) = std::fs::File::open(path) else { return reply(404, "text/plain", vec![]) }; let size = f.metadata().map(|m| m.len()).unwrap_or(0);
     let Some((from, to)) = span(range, size) else { return Response::builder().status(416).header("content-range", format!("bytes */{size}")).body(vec![].into()).unwrap_or_default() };
     let mut body = vec![0; (to - from + 1) as usize]; if f.seek(std::io::SeekFrom::Start(from)).and_then(|_| f.read_exact(&mut body)).is_err() { return reply(500, "text/plain", vec![]) }
@@ -210,29 +210,32 @@ fn span(range: Option<&str>, size: u64) -> Option<(u64, u64)> {
 }
 
 pub struct Shut;
-/// A sound or a video, played here.
-pub struct Player { title: String, path: PathBuf, video: bool, view: Option<Entity<WebView>>, error: String, shape: Option<(Bounds<Pixels>, f32)>, focus: FocusHandle }
+/// A sound in a small window, with our own controls (player.html). Videos: film.rs.
+pub struct Player { title: String, path: PathBuf, view: Option<Entity<WebView>>, error: String, shape: Option<(Bounds<Pixels>, f32)>, focus: FocusHandle }
 impl EventEmitter<Shut> for Player {}
 impl Player {
-    pub fn new(title: String, path: PathBuf, video: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(title: String, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (send, mut inbox) = unbounded::<Value>(); cx.spawn(async move |this, cx| while let Some(v) = inbox.next().await { if this.update(cx, |s: &mut Self, cx| if v["close"] == json!(true) { cx.emit(Shut) } else if v["error"] == json!(true) { s.view = None; s.error = "This file cannot be played here.".into(); cx.notify(); }).is_err() { break } }).detach();
-        let (me, file) = (cx.entity().downgrade(), path.clone()); let tag = if video { "video" } else { "audio" };
-        let page = format!("<!doctype html><meta charset=utf-8><style>:root{{color-scheme:dark}}html,body{{margin:0;height:100%;overflow:hidden;background:#101011}}video,audio{{width:100%;height:100%;display:block;outline:0}}</style><{tag} id=m controls autoplay src=/file></{tag}><script>const p=x=>window.ipc.postMessage(JSON.stringify(x));m.onerror=()=>p({{error:true}});addEventListener('keydown',e=>{{if(e.key==='Escape')p({{close:true}})}})</script>").into_bytes();
+        let c = Rgba::from(t(cx).surface); let n = |x: f32| (x * 255.).round() as u8; let page = super::film::page("audio", "", &title, format!("rgb({},{},{})", n(c.r), n(c.g), n(c.b))); let (me, file) = (cx.entity().downgrade(), path.clone());
         let at = number(window); cx.spawn_in(window, async move |_, cx| {
             let made = build("dispatch-play", String::new(), move |r| if r.uri().path() == "/file" { part(&file, r.headers().get("range").and_then(|v| v.to_str().ok())) } else { reply(200, "text/html; charset=utf-8", page.clone()) }, move |v| { let _ = send.unbounded_send(v); }, at).await;
             let _ = me.update_in(cx, |s, window, cx| { match made { Ok(v) => { let v = WebView::new(v, window, cx); s.view = Some(cx.new(|_| v)); } Err(e) => s.error = e.to_string() } cx.notify(); });
         }).detach();
-        let focus = cx.focus_handle(); focus.focus(window, cx); Self { title, path, video, view: None, error: String::new(), shape: None, focus }
+        let focus = cx.focus_handle(); focus.focus(window, cx); Self { title, path, view: None, error: String::new(), shape: None, focus }
+    }
+    /// The keys work before the page was clicked, too.
+    fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let k = e.keystroke.key.as_str(); if k == "escape" { cx.emit(Shut); } else if ["space", "left", "right", "up", "down", "m"].contains(&k) { if let Some(v) = &self.view { let _ = v.read(cx).raw().evaluate_script(&format!("key({})", json!(k))); } } else { return } cx.stop_propagation();
     }
 }
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = t(cx); let size = window.viewport_size(); let (me, scale, radius) = (cx.entity().downgrade(), window.scale_factor(), th.shape.md); let wide = if self.video { (f32::from(size.width) - 120.).min((f32::from(size.height) * 0.88 - 170.) * 16. / 9.).clamp(360., 1180.) } else { 520. };
+        let th = t(cx); let (me, scale, radius) = (cx.entity().downgrade(), window.scale_factor(), th.shape.md);
         let meter = canvas(move |b, window, cx| { let me = me.clone(); window.defer(cx, move |_, cx| { let _ = me.update(cx, |s: &mut Self, cx| { if s.shape == Some((b, scale)) { return } if let Some(v) = &s.view { s.shape = Some((b, scale)); round_off(v.read(cx).raw(), b, scale, radius, false, f32::MAX); } }); }); }, |_, _, _, _| {}).absolute().inset_0();
-        let body = div().relative().w_full().h(px(if self.video { (wide - 40.) * 9. / 16. } else { 56. })).children(self.view.clone().map(seat)).child(meter).when(!self.error.is_empty(), |d| d.flex().items_center().justify_center().text_size(px(13.)).text_color(th.text_2).child(tr(&self.error)));
-        let (path, there) = (self.path.clone(), self.path.clone()); let foot = row().gap(px(8.)).child(div().flex_1()).child(button("play-show", "Show in folder", false, false, cx).bg(th.raised).on_click(move |_, _, cx| cx.reveal_path(&there))).child(button("play-outside", "Open with default app", false, false, cx).bg(th.raised).on_click(cx.listener(move |_, _, _, cx| { cx.open_with_system(&path); cx.emit(Shut); })));
+        let body = div().relative().w_full().h(px(56.)).children(self.view.clone().map(seat)).child(meter).when(!self.error.is_empty(), |d| d.flex().items_center().justify_center().text_size(px(13.)).text_color(th.text_2).child(tr(&self.error)));
         let me = cx.entity().downgrade(); let shut: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| { let _ = me.update(cx, |_, cx| cx.emit(Shut)); });
-        div().track_focus(&self.focus).child(overlay::modal("player", self.title.clone(), wide, body.into_any_element(), foot.into_any_element(), shut, window, cx))
+        let (path, there) = (self.path.clone(), self.path.clone()); let foot = row().gap(px(8.)).child(div().flex_1()).child(button("play-show", "Show in folder", false, false, cx).bg(th.raised).on_click(move |_, _, cx| cx.reveal_path(&there))).child(button("play-outside", "Open with default app", false, false, cx).bg(th.raised).on_click(cx.listener(move |_, _, _, cx| { cx.open_with_system(&path); cx.emit(Shut); })));
+        div().track_focus(&self.focus).on_key_down(cx.listener(Self::key)).child(overlay::modal("player", self.title.clone(), 520., body.into_any_element(), foot.into_any_element(), shut, window, cx))
     }
 }
 

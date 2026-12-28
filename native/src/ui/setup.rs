@@ -2,7 +2,7 @@
 //! set in one go; a change that needs a restart asks first and closes it.
 use super::{Shell, glow, kit::*, overlay, picker::{access_name, effort_name, efforts_for, line_of, risky, small_window, strings}, windows};
 use crate::{lang::tr, model::Agent, motion::{self, Soft as _}, theme::t};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{component::input::{Input, InputState}, prelude::FluentBuilder as _, *};
 
 const WIDE: f32 = 440.;
 /// claude-opus-5-6 -> Opus 5.6, gpt-6.1-terra -> GPT 6.1 Terra. A name this does not know stays as it is.
@@ -46,7 +46,7 @@ impl Shell {
             .child(div().flex_none().max_w(px(180.)).truncate().font_weight(FontWeight::MEDIUM).text_color(th.text).child(name))
             .when_some(effort, |d, e| { let look = glow::effort(strength); d.child(dot()).child(glow::working(glow::word("setup-e-word", e.clone(), look, 1., Some(format!("{}-e", a.name))), "head", "setup-e-live", e, look, live, cx)) })
             .when_some(access, |d, x| { let look = glow::access(&a.permission); d.child(dot()).child(glow::working(glow::word("setup-a-word", x.clone(), look, 1., Some(format!("{}-a", a.name))), "head", "setup-a-live", x, look, live, cx)) }).child(chev)
-            .on_click(cx.listener(|s, _, _, cx| { s.setup = !s.setup; s.setup_low = false; s.card = None; s.card_over = false; cx.notify(); })).into_any_element()
+            .on_click(cx.listener(|s, _, w, cx| { s.setup = !s.setup; s.setup_low = false; s.find_model(w, cx); s.card = None; s.card_over = false; cx.notify(); })).into_any_element()
     }
     fn setup_row(&self, id: &'static str, label: &'static str, field: &'static str, items: Vec<(String, SharedString)>, now: &str, cx: &mut Context<Self>) -> Div {
         let th = t(cx);
@@ -59,6 +59,12 @@ impl Shell {
         let at = items.iter().position(|x| x.0 == now).unwrap_or(0); let (values, stops): (Vec<_>, Vec<_>) = items.into_iter().map(|(v, l)| (v, super::effort::Stop { name: tr(short(&l).to_string()), level: l })).unzip();
         let bar = super::effort::slider("setup-e", stops, at, cx.listener(move |s, i: &usize, _, cx| s.change(field, values[*i].clone(), cx)), cx); col().gap(px(9.)).child(div().pl(px(2.)).text_size(px(12.)).text_color(t(cx).text_3).child(tr("Effort"))).child(bar)
     }
+    /// The search over a long list of models, empty and ready to write in when the panel opens.
+    pub fn find_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.setup_find = None; if !self.setup || self.setup_low { return } let s = self.store.read(cx); let Some(a) = s.agents.iter().find(|a| a.name == s.selected) else { return };
+        if strings(&s.templates["models"][&a.provider]).len() < 9 { return }
+        let i = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search models"))); i.update(cx, |i, cx| i.focus(window, cx)); cx.observe(&i, |_, _, cx| cx.notify()).detach(); self.setup_find = Some(i);
+    }
     pub fn setup_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.setup { return None } let th = t(cx); let hover = th.hover; let hi = th.text; let store = self.store.read(cx); let a = store.agents.iter().find(|a| a.name == store.selected)?.clone(); let tpl = store.templates.clone(); let p = a.provider.clone();
         let mut models = strings(&tpl["models"][&p]); if !models.contains(&a.model) { models.push(a.model.clone()); }
@@ -67,11 +73,12 @@ impl Shell {
         let mut seen: Vec<String> = vec![]; let flat = levels.is_empty(); let rows: Vec<(String, String, bool)> = models.into_iter().filter_map(|m| match if flat { family(&m, &all) } else { None } {
             Some((base, l)) => { if seen.contains(&base) { return None } seen.push(base.clone()); let on = kin.as_ref().is_some_and(|k| k.0 == base); let want = if on { a.model.clone() } else { ["", "medium"].iter().find_map(|x| { let x = if x.is_empty() { level(&a.model) } else { x }; l.iter().find(|y| y.0 == x) }).unwrap_or(&l[0]).1.clone() }; Some((base, want, on)) }
             None => { let on = m == a.model; Some((m.clone(), m, on)) } }).collect();
+        let q = self.setup_find.as_ref().map(|i| i.read(cx).value().trim().to_string()).unwrap_or_default(); let rows: Vec<_> = rows.into_iter().filter(|r| super::picker::fits(&r.0, &q) || super::picker::fits(&r.1, &q)).collect(); let none = rows.is_empty();
         let rows = rows.into_iter().enumerate().map(|(i, (m, v, on))| { let nice = model_name(&m); let same = nice == m; let small = small_window(&tpl, &p, &m, ("setup-ctx", i));
             row().id(("setup-m", i)).control(m.clone()).w_full().min_h(px(34.)).flex_none().px(px(12.)).gap(px(8.)).rounded(px(11.)).cursor_pointer().text_size(px(13.)).text_color(if on { th.text } else { th.text_2 }).when(on, |d| d.bg(th.selected).font_weight(FontWeight::MEDIUM)).when(!on, |d| d.soft(hover).hover(move |s| s.text_color(hi)))
                 .child(div().flex_none().child(nice)).children(small).child(div().flex_1().min_w_0().text_align(TextAlign::Right).when(!same, |d| d.child(mono(m.clone(), 11., cx).text_color(th.text_3).truncate()))).child(row().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., th.text))))
                 .on_click(cx.listener(move |s, _, _, cx| s.change("model", v.clone(), cx))) }).collect::<Vec<_>>();
-        let own = (!p.starts_with("local")).then(|| { let now = a.model.clone(); row().id("setup-own").control("Custom…").w_full().h(px(34.)).flex_none().px(px(12.)).rounded(px(11.)).cursor_pointer().text_size(px(13.)).text_color(th.text_3).soft(hover).hover(move |s| s.text_color(hi)).child(tr("Custom…")).on_click(cx.listener(move |s, _, w, cx| { s.setup = false; s.open_sheet(windows::Kind::Model(None), now.clone(), w, cx) })) });
+        let own = (!p.starts_with("local")).then(|| { let now = a.model.clone(); row().id("setup-own").control("Custom…").w_full().h(px(34.)).flex_none().px(px(12.)).rounded(px(11.)).cursor_pointer().text_size(px(13.)).text_color(th.text_3).soft(hover).hover(move |s| s.text_color(hi)).child(tr("Custom…")).on_click(cx.listener(move |s, _, w, cx| { s.setup = false; s.open_sheet(windows::Kind::Model, now.clone(), w, cx) })) });
         // Under the button over the chat, or over the message box when its line carries the instruments. The dial of the effort opens the effort alone.
         let low = self.setup_low && (!levels.is_empty() || kin.is_some()); let b = placed(if low { "dial-effort" } else { "agent-model" }); let view = window.viewport_size(); let up = b.top() > view.height / 2.; let high = (f32::from(if up { b.top() } else { view.height - b.bottom() }) - 24.).max(160.);
         let mut foot = col().flex_none().px(px(14.)).pt(px(12.)).pb(px(14.)).gap(px(12.)).when(!low, |d| d.border_t_1().border_color(th.line)); let any = !levels.is_empty() || kin.is_some() || !access.is_empty();
@@ -80,7 +87,8 @@ impl Shell {
         let mut broad = WIDE; // all access modes stand in one line, in every language
         if !access.is_empty() && !low { let items: Vec<(String, SharedString)> = access_of(&p, access, &a.permission).into_iter().map(|x| { let n = tr(access_name(&p, &x)); (x, n) }).collect(); broad = (line_of(items.iter().map(|x| x.1.clone()), window, cx) + 28.).clamp(WIDE, (f32::from(view.width) - 16.).clamp(WIDE, 680.)); foot = foot.child(self.setup_row("setup-a", "Access", "permission", items, &a.permission, cx)); }
         let card = col().id("setup").w(px(broad)).max_h(px(high.min(560.))).rounded(px(18.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().overflow_hidden().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(!low, |d| d.child(div().id("setup-models").flex_initial().min_h_0().overflow_y_scroll().child(col().p(px(6.)).gap(px(1.)).children(rows).children(own)))).when(any, |d| d.child(foot));
+            .when_some(self.setup_find.as_ref().filter(|_| !low), |d, i| d.child(row().h(px(40.)).flex_none().px(px(16.)).gap(px(8.)).border_b_1().border_color(th.line).child(icon("search", 14., th.text_3)).child(div().flex_1().text_size(px(13.)).child(Input::new(i).appearance(false).bordered(false)))))
+            .when(!low, |d| d.child(div().id("setup-models").flex_initial().min_h_0().overflow_y_scroll().child(col().p(px(6.)).gap(px(1.)).when(none, |d| d.child(div().px(px(12.)).py(px(9.)).text_size(px(12.5)).text_color(th.text_3).child(tr("No model matches.")))).children(rows).children(own)))).when(any, |d| d.child(foot));
         Some(overlay::scrim("setup-scrim", 0.).on_mouse_down(MouseButton::Left, cx.listener(|s, _, _, cx| { s.setup = false; cx.notify(); }))
             .child(anchored().position(if !up { point(b.left(), b.bottom() + px(6.)) } else if low { point(b.left(), b.top() - px(8.)) } else { point(b.center().x - px(broad / 2.), b.top() - px(8.)) }).anchor(if up { Anchor::BottomLeft } else { Anchor::TopLeft }).snap_to_window_with_margin(px(8.)).child(motion::rise(card, "setup-in", if up { 8. } else { -8. }, 0, cx))).into_any_element())
     }

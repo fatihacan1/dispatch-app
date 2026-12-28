@@ -1,5 +1,5 @@
 //! Small windows about the team: trust a folder, write a model's name, switch or change the boss, keep the team as a template.
-use super::{home::{bosses, scope_name}, kit::*, overlay::{Ask, modal, select}, pages::provider_name, picker::strings};
+use super::{home::{bosses, scope_name}, kit::*, overlay::{Ask, modal, select}, pages::provider_name, picker::{Changed, Choice, Picker, strings}};
 use crate::{model::Store, motion::Soft as _, theme::t};
 use gpui_kit::{component::input::{InputEvent, InputState}, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
@@ -10,9 +10,9 @@ fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 fn note(x: impl Into<SharedString>, cx: &App) -> Div { div().text_size(px(13.)).line_height(relative(1.5)).text_color(t(cx).text_2).child(x.into()) }
 
 /// What a small window is for.
-pub enum Kind { Model(Option<Rc<dyn Fn(String, &mut App)>>), Team, Boss, Switch }
+pub enum Kind { Model, Team, Boss, Switch }
 pub enum Done { Closed, Model(String), Boss }
-pub struct Sheet { store: Entity<Store>, kind: Kind, name: Entity<InputState>, scope: String, source: String, file: String, provider: String, model: String, by_account: bool, accounts: Vec<Value>, account: String, busy: bool, writing: bool, _sub: Subscription }
+pub struct Sheet { store: Entity<Store>, kind: Kind, name: Entity<InputState>, scope: String, source: String, file: String, provider: String, model: String, by_account: bool, accounts: Vec<Value>, account: String, busy: bool, picker: Entity<Picker>, _subs: [Subscription; 2] }
 impl EventEmitter<Done> for Sheet {}
 impl EventEmitter<Ask> for Sheet {}
 impl Sheet {
@@ -25,16 +25,15 @@ impl Sheet {
             Kind::Switch => { by_account = matches!(provider.as_str(), "claude" | "codex"); let p = provider.clone(); if by_account { ask(&store.clone(), "accounts:list", json!([p]), window, cx, |s: &mut Self, r, _, _| if let Ok(v) = r { s.accounts = v["accounts"].as_array().or(v.as_array()).cloned().unwrap_or_default(); s.account = s.accounts.iter().find(|a| a["active"] == json!(true)).or(s.accounts.first()).map(|a| g(a, "id")).unwrap_or_default(); }); } model = CLIS.iter().find(|c| **c != provider).map(|c| c.to_string()).unwrap_or_default(); }
             _ => {}
         }
-        Self { store, kind, name, scope: "project".into(), source: "template".into(), file, provider, model, by_account, accounts: vec![], account: String::new(), busy: false, writing: false, _sub: sub }
+        let s2 = store.clone(); let picker = cx.new(|cx| Picker::new(s2, Choice::default(), window, cx).slim()); let picks = cx.subscribe(&picker, |s: &mut Self, p, _: &Changed, cx| { let c = p.read(cx).value.clone(); s.provider = c.provider; s.model = c.model; cx.notify(); });
+        Self { store, kind, name, scope: "project".into(), source: "template".into(), file, provider, model, by_account, accounts: vec![], account: String::new(), busy: false, picker, _subs: [sub, picks] }
     }
     fn word(&self, cx: &App) -> String { self.name.read(cx).value().trim().to_string() }
-    fn ready(&self, cx: &App) -> bool { !self.busy && match self.kind { Kind::Model(_) | Kind::Team => !self.word(cx).is_empty(), Kind::Boss if self.writing => !self.word(cx).is_empty(), Kind::Boss => self.source != "template" || (!self.file.is_empty() && !self.model.is_empty()), Kind::Switch => !(if self.by_account { &self.account } else { &self.model }).is_empty() } }
+    fn ready(&self, cx: &App) -> bool { !self.busy && match self.kind { Kind::Model | Kind::Team => !self.word(cx).is_empty(), Kind::Boss => self.source != "template" || (!self.file.is_empty() && !self.model.is_empty()), Kind::Switch => !(if self.by_account { &self.account } else { &self.model }).is_empty() } }
     fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready(cx) { return } let word = self.word(cx);
         let (channel, args) = match &self.kind {
-            Kind::Model(None) => { cx.emit(Done::Model(word)); return }
-            Kind::Model(Some(put)) => { let put = put.clone(); cx.emit(Done::Closed); cx.defer(move |cx| put(word, cx)); return }
-            Kind::Boss if self.writing => { self.model = word; self.writing = false; cx.notify(); return }
+            Kind::Model => { cx.emit(Done::Model(word)); return }
             Kind::Team => ("teams:save-current", json!([word, self.scope])),
             Kind::Boss if self.source != "template" => ("boss:change", json!([null, self.source])),
             Kind::Boss => { let mut b = bosses(&self.store.read(cx).templates).into_iter().find(|b| g(b, "file") == self.file).unwrap_or_else(|| json!({})); b["provider"] = json!(self.provider); b["model"] = json!(self.model); ("boss:change", json!([b])) }
@@ -60,11 +59,10 @@ impl Render for Sheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let st = self.store.read(cx); let team = st.agents.clone(); let tpl = st.templates.clone(); let me = cx.entity().downgrade(); let ready = self.ready(cx);
         let close: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| { let _ = me.update(cx, |s, cx| if !s.busy { cx.emit(Done::Closed) }); });
-        let (title, width, main) = match self.kind { Kind::Model(_) => ("Custom model", 420., "Save"), Kind::Team => ("Save as team template", 460., "Save team"), Kind::Boss if self.writing => ("Custom model", 460., "Save"), Kind::Boss => ("Change boss", 460., "Change boss"), Kind::Switch => ("Switch boss", 480., if self.busy { "Switching…" } else { "Switch & restart" }) };
+        let (title, width, main) = match self.kind { Kind::Model => ("Custom model", 420., "Save"), Kind::Team => ("Save as team template", 460., "Save team"), Kind::Boss => ("Change boss", 460., "Change boss"), Kind::Switch => ("Switch boss", 480., if self.busy { "Switching…" } else { "Switch & restart" }) };
         let mut body = col().w_full().gap(px(14.)).pb(px(4.));
         match self.kind {
-            Kind::Model(_) => body = body.child(labeled("Model id", "", input_box(&self.name, cx), cx)),
-            Kind::Boss if self.writing => body = body.child(labeled("Model id", "", input_box(&self.name, cx), cx)),
+            Kind::Model => body = body.child(labeled("Model id", "", input_box(&self.name, cx), cx)),
             Kind::Team => {
                 let n = team.len().saturating_sub(1); let where_to = select("team-scope", "Team scope", self.scope.clone(), vec![("project".into(), "This workspace".into()), ("global".into(), "Every workspace".into())], None, |s: &mut Self, v, _, cx| { s.scope = v; cx.notify(); }, cx);
                 body = body.child(note(format!("The boss and its {n} {} are saved as a team you can start again with one click. Chats and tasks are not part of it.", if n == 1 { "agent" } else { "agents" }), cx)).child(labeled("Team name", "", input_box(&self.name, cx), cx)).child(labeled("Available in", "", where_to, cx));
@@ -75,11 +73,8 @@ impl Render for Sheet {
                 if self.source == "template" {
                     let all = bosses(&tpl); let files = all.iter().map(|b| (g(b, "file"), format!("{} · {}", g(b, "name"), scope_name(&g(b, "scope"))))).collect();
                     let file = select("boss-file", "Boss template", self.file.clone(), files, None, move |s: &mut Self, v, _, cx| { if let Some(b) = all.iter().find(|b| g(b, "file") == v) { s.provider = g(b, "provider"); s.model = Some(g(b, "model")).filter(|m| !m.is_empty()).unwrap_or_else(|| "default".into()); } s.file = v; cx.notify(); }, cx);
-                    let mut who: Vec<(String, String)> = CLIS.iter().map(|c| (c.to_string(), provider_name(c).to_string())).collect(); who.extend(tpl["localProviders"].as_array().into_iter().flatten().map(|p| (g(p, "id"), g(p, "name")))); let models = tpl["models"].clone();
-                    let who = select("boss-provider", "Provider", self.provider.clone(), who, None, move |s: &mut Self, v, _, cx| { s.model = super::picker::usual(&v, &strings(&models[&v])).unwrap_or_else(|| "default".into()); s.provider = v; cx.notify(); }, cx);
-                    let mut list = strings(&tpl["models"][&self.provider]); if !self.model.is_empty() && !list.contains(&self.model) { list.push(self.model.clone()); } let mut list: Vec<_> = list.into_iter().map(|m| (m.clone(), m)).collect(); list.push(("__custom".into(), "Custom…".into()));
-                    let model = select("boss-model", "Model", self.model.clone(), list, None, |s: &mut Self, v, w, cx| { if v == "__custom" { s.writing = true; let now = s.model.clone(); s.name.update(cx, |n, cx| { n.set_value(now, w, cx); n.focus(w, cx); }); } else { s.model = v; } cx.notify(); }, cx);
-                    body = body.child(labeled("Boss template", "", file, cx)).child(labeled("Provider", "", who, cx)).child(labeled("Model", "", model, cx));
+                    let (p, m) = (self.provider.clone(), self.model.clone()); self.picker.update(cx, |x, cx| x.follow(&p, &m, "", cx));
+                    body = body.child(labeled("Boss template", "", file, cx)).child(labeled("Model", "", self.picker.clone().into_any_element(), cx));
                 }
             }
             Kind::Switch => {
@@ -92,7 +87,7 @@ impl Render for Sheet {
                 body = body.child(col().id("switch-list").w_full().gap(px(4.)).max_h(px(320.)).overflow_y_scroll().children(lines));
             }
         }
-        let foot = row().justify_end().gap(px(8.)).child(button("sheet-cancel", "Cancel", false, self.busy, cx).on_click(cx.listener(|s, _, _, cx| if s.writing { s.writing = false; cx.notify(); } else if !s.busy { cx.emit(Done::Closed) }))).child(button("sheet-go", main, true, !ready, cx).when(ready, |b| b.on_click(cx.listener(|s, _, w, cx| s.go(w, cx)))));
+        let foot = row().justify_end().gap(px(8.)).child(button("sheet-cancel", "Cancel", false, self.busy, cx).on_click(cx.listener(|s, _, _, cx| if !s.busy { cx.emit(Done::Closed) }))).child(button("sheet-go", main, true, !ready, cx).when(ready, |b| b.on_click(cx.listener(|s, _, w, cx| s.go(w, cx)))));
         modal("sheet", title.into(), width, body.into_any_element(), foot.into_any_element(), close, window, cx)
     }
 }

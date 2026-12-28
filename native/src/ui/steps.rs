@@ -1,6 +1,6 @@
 //! What an agent does during a turn: thinking, words between the tool calls, and each call as a row ("Edited App.tsx +12 −3")
 //! that turns while it runs and opens to its diff or its output.
-use super::{chat::Chat, kit::*};
+use super::{chat::Chat, kit::*, makers};
 use crate::{model::Step, motion, theme::t};
 use gpui_kit::{component::text::TextView, prelude::FluentBuilder as _, *};
 use std::{cell::Cell, rc::Rc, time::{Duration, Instant}};
@@ -86,18 +86,19 @@ impl Chat {
         motion::slide(div().w_full().min_w_0().child(el), ("step", id), -10., 0, cx).into_any_element()
     }
     #[allow(clippy::too_many_arguments)]
-    fn line(&self, k: u64, glyph: &'static str, verb: String, target: String, count: Option<(u64, u64)>, st: State, can: bool, me: &Entity<Self>, cx: &App) -> AnyElement {
+    fn line(&self, k: u64, glyph: &str, verb: String, target: String, count: Option<(u64, u64)>, st: State, can: bool, me: &Entity<Self>, cx: &App) -> AnyElement {
         let th = t(cx); let open = self.is_open(k); let m = me.clone(); let hot = SharedString::from(format!("step-{k}")); let chev = self.chevron(k, open, -90., 0., th.text_3, cx);
         row().id(("step-line", k)).control(format!("{verb} {target}").trim().to_string()).group(hot.clone()).gap(px(7.)).h(px(22.)).w_full().min_w_0().text_size(px(13.)).text_color(th.text_3).when(can, |d| d.cursor_pointer().on_click(move |_, _, cx| m.update(cx, |s, cx| s.flip(k, cx))))
-            .child(icon(glyph, 13., if st == State::Failed { th.danger } else { th.text_3 })).child(div().flex_none().max_w(relative(0.8)).truncate().font_weight(FontWeight::MEDIUM).text_color(if st == State::Running { th.text } else { th.text_2 }).when(can, |d| d.group_hover(hot.clone(), |s| s.text_color(th.text))).child(verb))
+            .map(|d| if glyph.starts_with("connectors/") { d.child(crate::pic::img(SharedString::from(glyph.to_string())).size(px(15.)).flex_none()) } else { d.child(icon(glyph, 13., if st == State::Failed { th.danger } else { th.text_3 })) }).child(div().flex_none().max_w(relative(0.8)).truncate().font_weight(FontWeight::MEDIUM).text_color(if st == State::Running { th.text } else { th.text_2 }).when(can, |d| d.group_hover(hot.clone(), |s| s.text_color(th.text))).child(verb))
             .when(!target.is_empty(), |d| d.child(mono(target, 12., cx).min_w_0().truncate())).when_some(count, |d, (a, b)| d.child(mono(format!("+{a}"), 12., cx).flex_none().text_color(th.diff_add)).child(mono(format!("−{b}"), 12., cx).flex_none().text_color(th.diff_del)))
             .when(st == State::Running, |d| d.child(turning(k, th.text_2))).when(st == State::Failed, |d| d.child(div().flex_none().text_size(px(12.)).text_color(th.danger).child(crate::lang::literal("Failed"))))
             .when(can, |d| d.child(div().flex_1()).child(div().flex_none().when(!open, |d| d.opacity(0.).group_hover(hot, |s| s.opacity(1.))).child(chev))).into_any_element()
     }
     fn call(&self, k: u64, s: &Step, st: State, me: &Entity<Self>, cx: &App) -> AnyElement {
-        let (verb, target) = describe(s); let n = |x: &str| s.detail[x].as_u64().unwrap_or(0); let count = (n("added") + n("removed") > 0).then(|| (n("added"), n("removed"))); let can = opens(s);
+        let app = makers::app(s); if let Some((id, does)) = &app && let Some(kind) = makers::makes(id, does) { return makers::card(k, s, id, does, kind, st == State::Running, cx) }
+        let (verb, target) = match &app { Some((id, does)) => (makers::title(id).to_string(), does.clone()), None => describe(s) }; let mark = app.and_then(|(id, _)| makers::logo(&id)).unwrap_or_else(|| glyph(s).into()); let n = |x: &str| s.detail[x].as_u64().unwrap_or(0); let count = (n("added") + n("removed") > 0).then(|| (n("added"), n("removed"))); let can = opens(s);
         let inner = self.showing(k).then(|| motion::unfold(("call-fold", k), self.is_open(k), 0., self.height(k, 0.), detail(k, s, cx)));
-        col().w_full().min_w_0().child(self.line(k, glyph(s), verb, target, count, st, can, me, cx)).children(inner).into_any_element()
+        col().w_full().min_w_0().child(self.line(k, &mark, verb, target, count, st, can, me, cx)).children(inner).into_any_element()
     }
 }
 /// The diff of an edit, a command with its output, or what a tool was given and gave back.

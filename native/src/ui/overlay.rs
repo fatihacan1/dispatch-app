@@ -1,5 +1,5 @@
 //! What floats above the window: menus, questions, and the side chat.
-use super::{Shell, kit::*};
+use super::{Shell, kit::*, picker::{Changed, Choice, Picker}};
 use crate::{model::Store, motion::{self, Soft as _}, theme::t};
 use gpui_kit::{component::{input::{InputEvent, Textarea, TextareaState}, text::{TextView, TextViewState}}, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
@@ -33,8 +33,8 @@ pub enum Ask { Menu(Point<Pixels>, Vec<Item>), Drop(Bounds<Pixels>, Vec<Item>), 
 
 /// A drop-down field. Its list opens right under it, as wide as the field.
 pub fn select<T: EventEmitter<Ask>>(id: impl Into<ElementId>, label: impl Into<SharedString>, now: String, options: Vec<(String, String)>, width: Option<f32>, put: impl Fn(&mut T, String, &mut Window, &mut Context<T>) + 'static, cx: &mut Context<T>) -> AnyElement {
-    let th = t(cx); let line = th.text_3; let name = options.iter().find(|o| o.0 == now).map(|o| o.1.clone()).unwrap_or_else(|| now.clone()); let me = cx.entity().downgrade(); let put = Rc::new(put); let id: ElementId = id.into(); let key: SharedString = format!("{}-{id}", cx.entity_id()).into(); let key2 = key.clone();
-    row().relative().id(id).control(label).map(|d| match width { Some(w) => d.w(px(w)).flex_none(), None => d.w_full() }).h(px(34.)).px(px(12.)).gap(px(8.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line_strong).cursor_pointer().hover(move |s| s.border_color(line)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
+    let th = t(cx); let name = options.iter().find(|o| o.0 == now).map(|o| o.1.clone()).unwrap_or_else(|| now.clone()); let me = cx.entity().downgrade(); let put = Rc::new(put); let id: ElementId = id.into(); let key: SharedString = format!("{}-{id}", cx.entity_id()).into(); let key2 = key.clone();
+    row().relative().id(id).control(label).map(|d| match width { Some(w) => d.w(px(w)).flex_none(), None => d.w_full() }).h(px(34.)).px(px(12.)).gap(px(8.)).rounded(px(12.)).bg(well_bg(cx)).cursor_pointer().soft(th.hover).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
         .child(place(key2)).child(div().flex_1().min_w_0().truncate().child(tr(name))).child(icon("chevron-down", 12., th.text_3))
         .on_click(cx.listener(move |_, _, _, cx| {
             let items = options.iter().map(|(v, n)| { let (me, put, v2) = (me.clone(), put.clone(), v.clone()); Item::new(n.clone(), move |_, w, cx| { let _ = me.update(cx, |s, cx| put(s, v2.clone(), w, cx)); }).on(*v == now) }).collect();
@@ -96,23 +96,31 @@ pub fn confirm(c: &Confirm, cx: &mut Context<Shell>) -> impl IntoElement + use<>
 }
 
 /// "Ask": a quick question beside the team, answered by a model that changes nothing.
-pub struct Aside { store: Entity<Store>, input: Entity<TextareaState>, texts: HashMap<String, (String, Entity<TextViewState>)>, scroll: ScrollHandle, _subs: Vec<Subscription> }
-pub enum AsideEvent { Close, Pick(Point<Pixels>) }
+pub struct Aside { store: Entity<Store>, input: Entity<TextareaState>, texts: HashMap<String, (String, Entity<TextViewState>)>, scroll: ScrollHandle, picker: Entity<Picker>, copied: String, picking: bool, /* when it began to think, and when that ended */ think: Option<std::time::Instant>, rest: Option<std::time::Instant>, /* no room beside the page: it lies over it */ pub floats: bool, _subs: Vec<Subscription> }
+pub enum AsideEvent { Close }
 impl EventEmitter<AsideEvent> for Aside {}
 impl Aside {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         store.update(cx, |s, cx| s.load_side(cx));
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder(crate::lang::literal("Ask a quick question…")));
+        let s2 = store.clone(); let picker = cx.new(|cx| Picker::new(s2, Choice::default(), window, cx).chip());
         let subs = vec![
+            // The list of models is shut: writing goes on.
+            cx.observe_in(&picker, window, |s: &mut Self, p, w, cx| { let open = p.read(cx).is_open(); if std::mem::replace(&mut s.picking, open) && !open { s.focus(w, cx); } }),
+            cx.subscribe(&picker, |s: &mut Self, p, _: &Changed, cx| { let c = p.read(cx).value.clone(); s.store.update(cx, |s, cx| s.call("side:choose", json!([{ "provider": c.provider, "model": c.model, "effort": c.effort }]), cx, |s, v, _| s.side = v)) }),
             cx.observe(&store, |s: &mut Self, _, cx| { s.sync(cx); cx.notify(); }),
             cx.subscribe_in(&input, window, |s: &mut Self, _, e: &InputEvent, w, cx| match e { InputEvent::PressEnter { shift: false, .. } => s.ask(w, cx), InputEvent::Change => cx.notify(), _ => {} }),
         ];
-        let mut s = Self { store, input, texts: HashMap::new(), scroll: ScrollHandle::new(), _subs: subs };
+        let mut s = Self { store, input, texts: HashMap::new(), scroll: ScrollHandle::new(), picker, copied: String::new(), picking: false, think: None, rest: None, floats: false, _subs: subs };
         s.sync(cx); s
     }
     pub fn focus(&self, w: &mut Window, cx: &mut App) { self.input.update(cx, |i, cx| i.focus(w, cx)); }
     /// Answers grow in place: only the new letters are added, so the text does not jump.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        let side = &self.store.read(cx).side; if side.is_object() { let w = |k: &str| side[k].as_str().unwrap_or("").to_string(); let (p, m, e) = (w("provider"), w("model"), w("effort")); self.picker.update(cx, |x, cx| x.follow(&p, &m, &e, cx)); }
+        let busy = self.store.read(cx).side["messages"].as_array().into_iter().flatten().any(|m| m["pending"] == json!(true));
+        if busy && (self.think.is_none() || self.rest.is_some()) { self.think = Some(std::time::Instant::now()); self.rest = None; }
+        if !busy && self.think.is_some() && self.rest.is_none() { self.rest = Some(std::time::Instant::now()); cx.spawn(async move |this, cx| { cx.background_executor().timer(std::time::Duration::from_millis(650)).await; let _ = this.update(cx, |s, cx| if s.rest.is_some() { s.think = None; s.rest = None; cx.notify(); }); }).detach(); }
         let list: Vec<(String, String)> = self.store.read(cx).side["messages"].as_array().into_iter().flatten().filter(|m| m["role"] == json!("ai")).map(|m| (m["id"].as_str().unwrap_or("").into(), m["text"].as_str().unwrap_or("").into())).collect();
         for (id, text) in list {
             if let Some((old, view)) = self.texts.get_mut(&id) {
@@ -128,41 +136,43 @@ impl Aside {
         self.input.update(cx, |i, cx| i.set_value("", window, cx));
         self.store.update(cx, |s, cx| s.call("side:ask", json!([q]), cx, |s, _, cx| s.load_side(cx))); self.scroll.scroll_to_bottom();
     }
-    fn message(&self, i: usize, m: &Value, cx: &App) -> AnyElement {
-        let th = t(cx); let id = m["id"].as_str().unwrap_or(""); let text = m["text"].as_str().unwrap_or("").to_string(); let pending = m["pending"] == json!(true);
+    /// The question stands in a bubble as in the chat; the answer is plain text over the whole width, with a copy button when it is done.
+    fn message(&self, i: usize, m: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let th = t(cx); let id = m["id"].as_str().unwrap_or("").to_string(); let text = m["text"].as_str().unwrap_or("").to_string(); let pending = m["pending"] == json!(true); let error = m["error"].as_str().filter(|e| !e.is_empty()).map(String::from);
         let body = if m["role"] == json!("you") {
-            row().justify_end().child(div().max_w(relative(0.86)).px(px(14.)).py(px(9.)).rounded_tl(px(16.)).rounded_tr(px(16.)).rounded_bl(px(16.)).rounded_br(px(4.)).bg(th.selected).text_size(px(13.)).line_height(relative(1.5)).child(text))
+            let (big, small) = (px(18.), px(6.)); row().justify_end().when(i > 0, |d| d.pt(px(16.))).child(div().max_w(relative(0.88)).px(px(14.)).py(px(9.)).rounded_tl(big).rounded_tr(small).rounded_bl(big).rounded_br(big).bg(th.bg).line_height(relative(1.5)).child(text))
         } else {
-            div().text_size(px(13.)).line_height(relative(1.6)).when(text.is_empty() && pending, |d| d.child(motion::wave("aside-wave", th.text_2)))
-                .when_some(self.texts.get(id).filter(|_| !text.is_empty()), |d, v| d.child(TextView::new(&v.1).selectable(true).stream_fade(pending)))
-                .when_some(m["error"].as_str().filter(|e| !e.is_empty()), |d, e| d.child(div().text_color(th.danger).child(e.to_string())))
+            let done = !pending && !text.is_empty(); let copied = self.copied == id; let (id2, words) = (id.clone(), text.clone());
+            col().group("answer").items_start().gap(px(4.)).line_height(relative(1.55))
+                .when_some(self.texts.get(&id).filter(|_| !text.is_empty()), |d, v| d.child(div().w_full().min_w_0().child(TextView::new(&v.1).selectable(true).stream_fade(pending))))
+                .when_some(error, |d, e| d.child(div().text_color(th.danger).child(e)))
+                .when(done, |d| d.child(row().id(("aside-copy", i)).control("Copy answer").ml(px(-7.)).size(px(26.)).justify_center().rounded(px(th.shape.sm)).cursor_pointer().soft(th.hover).opacity(if copied { 1. } else { 0. }).group_hover("answer", |s| s.opacity(1.)).child(icon(if copied { "check" } else { "copy" }, 13., if copied { th.working } else { th.text_3 }))
+                    .on_click(cx.listener(move |s, _, _, cx| { cx.write_to_clipboard(ClipboardItem::new_string(words.clone())); s.copied = id2.clone(); cx.notify(); let id = id2.clone(); cx.spawn(async move |this, cx| { cx.background_executor().timer(std::time::Duration::from_millis(1400)).await; let _ = this.update(cx, |s, cx| if s.copied == id { s.copied.clear(); cx.notify(); }); }).detach(); }))))
         };
         motion::rise(body, ("aside", i), 8., 0, cx).into_any_element()
     }
 }
 impl Render for Aside {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = t(cx); let side = self.store.read(cx).side.clone(); let msgs = side["messages"].as_array().cloned().unwrap_or_default();
-        let busy = msgs.iter().any(|m| m["pending"] == json!(true)); let has = !self.input.read(cx).value().trim().is_empty(); let hover = th.selected;
-        let list: AnyElement = if msgs.is_empty() {
-            col().flex_1().justify_center().px(px(22.)).gap(px(6.)).child(display("Ask anything.", 26., cx))
-                .child(div().max_w(px(240.)).text_size(px(12.)).line_height(relative(1.5)).text_color(th.text_3).child(crate::lang::literal("A command you forgot, what an error means, a word for a commit message. The answer stays here."))).into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let th = t(cx); let side = self.store.read(cx).side.clone(); let msgs = side["messages"].as_array().cloned().unwrap_or_default(); let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        let busy = msgs.iter().any(|m| m["pending"] == json!(true)); let has = !self.input.read(cx).value().trim().is_empty(); let blank = msgs.is_empty();
+        let list: AnyElement = if blank {
+            // One quiet line right over the message box, no more.
+            col().flex_1().min_h_0().justify_end().px(px(20.)).pb(px(14.)).child(div().text_size(px(13.)).text_color(th.text_3).child(tr("It only reads, it changes nothing."))).into_any_element()
         } else {
-            div().id("aside-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(col().px(px(18.)).py(px(12.)).gap(px(14.)).children(msgs.iter().enumerate().map(|(i, m)| self.message(i, m, cx)).collect::<Vec<_>>())).into_any_element()
+            div().id("aside-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(col().px(px(18.)).pt(px(6.)).pb(px(14.)).gap(px(12.)).children(msgs.iter().enumerate().map(|(i, m)| self.message(i, m, cx)).collect::<Vec<_>>())).into_any_element()
         };
-        let provider_id = side["provider"].as_str().unwrap_or("claude").to_string(); let model = side["model"].as_str().filter(|m| !m.is_empty()).unwrap_or("Default model").to_string();
-        let send = row().id("aside-send").control(if busy { "Stop answer" } else { "Send question" }).size(px(32.)).flex_none().justify_center().rounded_full().bg(th.text).cursor_pointer().opacity(if has || busy { 1. } else { 0.3 }).child(icon(if busy { "stop" } else { "arrow-up" }, if busy { 14. } else { 15. }, th.bg))
+        let send = row().id("aside-send").control(if busy { "Stop answer" } else { "Send question" }).size(px(36.)).flex_none().justify_center().rounded_full().cursor_pointer().when(has || busy, |d| d.bg(th.primary)).when(!has && !busy, |d| d.soft(th.hover)).child(if busy { icon("stop", 14., th.on_primary) } else { icon("send", 16., if has { th.on_primary } else { th.text_2 }) })
             .on_click(cx.listener(move |s, _, w, cx| if busy { s.store.update(cx, |s, cx| s.act("side:stop", json!([]), cx)) } else { s.ask(w, cx) }));
-        let head = row().items_start().pl(px(18.)).pr(px(12.)).pt(px(20.)).pb(px(12.)).gap(px(4.))
-            .child(col().flex_1().min_w_0().gap(px(3.)).child(display("Ask aside", 21., cx)).child(div().text_size(px(11.)).line_height(relative(1.45)).text_color(th.text_3).child(crate::lang::literal("Starts with no project context. Reads files only when a question needs it; changes nothing."))))
-            .child(round("aside-new", "plus", "New conversation", cx).on_click(cx.listener(|s, _, _, cx| { s.texts.clear(); s.store.update(cx, |s, cx| s.call("side:reset", json!([]), cx, |s, v, _| s.side = v)); })))
+        let head = row().h(px(52.)).flex_none().pl(px(18.)).pr(px(10.)).gap(px(2.)).child(display("Ask", 17., cx).flex_1())
+            .when(!blank, |d| d.child(round("aside-new", "plus", "New conversation", cx).on_click(cx.listener(|s, _, w, cx| { s.texts.clear(); s.store.update(cx, |s, cx| s.call("side:reset", json!([]), cx, |s, v, _| s.side = v)); s.focus(w, cx); }))))
             .child(round("aside-close", "x", "Close side chat", cx).on_click(cx.listener(|_, _, _, cx| cx.emit(AsideEvent::Close))));
-        let model = row().id("aside-model").control("Side chat model").h(px(46.)).px(px(12.)).gap(px(11.)).rounded_full().bg(th.bg).border_1().border_color(th.line_strong).cursor_pointer().soft(hover).child(provider(&provider_id, 22.))
-            .child(col().flex_1().child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(super::pages::provider_name(&provider_id))).child(mono(model, 11., cx).text_color(th.text_2))).child(icon("chevron-down", 13., th.text_2))
-            .on_click(cx.listener(|_, e: &ClickEvent, _, cx| cx.emit(AsideEvent::Pick(e.position()))));
-        col().size_full().rounded(px(th.shape.lg)).bg(th.raised).border_1().border_color(th.line_strong).shadow_lg().overflow_hidden().occlude()
-            .child(head).child(div().px(px(14.)).pb(px(10.)).child(model)).child(div().h(px(1.)).flex_none().bg(th.line)).child(list)
-            .child(row().items_end().mx(px(12.)).mb(px(12.)).pl(px(14.)).pr(px(8.)).py(px(8.)).gap(px(8.)).rounded(px(18.)).bg(th.bg).border_1().border_color(th.line_strong)
-                .child(div().flex_1().min_w_0().pb(px(3.)).text_size(px(13.)).child(Textarea::new(&self.input).appearance(false).bordered(false))).child(send))
+        // Darker than the panels of the project, with a little of the link blue: that sets it apart.
+        let (ground, field): (Hsla, Hsla) = (motion::mix(motion::mix(th.bg, th.surface, 0.45).into(), th.link, 0.03).into(), motion::mix(th.surface, th.link, 0.045).into()); let embers = self.think.map(|at| div().absolute().left(px(10.)).right(px(10.)).bottom_0().h(px(64.)).child(motion::embers(at, self.rest, th.text)));
+        col().size_full().rounded(px(th.shape.lg)).bg(ground).when(self.floats, |d| d.border_1().border_color(th.line_strong).shadow_lg()).overflow_hidden().occlude()
+            .child(head).child(col().relative().flex_1().min_h_0().children(embers).child(list))
+            .child(col().flex_none().mx(px(10.)).mb(px(10.)).pt(px(10.)).pb(px(8.)).pl(px(14.)).pr(px(8.)).gap(px(6.)).rounded(px(th.shape.lg)).bg(field).border_1().border_color(if focused { th.line_strong } else { field })
+                .child(div().ml(px(-10.)).child(Textarea::new(&self.input).appearance(false).bordered(false)))
+                .child(row().ml(px(-6.)).gap(px(8.)).child(div().flex_1().min_w_0().flex().child(self.picker.clone())).child(send)))
     }
 }

@@ -8,8 +8,10 @@ use std::{collections::HashMap, io::{BufRead as _, Read as _, Write as _}, path:
 
 #[path="copilot_usage.rs"]
 mod copilot_usage;
-pub const AUTO: [&str; 3] = ["claude", "codex", "copilot"];
-pub const SUPPORTED: [&str; 4] = ["claude", "codex", "antigravity", "copilot"];
+#[path="opencode_usage.rs"]
+mod opencode_usage;
+pub const AUTO: [&str; 4] = ["claude", "codex", "copilot", "opencode"];
+pub const SUPPORTED: [&str; 5] = ["claude", "codex", "antigravity", "copilot", "opencode"];
 /// How long a reading counts before it is asked for again on its own. Claude's endpoint turns away whoever asks every minute.
 fn ttl(provider: &str) -> Duration { Duration::from_secs(if provider == "claude" { 180 } else { 60 }) }
 /// How long the provider asked us to stay away after "too many requests"; pressing Refresh does not get around it.
@@ -165,9 +167,9 @@ impl Usage {
         }
     }
     fn load(&self, provider: &str, o: &Opts, prev: Option<Value>) -> Value {
-        let r = match provider { "claude" => self.fetch_claude(o), "codex" => self.fetch_codex(o), "copilot" => copilot_usage::fetch(o), _ => self.fetch_antigravity(o) };
+        let r = match provider { "claude" => self.fetch_claude(o), "codex" => self.fetch_codex(o), "copilot" => copilot_usage::fetch(o), "opencode" => opencode_usage::fetch(), _ => self.fetch_antigravity(o) };
         let mut v = Map::new(); v.insert("provider".into(), provider.into()); v.insert("windows".into(), json!([])); v.extend(r.as_object().cloned().unwrap_or_default()); v.insert("updatedAt".into(), js::iso(js::now()).into()); let v = Value::from(v);
-        if truthy(&v["error"]) && prev.as_ref().is_some_and(|p| p["windows"].as_array().is_some_and(|w| !w.is_empty())) && v["errorCode"] != "not-installed" && v["errorCode"] != "unsupported" {
+        if truthy(&v["error"]) && prev.as_ref().is_some_and(|p| p["windows"].as_array().is_some_and(|w| !w.is_empty())) && v["errorCode"] != "not-installed" && v["errorCode"] != "unsupported" && v["errorCode"] != "clear" {
             let p = prev.unwrap(); let mut m = p.as_object().cloned().unwrap_or_default(); m.remove("retryAfter"); if truthy(&v["retryAfter"]) { m.insert("retryAfter".into(), v["retryAfter"].clone()); }
             if v["errorCode"] == "rate-limited" && p["stale"] != true && p["updatedAt"].as_str().and_then(js::from_iso).is_some_and(|at| js::now() - at < GOOD_FOR) { return m.into() }
             m.insert("stale".into(), true.into()); m.insert("error".into(), v["error"].clone()); m.insert("staleSince".into(), if truthy(&p["staleSince"]) { p["staleSince"].clone() } else { p["updatedAt"].clone() }); return m.into()

@@ -226,6 +226,43 @@ pub fn pixel_wave(id: &'static str, state: std::rc::Rc<std::cell::RefCell<Wave>>
         }
     }).size_full()) })
 }
+/// Bars that rise and fall like a voice that speaks, with short pauses.
+pub fn voice(id: u64, color: Hsla) -> AnyElement {
+    mover("chat", ("voice", id), false, move |b, _, _, _, window, _| {
+        let time = clock(); let scale = window.scale_factor(); let (bar, step) = ((2. * scale).round().max(1.), (5. * scale).round()); let (left, mid, high) = (f32::from(b.origin.x) * scale, f32::from(b.origin.y + b.size.height / 2.) * scale, f32::from(b.size.height) * scale * 0.72); let n = (f32::from(b.size.width) * scale / step) as usize;
+        for i in 0..n {
+            let x = i as f32 / n as f32; let at = i as f32 * 0.31 - time * 7.; let word = (0.5 + 0.5 * (at * 0.19).sin()).powf(0.7) * (0.55 + 0.45 * (at * 0.53 + 1.).sin()).max(0.); let h = ((at * 1.7).sin().abs() * 0.6 + (at * 2.9 + 2.).sin().abs() * 0.4) * word * (x * std::f32::consts::PI).sin().sqrt(); let h = (high * h).round().max(bar);
+            window.paint_quad(fill(Bounds::new(point(px((left + i as f32 * step).round() / scale), px((mid - h / 2.).round() / scale)), size(px(bar / scale), px(h / scale))), color.opacity(0.35 + 0.6 * (h / high).min(1.))));
+        }
+    })
+}
+/// Pixels that come up out of the dark like a picture that develops.
+pub fn develop(id: u64, color: Hsla) -> AnyElement {
+    mover("chat", ("develop", id), false, move |b, _, _, _, window, _| {
+        let time = clock(); let scale = window.scale_factor(); let (cell, step) = ((5. * scale).round(), (5. * scale).round() + scale.round().max(1.)); let (left, top) = ((f32::from(b.origin.x) * scale).floor(), (f32::from(b.origin.y) * scale).floor()); let (cols, rows) = ((f32::from(b.size.width) * scale / step).ceil() as usize, (f32::from(b.size.height) * scale / step).ceil() as usize);
+        for cy in 0..rows { for cx in 0..cols {
+            let (x, y) = (cx as f32 / 14., cy as f32 / 7.); let cloud = 0.5 + 0.22 * (x * 1.9 + time * 0.7).sin() + 0.2 * (y * 2.3 - time * 0.5 + x).sin() + 0.16 * ((x - y) * 3.1 + time * 1.1).sin(); let rise = cy as f32 / rows as f32;
+            let strength = cloud * (0.35 + 0.65 * rise); if strength < (DITHER[(cy % 4) * 4 + cx % 4] + 0.5) / 16. { continue }
+            window.paint_quad(fill(Bounds::new(point(px((left + cx as f32 * step) / scale), px((top + cy as f32 * step) / scale)), size(px(cell / scale), px(cell / scale))), color.opacity((strength * 0.9).clamp(0.08, 0.85))));
+        } }
+    })
+}
+/// Quiet pixels in one colour that rise over the message box of "Ask" while it thinks, and sink back when the answer is there.
+/// `ended` is when it was done, or nothing while it still works.
+pub fn embers(since: std::time::Instant, ended: Option<std::time::Instant>, color: Hsla) -> AnyElement {
+    mover("ask", "embers", false, move |b, _, _, _, window, _| {
+        let time = since.elapsed().as_secs_f32(); let up = (time / 0.6).min(1.); let shown = up * (2. - up) * ended.map_or(1., |e| (1. - e.elapsed().as_secs_f32() / 0.6).max(0.)); if shown <= 0. { return }
+        let scale = window.scale_factor(); let (cell, step) = ((3. * scale).round(), (3. * scale).round() + (2. * scale).round().max(1.)); let (left, foot) = ((f32::from(b.origin.x) * scale).ceil(), (f32::from(b.origin.y + b.size.height) * scale).floor());
+        let (cols, rows) = ((f32::from(b.size.width) * scale / step) as usize, (f32::from(b.size.height) * scale / step) as usize);
+        for cx in 0..cols {
+            let x = cx as f32 / cols as f32; let reach = (0.5 + 0.28 * (x * 7. - time * 1.5).sin() + 0.22 * (x * 17. + time * 2.1).sin()) * (x * std::f32::consts::PI).sin().sqrt() * shown;
+            for cy in 0..rows {
+                let strength = reach - cy as f32 / rows as f32; if strength <= 0. { break } if strength < (DITHER[(cy % 4) * 4 + cx % 4] + 0.5) / 16. * 0.8 { continue }
+                window.paint_quad(fill(Bounds::new(point(px((left + cx as f32 * step) / scale), px((foot - (cy + 1) as f32 * step) / scale)), size(px(cell / scale), px(cell / scale))), color.opacity((0.12 + strength * 0.75).min(0.8))));
+            }
+        }
+    })
+}
 /// Whether a small square fits inside the rounded box, so the light never sticks out of its corners.
 fn inside(x: f32, y: f32, s: f32, w: f32, h: f32, r: f32) -> bool {
     let ok = |x: f32, y: f32| { if x < 0. || y < 0. || x > w || y > h { return false } let (dx, dy) = ((r - x).max(x - (w - r)).max(0.), (r - y).max(y - (h - r)).max(0.)); dx * dx + dy * dy <= r * r };

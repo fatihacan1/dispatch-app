@@ -20,7 +20,7 @@ unsafe extern "system" fn watch(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: us
     let by = |v: u32| v * now() / 100;
     unsafe {
         if msg == WM_DPICHANGED { let d = by(wp.0 as u32 & 0xffff) as usize; return DefSubclassProc(w, msg, WPARAM(d | d << 16), lp) }
-        let r = DefSubclassProc(w, msg, wp, lp);
+        let r = DefSubclassProc(w, msg, wp, lp); crate::taskbar::after(w, msg, wp, lp);
         // The smallest window stays as small as at 100 %.
         if msg == WM_GETMINMAXINFO && now() != 100 { let d = GetDpiForWindow(w) as i32; let m = &mut *(lp.0 as *mut MINMAXINFO); m.ptMinTrackSize.x = 900 * d / 96; m.ptMinTrackSize.y = 600 * d / 96; } r
     }

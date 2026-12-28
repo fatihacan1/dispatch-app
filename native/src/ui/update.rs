@@ -41,7 +41,7 @@ impl Shell {
         let n = self.notes.clone()?; let th = t(cx); let u = &self.store.read(cx).update; let next = u["available"].as_str().unwrap_or("").to_string(); let has = !u["notes"].as_str().unwrap_or("").is_empty();
         let me = cx.entity().downgrade(); let shut = Rc::new(move |_: &mut Window, cx: &mut App| { let _ = me.update(cx, |s, cx| { s.notes = None; cx.notify(); }); }); let s2 = shut.clone();
         if self.mine {
-            let body = div().text_size(px(13.5)).line_height(relative(1.55)).child(TextView::new(&n).selectable(true)); let foot = row().justify_end().child(button("notes-no", "Close", true, false, cx).on_click(move |_, w, cx| s2(w, cx)));
+            let body = div().text_size(px(13.5)).line_height(relative(1.55)).child(TextView::new(&n).selectable(true)); let foot = row().justify_end().gap(px(8.)).child(button("notes-site", "Visit site", false, false, cx).on_click(|_, _, cx| cx.open_url(super::bars::SITE))).child(button("notes-no", "Close", true, false, cx).on_click(move |_, w, cx| s2(w, cx)));
             return Some(modal("update-notes", format!("What's new in {}", env!("CARGO_PKG_VERSION")), 520., body.into_any_element(), foot.into_any_element(), shut, window, cx))
         }
         let body = col().gap(px(14.)).when(has, |d| d.child(display("What changed", 15., cx).text_color(th.text_3)).child(div().text_size(px(13.5)).line_height(relative(1.55)).child(TextView::new(&n).selectable(true))))

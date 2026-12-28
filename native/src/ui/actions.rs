@@ -105,21 +105,27 @@ impl Shell {
             HomeEvent::Project(Some(p)) => self.tab("tabs:open", json!(p), cx), HomeEvent::Project(None) => self.open_project(cx),
         }
     }
+    /// A file an agent made, in the program Windows has for it. From another computer it comes over first.
+    pub fn open_output(&mut self, file: &str, cx: &mut Context<Self>) {
+        let f = std::path::PathBuf::from(file); if !crate::core::away() { return cx.open_with_system(&f) } let store = self.store.clone(); let job = cx.background_spawn(async move { crate::core::fetch("chat", &f) });
+        cx.spawn(async move |_, cx| { let r = job.await; let _ = cx.update(|cx| match r { Ok(p) => cx.open_with_system(&p), Err(e) => store.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }) }); }).detach();
+    }
+    pub fn output_menu(&mut self, at: Point<Pixels>, file: String, cx: &mut Context<Self>) { if file.is_empty() { return }
+        let name = file.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").to_string(); let here = !crate::core::away(); let (a, b, c, d, e) = (file.clone(), file.clone(), file.clone(), file.clone(), name.clone());
+        let mut l = vec![Item::new("Open", move |s, _, cx| s.open_output(&a, cx))];
+        if here { l.push(Item::new("Reveal in File Explorer", move |_, _, cx| cx.reveal_path(std::path::Path::new(&b)))); l.push(Item::new("Add to message", move |s, w, cx| { if s.page != "chat" { s.go("chat", w, cx); } s.mode = Mode::Chat; s.chat.update(cx, |x, cx| x.add_files(vec![std::path::PathBuf::from(&c)], w, cx)); cx.notify(); })); }
+        l.push(Item::new("Copy path", move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(d.clone()))).line(true)); l.push(Item::new("Copy name", move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(e.clone()))));
+        l.push(Item::new("Delete", move |s, _, cx| { let f = file.clone(); s.ask_first("Delete this item?", format!("{}\n\n{name}", crate::lang::tr("It moves to the Recycle Bin and leaves this list.")), "Delete", true, move |s, _, cx| { let f = f.clone(); s.store.update(cx, |s, cx| s.call("outputs:delete", json!([f]), cx, |s, v, _| s.outputs = v.as_array().cloned().unwrap_or_default())); }, cx); }).line(true).danger());
+        self.open_menu(at, l, cx);
+    }
     pub fn toggle_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.aside_open = !self.aside_open;
         if self.aside.is_none() {
             let store = self.store.clone(); let a = cx.new(|cx| overlay::Aside::new(store, window, cx));
-            cx.subscribe_in(&a, window, |s: &mut Self, _, e, w, cx| match e { overlay::AsideEvent::Close => s.toggle_aside(w, cx), overlay::AsideEvent::Pick(at) => s.aside_models(*at, cx) }).detach(); self.aside = Some(a);
+            cx.subscribe_in(&a, window, |s: &mut Self, _, e, w, cx| match e { overlay::AsideEvent::Close => s.toggle_aside(w, cx) }).detach(); self.aside = Some(a);
         }
         if self.aside_open { if let Some(a) = self.aside.clone() { a.update(cx, |a, cx| a.focus(window, cx)); } } else { self.focus_body(window, cx); }
         cx.notify();
-    }
-    fn aside_models(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let st = self.store.read(cx); let now = (st.side["provider"].as_str().unwrap_or("").to_string(), st.side["model"].as_str().unwrap_or("").to_string()); let mut items = vec![];
-        for p in ["claude", "codex", "antigravity"] { for m in st.templates["models"][p].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
-            let v = m.to_string(); items.push(Item::new(m, move |s, _, cx| { let v = v.clone(); s.store.update(cx, |s, cx| s.call("side:choose", json!([{ "provider": p, "model": v, "effort": "" }]), cx, |s, v, _| s.side = v)) }).provider(p).on(now == (p.to_string(), m.to_string())));
-        } }
-        self.open_menu(at, items, cx);
     }
     pub fn open_automations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.clone(); let a = cx.new(|cx| super::automations::Automations::new(store, window, cx)); cx.subscribe(&a, |s: &mut Self, _, _: &super::automations::Closed, cx| { s.auto = None; cx.notify(); }).detach(); cx.subscribe_in(&a, window, |s: &mut Self, _, e: &overlay::Ask, w, cx| s.from_page(e, w, cx)).detach(); self.auto = Some(a); cx.notify();
@@ -149,6 +155,7 @@ impl Shell {
     /// Keys that belong to the window, as in the old app.
     pub fn keys(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke; let m = super::kit::app_keys(k.modifiers);
+        if k.key == "enter" && m.alt && self.film.is_none() && self.page == "chat" && self.chat.update(cx, |c, cx| c.enlarge_film(window, cx)) { cx.stop_propagation(); return }
         if k.key == "escape" && self.player.is_some() && self.menu.is_none() { self.player = None; self.focus_body(window, cx); cx.stop_propagation(); cx.notify(); return }
         if k.key == "escape" && self.shelf.read(cx).open && self.menu.is_none() && self.confirm.is_none() { self.shelf.update(cx, |s, cx| s.show(false, window, cx)); cx.stop_propagation(); cx.notify(); return }
         if k.key == "escape" && self.setup && self.menu.is_none() && self.confirm.is_none() { self.setup = false; cx.stop_propagation(); cx.notify(); return }

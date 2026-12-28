@@ -1,0 +1,77 @@
+<!doctype html><meta charset=utf-8><style>
+:root{color-scheme:dark;font:500 12px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:GROUND;color:#fff;user-select:none;-webkit-user-select:none}
+#ground{position:fixed;inset:0}.audio #ground{display:none}
+#glow{position:fixed;transform-origin:0 0;border-radius:14px;pointer-events:none}
+#m{position:fixed;display:block;outline:0;border-radius:14px;transform-origin:0 0;cursor:pointer;background:#000}
+.audio #m,.audio #glow,.audio #head,.audio #size{display:none}
+#head{position:fixed;height:56px;display:none;align-items:center;gap:4px;padding:0 12px 0 20px;font-size:13px}.full #head{display:flex}#name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bar{position:fixed;display:flex;align-items:center;gap:10px;height:56px}.audio #bar{inset:0}
+.small #bar{gap:6px;height:76px;padding:30px 8px 0;border-radius:0 0 14px 14px;background:linear-gradient(transparent,rgba(0,0,0,.35) 45%,rgba(0,0,0,.8))}.small #speed,.small #vol{display:none}
+.small #bar{opacity:0;transition:opacity .18s}.small.awake #bar{opacity:1}.moving #bar{transition:none}
+button{all:unset;position:relative;flex:none;display:grid;place-items:center;height:36px;min-width:36px;border-radius:18px;cursor:pointer;color:rgba(255,255,255,.85);font-variant-numeric:tabular-nums;transition:color .12s,background .12s}
+button svg{transition:transform .16s cubic-bezier(.2,.8,.2,1)}button:hover{background:rgba(255,255,255,.12);color:#fff}button:active svg{transform:scale(.86)}button:focus-visible{outline:2px solid #fff}
+svg{width:18px;height:18px;fill:currentColor}#play svg{width:20px;height:20px}
+/* What a button does, in our own words box. */
+button[data-w]::after{content:attr(data-w);position:absolute;bottom:42px;left:50%;transform:translate(-50%,3px);padding:5px 9px;border-radius:8px;background:#000;color:#fff;font-size:12px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s,transform .12s}
+button[data-w]:hover::after{opacity:1;transform:translate(-50%,0);transition-delay:.35s}#head button::after{bottom:auto;top:42px}#play::after{left:0;transform:translate(0,3px)!important}#size::after,#close::after{left:auto;right:0;transform:none!important}.audio button::after,.moving button::after{display:none}
+.t{flex:none;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.8)}
+.line{position:relative;flex:1;height:32px;cursor:pointer;touch-action:none;outline:0}.line i{position:absolute;left:0;top:50%;height:4px;margin-top:-2px;border-radius:3px;transition:height .14s,margin .14s}
+.line:hover i,.line.on i{height:6px;margin-top:-3px}.line:focus-visible .all{outline:2px solid #fff;outline-offset:4px}
+.all{width:100%;background:rgba(255,255,255,.2)}.got{background:rgba(255,255,255,.2)}.at{background:#fff}
+.knob{position:absolute;top:50%;width:14px;height:14px;margin:-7px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.5);transform:scale(0);transition:transform .16s cubic-bezier(.2,.8,.2,1)}.line:hover .knob,.line.on .knob{transform:none}.line.on .knob{transform:scale(1.2)}
+.tip{position:absolute;bottom:30px;transform:translate(-50%,4px);padding:3px;border-radius:10px;background:#000;text-align:center;font-variant-numeric:tabular-nums;opacity:0;pointer-events:none;transition:opacity .12s,transform .12s}.tip video{display:block;width:128px;border-radius:7px;background:#111}.tip span{display:block;padding:3px 6px}.film .line:hover .tip,.film .line.on .tip{opacity:1;transform:translate(-50%,0)}
+#vol{flex:none;width:72px}
+</style><body class="KIND CLASS"><div id=ground></div><canvas id=glow width=32 height=18></canvas><KIND id=m autoplay src=/file></KIND>
+<div id=head><span id=name></span><button id=folder></button><button id=outside></button><button id=close></button></div>
+<div id=bar><button id=play></button><span class=t id=now>0:00</span><div class=line id=seek tabindex=0 role=slider><i class=all></i><i class=got></i><i class=at></i><b class=knob></b><div class=tip><span></span></div></div><span class=t id=end>0:00</span><button id=speed>1×</button><button id=mute></button><div class=line id=vol tabindex=0 role=slider><i class=all></i><i class=at></i><b class=knob></b></div><button id=size></button></div>
+<script>
+const $=x=>document.getElementById(x),B=document.body.classList,say=x=>window.ipc.postMessage(JSON.stringify(x)),film="KIND"=="video",home="CLASS"=="small",W=WORDS;if(film)B.add("film");$("name").textContent=TITLE;
+const svg=p=>`<svg viewBox="0 0 24 24">${p}</svg>`,wave=d=>`<path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,horn='<path d="M4 9v6h4l5 4.5v-15L8 9z"/>';
+const clock=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,"0");return h?`${h}:${String(m).padStart(2,"0")}:${x}`:`${m}:${x}`};
+const name=(b,w)=>{if(b.tagName=="BUTTON")b.dataset.w=w;b.setAttribute("aria-label",w)};
+function state(){$("play").innerHTML=svg(m.paused?'<path d="M8 5.6c0-.9 1-1.4 1.7-.9l9 6.4c.6.4.6 1.4 0 1.8l-9 6.4c-.7.5-1.7 0-1.7-.9z"/>':'<rect x="6" y="4.5" width="4.4" height="15" rx="1.4"/><rect x="13.6" y="4.5" width="4.4" height="15" rx="1.4"/>');name($("play"),m.paused?W[0]:W[1]);const off=m.muted||!m.volume;$("mute").innerHTML=svg(horn+(off?wave("M17 9.5l5 5M22 9.5l-5 5"):wave("M16.5 9a4.5 4.5 0 0 1 0 6")+(m.volume>.5?wave("M19 6.5a8 8 0 0 1 0 11"):"")));name($("mute"),off?W[3]:W[2]);put($("vol"),off?0:m.volume);wake()}
+function put(l,k){l.querySelector(".at").style.width=l.querySelector(".knob").style.left=k*100+"%";l.setAttribute("aria-valuenow",Math.round(k*100))}
+function time(){$("now").textContent=clock(m.currentTime);put($("seek"),m.duration?m.currentTime/m.duration:0);if(m.buffered.length&&m.duration)$("seek").querySelector(".got").style.width=m.buffered.end(m.buffered.length-1)/m.duration*100+"%"}
+// Over the line a small picture shows what is there. It is made when it is first wanted.
+let peek,next=null;function look(at){if(!film||!isFinite(m.duration))return;if(!peek){peek=document.createElement("video");peek.muted=true;peek.preload="auto";peek.src="/file";peek.onseeked=()=>{const n=next;next=null;if(n!==null&&Math.abs(n-peek.currentTime)>.04)peek.currentTime=n};$("seek").querySelector(".tip").prepend(peek)}if(peek.seeking)next=at;else peek.currentTime=at}
+function drag(l,to){const at=e=>{const r=l.getBoundingClientRect();return Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))};l.onpointerdown=e=>{l.setPointerCapture(e.pointerId);l.classList.add("on");to(at(e))};l.onpointermove=e=>{const k=at(e),t=l.querySelector(".tip");if(t){const w=l.getBoundingClientRect().width;t.style.left=Math.min(w-30,Math.max(30,k*w))+"px";t.lastChild.textContent=clock(k*m.duration);look(k*m.duration)}if(l.classList.contains("on"))to(at(e))};l.onpointerup=l.onpointercancel=()=>l.classList.remove("on")}
+drag($("seek"),k=>{if(isFinite(m.duration)){m.currentTime=k*m.duration;time()}});drag($("vol"),k=>{m.volume=k;m.muted=false});
+name($("seek"),W[4]);name($("vol"),W[5]);name($("speed"),W[6]);name($("folder"),W[9]);name($("outside"),W[10]);name($("close"),home?W[8]:W[11]);
+$("folder").innerHTML=svg(wave("M3.5 18V6.5h6l2 2.5h9v9z"));$("outside").innerHTML=svg(wave("M10 5H5v14h14v-5M14 4.5h5.5V10M19 5l-8 8"));$("close").innerHTML=svg(wave("M6.5 6.5l11 11M17.5 6.5l-11 11"));
+const flip=()=>m.paused?m.play():m.pause(),skip=s=>{m.currentTime=Math.min(m.duration||0,Math.max(0,m.currentTime+s));time()},size=()=>say(film?{size:true}:{close:true});
+function key(k){if(k=="escape"){if(!film||B.contains("full"))size()}else if(k=="space")flip();else if(k=="left")skip(-5);else if(k=="right")skip(5);else if(k=="m")m.muted=!m.muted;else if(k=="up")m.volume=Math.min(1,m.volume+.1);else if(k=="down")m.volume=Math.max(0,m.volume-.1);else return false;return true}
+addEventListener("keydown",e=>{if(e.key==" "&&e.target.tagName=="BUTTON")return;if(key({" ":"space",Escape:"escape",ArrowLeft:"left",ArrowRight:"right",ArrowUp:"up",ArrowDown:"down"}[e.key]||e.key))e.preventDefault()});
+$("play").onclick=m.onclick=flip;$("mute").onclick=()=>m.muted=!m.muted;$("speed").onclick=()=>{const l=[1,1.25,1.5,2,.5];m.playbackRate=l[(l.indexOf(m.playbackRate)+1)%l.length];$("speed").textContent=m.playbackRate+"×"};
+$("folder").onclick=()=>say({folder:true});$("outside").onclick=()=>say({outside:true});$("size").onclick=$("close").onclick=size;$("ground").onclick=()=>{if(B.contains("full"))size()};
+// In the chat the controls come with the pointer and go when it rests; the keyboard stays with the chat, and so does the wheel.
+let rest;function wake(){if(!B.contains("small"))return;B.add("awake");clearTimeout(rest);if(!m.paused)rest=setTimeout(()=>{if(!document.querySelector(".line.on"))B.remove("awake")},1800)}
+addEventListener("pointermove",wake);document.documentElement.onmouseleave=()=>{if(!m.paused)B.remove("awake")};
+addEventListener("pointerup",()=>{if(B.contains("small"))say({back:true})});addEventListener("wheel",e=>{if(B.contains("small"))say({wheel:e.deltaY});e.preventDefault()},{passive:false});
+
+// The page is as large as the window, and more: only a part of it is let through. SPOT is the video's place in the chat, WIN the
+// part that is the window once it is open, p how far it is open.
+const SIDE=14,RIM=20,mix=(a,b,p)=>a+(b-a)*p;let SPOT=null,WIN=[0,0,0],p=home?0:1,run=0,lit=0;const LOW="GROUND".match(/\d+/g).map(Number),G=[16,16,17];let high=G;
+const at=(e,r)=>{e.style.left=r.x+"px";e.style.top=r.y+"px";e.style.width=r.w+"px";e.style.height=r.h+"px"};
+function wide(){const[w0,h0,t]=home?WIN:[innerWidth,innerHeight,0],w=w0-48,h=h0-56-64,k=Math.min(w/(m.videoWidth||16),h/(m.videoHeight||9)),a=Math.round((m.videoWidth||16)*k),b=Math.round((m.videoHeight||9)*k);return{x:Math.round((w0-a)/2),y:t+56+Math.round((h-b)/2),w:a,h:b,W:w0,t}}
+function sign(){const f=B.contains("full");$("size").innerHTML=svg(wave(f?"M10 4.5V10H4.5M14 19.5V14h5.5M10 10L4 4M14 14l6 6":"M13.5 4.5h6v6M10.5 19.5h-6v-6M19 5l-6 6M5 19l6-6"));name($("size"),f?W[8]:W[7])}
+function draw(){if(!film||(home&&!SPOT))return;const f=wide(),moves=p>0&&p<1,full=p>=.5,s=SPOT||f;if(full!=B.contains("full")){B.toggle("full",full);B.toggle("small",!full);sign()}B.toggle("moving",moves);
+const r=p>0?f:s,sx=p>0?mix(s.w/f.w,1,p):1,sy=p>0?mix(s.h/f.h,1,p):1,tr=moves?`translate(${(s.x-f.x)*(1-p)}px,${(s.y-f.y)*(1-p)}px) scale(${sx},${sy})`:"",g=$("glow");
+at(m,r);at(g,r);m.style.transform=g.style.transform=tr;m.style.borderRadius=14/sx+"px";g.style.filter=`blur(${mix(9,64,p)/sx}px) saturate(1.6) brightness(${mix(1.35,1,p)})`;g.style.opacity=mix(1,.6,p);tint();
+const b=$("bar");if(full){const w=Math.min(f.W-32,Math.max(480,f.w));at(b,{x:(f.W-w)/2,y:f.y+f.h+4,w,h:56});at($("head"),{x:0,y:f.t,w:f.W,h:56});b.style.opacity=$("head").style.opacity=Math.max(0,(p-.7)/.3)}else{at(b,{x:s.x,y:s.y+s.h-76,w:s.w,h:76});b.style.opacity=moves?0:""}}
+function tint(){const c=LOW.map((v,i)=>Math.round(mix(v,high[i],p)));$("ground").style.background=`rgb(${c})`}
+// The light: the video itself, thirty-two pixels wide and blurred. In the whole window the ground takes its colour, too.
+const lamp=$("glow").getContext("2d",{willReadFrequently:true});
+function light(now){if(!film||m.readyState<2||now-lit<60)return;lit=now;lamp.globalAlpha=light.on?.3:1;light.on=true;try{lamp.drawImage(m,0,0,32,18);const d=lamp.getImageData(0,0,32,18).data,a=[0,0,0];for(let i=0;i<d.length;i+=4)for(let j=0;j<3;j++)a[j]+=d[i+j]/576;const k=Math.min(1,110/Math.max(...a,1));high=G.map((v,i)=>v*.72+a[i]*k*.28);if(p==1)tint()}catch{}}
+// Opening and closing go by the clock of the window, which opens at the same pace.
+const glide=x=>{x=Math.min(1,Math.max(0,x));return 1-Math.pow(1-x,3)*(1+3*x)};
+function go(up,since,ms){const id=++run;(function step(){if(id!=run)return;const x=(Date.now()-since)/ms;p=up?glide(x):1-glide(x);if(x>=1)p=up?1:0;draw();if(x<1)requestAnimationFrame(step);else if(!up)B.remove("awake")})()}
+function place(x,y,w,h,W0,H0,t){SPOT={x:x+SIDE,y:y+RIM,w:w-2*SIDE,h:h-2*RIM};WIN=[W0,H0,t];draw();ready()}
+function grow(t,since,ms){WIN[2]=t;go(true,since,ms)}
+function shrink(x,y,w,h,since,ms){SPOT={x:x+SIDE,y:y+RIM,w:w-2*SIDE,h:h-2*RIM};go(false,since,ms)}
+// A picture of it, for when something of the window lies over the chat.
+function still(){const k=devicePixelRatio,s=SPOT,c=document.createElement("canvas"),w=s.w+2*SIDE,h=s.h+2*RIM;c.width=w*k;c.height=h*k;const x=c.getContext("2d");x.scale(k,k);x.fillStyle="GROUND";x.fillRect(0,0,w,h);try{x.filter=`blur(${9*k}px) saturate(1.6) brightness(1.35)`;x.drawImage($("glow"),SIDE,RIM,s.w,s.h);x.filter="none";x.beginPath();x.roundRect(SIDE,RIM,s.w,s.h,14);x.clip();x.drawImage(m,SIDE,RIM,s.w,s.h)}catch{}say({still:c.toDataURL("image/jpeg",.93)})}
+let told=false;function ready(){if(told||m.readyState<2||(home&&!SPOT))return;told=true;light(1e9);lit=0;draw();requestAnimationFrame(()=>requestAnimationFrame(()=>say({shown:true})))}
+m.onloadedmetadata=()=>{$("end").textContent=clock(m.duration);draw()};m.ondurationchange=()=>$("end").textContent=clock(m.duration);m.onloadeddata=ready;onresize=()=>{if(!home)draw()};
+m.onplay=m.onpause=m.onvolumechange=state;m.ontimeupdate=m.onprogress=time;m.onseeked=()=>{lit=0;light(1e9)};m.onerror=()=>say({error:true});sign();state();draw();if(!home)$("size").style.display="none";(function run(now){if(!m.paused){time();light(now)}requestAnimationFrame(run)})(0);
+</script>

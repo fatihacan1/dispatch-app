@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 const RAIL: f32 = 64.;
 const RAIL_GAP: f32 = 2.;
-const SITE: &str = "https://dispatch.mehmetfatihacan.com";
+pub const SITE: &str = "https://dispatch.mehmetfatihacan.com";
 
 /// "Needs you" counts once it has lasted a moment: a question the app answers itself would only flash.
 fn lasting(id: &Value, now: bool, cx: &mut Context<Shell>) -> bool {
@@ -40,17 +40,19 @@ impl Shell {
     }
     pub fn top(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let th = t(cx); let tabs = self.tabs(cx); let badge = self.remote_badge(cx); let s = self.store.read(cx); let need = s.attention.len(); let (h, h2) = (th.raised, th.hover);
-        let usage = ["claude", "codex", "antigravity", "copilot"].into_iter().filter_map(|p| {
+        let usage = ["claude", "codex", "antigravity", "copilot", "opencode"].into_iter().filter_map(|p| {
             let windows=s.usage[p]["windows"].as_array()?;
-            if windows.is_empty() && p=="copilot"{return None}
+            if windows.is_empty() && matches!(p, "copilot" | "opencode") {return None}
             let balance=windows.first().and_then(cards::quota_left);
-            let v = windows.iter().filter_map(|w| w["usedPercent"].as_f64()).fold(0f64, f64::max);
+            // Who pays for OpenCode Go works on when the free models are used up: then the plan counts.
+            let paid = windows.iter().any(|w| w["limited"] != true); let now = jiff::Timestamp::now();
+            let v = windows.iter().filter(|w| !paid || w["limited"] != true).map(|w| if p == "opencode" { cards::used(w, now) } else { w["usedPercent"].as_f64().unwrap_or(0.) }).fold(0f64, f64::max);
             Some(row().relative().id(p).control(pages::provider_name(p)).h(px(32.)).px(px(10.)).rounded_full().cursor_pointer().soft(h2).child(place(p)).on_hover(cx.listener(move |s, h: &bool, _, cx| s.hover_card(cards::About::Usage(p), *h, placed(p), cx))).child(side::meter(p, v as f32, cx)).when_some(balance,|d,q|d.child(div().ml(px(6.)).text_size(px(12.)).text_color(th.text_2).child(format!("{q} left")))).on_click(cx.listener(|s, _, w, cx| s.go("providers", w, cx))))
         }).collect::<Vec<_>>();
         let ctl = |id: &'static str, ic: &'static str, area: WindowControlArea| { let h = if id == "Close" { th.danger } else { h2 }; row().id(id).control(id).w(px(46.)).h(px(34.)).justify_center().window_control_area(area).soft(h).child(icon(ic, if ic == "square" { 11. } else { 15. }, th.text_2)) };
         let on = self.aside_open; let (ask_bg, ask_fg) = if on { (th.primary, th.on_primary) } else { (th.surface, th.text) };
         // What fits: the window's own buttons always do. First the search box gets small, then the limits go, then the words.
-        let wide = |k: &str, or: f32| { let w = f32::from(placed(k).size.width); if w > 0. { w } else { or } }; let limits: f32 = ["claude", "codex", "antigravity", "copilot"].into_iter().filter(|p| s.usage[*p]["windows"].as_array().is_some_and(|v| *p!="copilot" || !v.is_empty())).map(|p| wide(p, if p=="copilot"{178.}else{90.}) + 6.).sum();
+        let wide = |k: &str, or: f32| { let w = f32::from(placed(k).size.width); if w > 0. { w } else { or } }; let limits: f32 = ["claude", "codex", "antigravity", "copilot", "opencode"].into_iter().filter(|p| s.usage[*p]["windows"].as_array().is_some_and(|v| !matches!(*p, "copilot" | "opencode") || !v.is_empty())).map(|p| wide(p, if p=="copilot"{178.}else{90.}) + 6.).sum();
         let left = f32::from(window.viewport_size().width) - 140. - wide("ptabs", 120.) - 42. - if badge.is_some() { 170. } else { 0. } - if need > 0 { 182. } else { 0. } - 36. - 80. - 138. - 110.;
         let (roomy, meters, words) = (left > 202. + limits, left > 40. + limits, left > 40.);
         let needs = || motion::rise(row().gap(px(7.)).h(px(30.)).px(px(12.)).flex_none().rounded_full().bg(th.surface).text_size(px(12.5)).child(motion::dot(7., th.waiting, None, 0.35, 1200)).child(if words { format!("{need} {} you", if need == 1 { "agent needs" } else { "agents need" }) } else { need.to_string() }), "needs", -8., 0, cx);
@@ -89,9 +91,9 @@ impl Shell {
     }
 
     pub fn head(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let th = t(cx); let s = self.store.read(cx); let agent = s.agents.iter().find(|a| a.name == s.selected).cloned(); let (mode, side, h) = (self.mode, self.side_fits(window, cx), th.hover);
+        let th = t(cx); let s = self.store.read(cx); let agent = s.agents.iter().find(|a| a.name == s.selected).cloned(); let (mode, side, h) = (self.mode, self.side_fits(window, cx) && !self.aside_docks(window, cx), th.hover);
         // With little room the words of the buttons go first, then the chips that would be cut off; the model stays longest.
-        let wide = f32::from(window.viewport_size().width) - 100. - if side { 340. } else { 0. }; let wide = wide - if self.files.read(cx).open { let (n, w) = self.files_width(window, cx); (if self.files.read(cx).compact() { n } else { w }) + 10. } else { 0. } - self.live_width(window, cx); let tiny = wide <= 620.;
+        let wide = f32::from(window.viewport_size().width) - 100. - self.side_room(window, cx); let wide = wide - if self.files.read(cx).open { let (n, w) = self.files_width(window, cx); (if self.files.read(cx).compact() { n } else { w }) + 10. } else { 0. } - self.live_width(window, cx); let tiny = wide <= 620.;
         // The message box shows model, effort, access and context itself; in the terminal, and with the plain box, they stand here.
         let dials = self.mode == Mode::Chat && super::dials::on(&s.prefs); let routing = s.selected == "boss" && !tiny; let tools = self.live.read(cx).choices(); let few = tiny && tools.len() > 1;
         let seg = |label: &'static str, m: Mode| row().id(label).control(label).w(px(76.)).h(px(26.)).justify_center().rounded_full().cursor_pointer().text_size(px(13.)).when(mode == m, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if mode == m { th.text } else { th.text_3 }).child(tr(label)).on_click(cx.listener(move |s, _, w, cx| { s.mode = m; s.visit += 1; s.focus_body(w, cx); cx.notify(); }));
@@ -100,10 +102,14 @@ impl Shell {
         if let Some(a) = agent {
             // What everything else in this row takes, with the gaps; the button names what fits.
             let long = |x: &str| x.chars().count() as f32;
+            let half = (wide - 158.) / 2. - 16. - 14. - 32. - if self.files.read(cx).open { 0. } else { 49. } - long(&a.name) * 8.2 - 26.;
             let rest = 32. + 158. + 14. * 7. + 44. + if routing { 100. } else { 0. } + 34. + 64. + if few { 1. } else { tools.len() as f32 } * 48. + if self.files.read(cx).open { 0. } else { 49. } + 32. + long(&a.name) * 8.2;
-            let who = a.name.clone(); title = title.child(row().relative().id("agent-id").gap(px(8.)).mr(px(6.)).flex_none().child(place("agent-id")).on_hover(cx.listener(move |s, h: &bool, _, cx| s.hover_card(cards::About::Agent(who.clone()), *h, placed("agent-id"), cx))).child(provider(&a.provider, 18.)).when(dials && !few || wide > 600. + 100. * tools.len().saturating_sub(1) as f32, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(a.name.clone())))).when(!dials && wide > 420., |d| d.child(self.setup_chip(&a, wide - rest, cx)));
+            let who = a.name.clone(); title = title.child(row().relative().id("agent-id").gap(px(8.)).mr(px(6.)).flex_none().child(place("agent-id")).on_hover(cx.listener(move |s, h: &bool, _, cx| s.hover_card(cards::About::Agent(who.clone()), *h, placed("agent-id"), cx))).child(provider(&a.provider, 18.)).when(dials && !few || wide > 600. + 100. * tools.len().saturating_sub(1) as f32, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(a.name.clone())))).when(!dials && wide > 420., |d| d.child(self.setup_chip(&a, (wide - rest).min(half), cx)));
         }
-        let files = self.files.read(cx).open; row().h(px(52.)).flex_none().px(px(16.)).gap(px(14.)).when(!files, |d| d.child(row().id("show-files").control("Show files").h(px(30.)).px(px(10.)).gap(px(6.)).flex_none().rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).soft(h).child(icon("code", 15., th.text_2)).tooltip(|_, cx| super::picker::hint("Files, editor and terminal (Ctrl E)", cx)).on_click(cx.listener(|s, _, w, cx| s.show_files(true, w, cx))))).child(title).child(tabs).child(div().flex_1())
+        let files = self.files.read(cx).open;
+        // Both sides take the same room, so the two buttons stand in the middle and stay there, whatever stands beside them.
+        let left = row().flex_1().min_w_0().overflow_hidden().gap(px(14.)).when(!files, |d| d.child(row().id("show-files").control("Show files").h(px(30.)).px(px(10.)).gap(px(6.)).flex_none().rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).soft(h).child(icon("code", 15., th.text_2)).tooltip(|_, cx| super::picker::hint("Files, editor and terminal (Ctrl E)", cx)).on_click(cx.listener(|s, _, w, cx| s.show_files(true, w, cx))))).child(title);
+        let right = row().flex_1().justify_end().gap(px(14.))
             .when(!tiny && !dials, |d| d.child(self.ring(cx)))
             .when(routing, |d| d.child(self.routing_chip(cx)))
             .map(|d| d.child(row().id("new-chat").control("New chat").h(px(32.)).px(px(10.)).gap(px(7.)).flex_none().rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).soft(h).child(icon("plus", 14., th.text_2)).tooltip(|_, cx| super::picker::hint(tr("New chat").to_string(), cx)).on_click(cx.listener(|s, _, _, cx| s.new_chat(cx)))))
@@ -112,7 +118,8 @@ impl Shell {
             .children(tools.into_iter().filter(|_| !few).map(|(id, name, mark, on)| { let label = if on { "Hide the live view" } else { "Live view beside the chat" }; let hint = format!("{name}: {}", tr(label));
                 row().id(SharedString::from(format!("live-{id}"))).control(hint.clone()).justify_center().size(px(34.)).rounded_full().flex_none().cursor_pointer().when(on, |d| d.bg(th.selected)).soft(h).child(match mark { Some(m) => img(m).size(px(19.)).into_any_element(), None => icon("cube", 17., th.text_2).into_any_element() }).tooltip(move |_, cx| super::picker::hint(hint.clone(), cx)).on_click(cx.listener(move |s, _, w, cx| s.live.update(cx, |l, cx| l.press(&id, w, cx)))) }))
             .when(!tiny, |d| d.child({ let on = self.office.read(cx).open; round("office", "cube", if on { "Hide office" } else { "Office view (Ctrl J)" }, cx).when(on, |d| d.bg(th.selected)).on_click(cx.listener(|s, _, w, cx| s.office.update(cx, |o, cx| o.toggle(w, cx)))) }))
-            .child(round("side", "panel-right", if side { "Hide side panel" } else { "Show side panel" }, cx).on_click(cx.listener(|s, _, w, cx| { if s.side && !s.side_fits(w, cx) { s.live.update(cx, |l, cx| l.show(false, w, cx)); } else { s.side = !s.side; } cx.notify(); })))
+            .child(round("side", "panel-right", if side { "Hide side panel" } else { "Show side panel" }, cx).on_click(cx.listener(|s, _, w, cx| s.toggle_side(w, cx))));
+        row().h(px(52.)).flex_none().px(px(16.)).gap(px(14.)).child(left).child(tabs).child(right)
     }
     /// How the models of the other agents are chosen.
     fn routing_chip(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -123,7 +130,6 @@ impl Shell {
     }
     pub fn foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let th = t(cx); row().h(px(40.)).flex_none().px(px(18.)).gap(px(18.)).child(self.shelf.clone())
-            .child(row().id("site").control("Visit site").cursor_pointer().child(mono(crate::lang::literal("Visit site"), 11., cx).text_color(th.text_3)).hover(|s| s.opacity(0.7)).on_click(|_, _, cx| cx.open_url(SITE)))
             .children(self.notes_button(cx)).child(self.version(cx))
     }
 }
