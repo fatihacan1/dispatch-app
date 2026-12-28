@@ -4,6 +4,8 @@ use super::{engine::Engine, js};
 use std::fs;
 
 const BROWSER: &str = "agent-browser (CLI) drives the user's own browser through the Dispatch extension (or else Dispatch's own Chrome), where the user's sign-ins stay (click, fill forms, signed-in sites). Use it only when the user or your lead asks for a browser; for search and reading use your web tools.\n\n- Run dispatch browser start first, and agent-browser skills get core once before the first use.\n- If a site needs a sign-in, ask the user to sign in there once.\n- Save tokens: read pages with agent-browser snapshot -i (text with refs to click) and get text; take a screenshot only when the text is not enough (a canvas, a chart, a layout to check, or you are stuck).\n";
+/// Said outright and not kept in a guide: while drawing meant reading a guide and writing an SVG by hand, agents never once did it (0 of 1,720 long replies).
+const DRAW: &str = "\nCharts: Dispatch draws them from your data and prints the line to put in your reply. dispatch draw bar \"<title>\" \"A=10\" \"B=5\" ... (or line, for a change over time); dispatch draw flow \"<title>\" \"A > B: words\" \"B > C\" .... Use one when a reply compares 3 or more numbers or explains a flow; none in short answers, status reports or Telegram.";
 const TELEGRAM: &str = "- Send a file: dispatch telegram send --text \"<message>\" --file <path>\n- Change the bot's profile: dispatch telegram profile [--photo <jpg|png>] [--name \"<name>\"] [--description \"<text>\"] [--about \"<short text>\"]\n- Only the boss: hand Telegram to another agent with dispatch telegram owner <agent>, back with dispatch telegram owner boss.\n";
 const PLUGINS: &str = "Long plugin jobs (video, image, audio generation, exports): plugins do not call back when a job finishes, so do not end your turn while a job you started is running. Poll its status tool at a calm pace with a shell sleep between checks (about 30s, then 60s, then every 60-90s), and stop after about 20 minutes to tell your lead.\n\nFiles for plugins: remote plugins cannot read local files, so use the plugin's upload tool if it accepts file content (base64) or a URL. If it only accepts a public URL and none exists, ask the user instead of guessing.\n";
 const SPECIAL: &str = "- Media work (images, video, audio, music, 3D): an agent with the `comfyui` tool. It can search ComfyUI's official templates, download the models a template needs and run the workflow; ComfyUI starts automatically when needed, and results appear under Outputs for the user. Tell that agent to call comfy_stop when the media work is finished, so the GPU is free.\n- 3D model work in Blender (cleanup, remesh, UVs, baking, materials, export to FBX/glTF for the game): an agent with the `blender` tool; Blender opens by itself when needed.\n- Unreal Engine work (Blueprints, actors, levels, C++, automation tests): an agent with the `unreal` tool. It works through the open Unreal editor, so if its tools fail, tell the user to open the project from Tools > Unreal Engine.\n- Voice work (voice cloning, speech and narration, voice design, transcription): an agent with the `voicestudio` tool. VoiceStudio starts on demand and the audio it produces appears under Outputs.\n";
@@ -12,7 +14,7 @@ const BOARD: &str = "When the user asks to group or sort their skills, edit \"bo
 impl Engine {
     /// The line about the guides for this agent. The files are written first; where that fails the agent gets the texts themselves.
     pub(crate) fn guides(&self, name: &str, browser: bool, apps: bool) -> String {
-        let mut l: Vec<(&str, &str, String)> = vec![("diagrams", "before you draw one in a reply. Do draw a small one when it shows more than sentences would (research with numbers to compare, a flow, how parts connect); never for lists, short answers or status reports, at most one per reply", self.diagram_help())];
+        let mut l: Vec<(&str, &str, String)> = vec![("diagrams", "for a drawing that dispatch draw cannot make (states, a big system)", self.diagram_help())];
         if browser { l.push(("browser", "before you use agent-browser, the CLI that drives the user's own signed-in browser; only when the user or your lead asks for a browser", BROWSER.into())); }
         if apps { l.push(("plugins", "before you start a long job in a connected app or give it a file; never end your turn while such a job runs", PLUGINS.into())); }
         if name == "boss" {
@@ -23,8 +25,8 @@ impl Engine {
         let dir = self.dot().join("guides"); let telegram = ("telegram", "", TELEGRAM.to_string());
         let kept = |(id, _, text): &(&str, &str, String)| { let f = dir.join(format!("{id}.md")); js::read_text(&f).is_some_and(|old| old == *text) || js::write_over(&f, text.as_bytes()).is_ok() };
         if self.demo || fs::create_dir_all(&dir).is_ok() && l.iter().chain([&telegram]).all(kept) {
-            format!("\nGuides: read the file in {} when its moment comes, not earlier:\n{}", dir.display(), l.iter().map(|(id, when, _)| format!("- {id}.md: {when}.")).collect::<Vec<_>>().join("\n"))
-        } else { l.iter().map(|(id, _, text)| format!("\n{id}: {}", text.trim())).collect() }
+            format!("{DRAW}\nGuides: read the file in {} when its moment comes, not earlier:\n{}", dir.display(), l.iter().map(|(id, when, _)| format!("- {id}.md: {when}.")).collect::<Vec<_>>().join("\n"))
+        } else { DRAW.to_string() + &l.iter().map(|(id, _, text)| format!("\n{id}: {}", text.trim())).collect::<String>() }
     }
     pub(crate) fn guide_file(&self, id: &str) -> String { self.dot().join("guides").join(format!("{id}.md")).display().to_string() }
 }
@@ -41,7 +43,8 @@ mod tests {
         }
         assert!(std::path::Path::new(&e.guide_file("telegram")).exists());
         assert!(worker.contains("diagrams.md") && !worker.contains("browser.md") && !worker.contains("schedules.md") && !worker.contains("skill-board.md"));
-        assert!(boss.len() < 1400 && worker.len() < 500, "{} {}", boss.len(), worker.len());
+        assert!(boss.contains("dispatch draw bar") && worker.contains("dispatch draw flow"));
+        assert!(boss.len() < 1700 && worker.len() < 800, "{} {}", boss.len(), worker.len());
         // Without a place for the files nothing may be lost.
         std::fs::remove_dir_all(e.dot().join("guides")).unwrap(); std::fs::write(e.dot().join("guides"), "in the way").unwrap();
         assert!(e.guides("boss", true, true).contains("dispatch schedule add"));

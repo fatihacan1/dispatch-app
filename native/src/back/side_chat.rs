@@ -12,7 +12,7 @@ pub struct Custom { pub model: String, pub config: String, pub codex: Option<(Ve
 pub struct Run { pub cmd: &'static str, pub parser: &'static str, pub session: String, pub args: Vec<String>, pub env: Vec<(String, String)> }
 fn folder() -> PathBuf { let d = js::dispatch_home().join("side-chat"); let _ = std::fs::create_dir_all(&d); d }
 fn rules(ws: &str) -> String {
-    let look = if ws.is_empty() { String::new() } else { format!(" Only when a question needs it, look at the project in {ws}: read just the few files you need (to find a function or component, run dispatch index search <name> if you can run commands, then read only those lines).") };
+    let look = if ws.is_empty() { String::new() } else { format!(" Only when a question needs it, look at the project in {ws}: read just the few files you need (if you can run commands, dispatch index search <name or text> finds code and dispatch index show <name> prints it).") };
     format!("You are a side assistant in Dispatch. Answer questions briefly and clearly. You start with no context about the user's project, and most questions need none.{look} You cannot change anything there.")
 }
 /// The command for one question. session: the CLI's own id from the answer before, empty for a new one.

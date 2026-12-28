@@ -145,7 +145,7 @@ impl Shelf {
             // Its state in a word; under the pointer, what a click does.
             let small = || div().absolute().inset_0().text_center().text_size(px(11.)).line_height(px(14.)); let state = if why.is_some() { Some(("Did not start", th.danger)) } else if on { Some((if *lit { "Running" } else { "Starting" }, th.text_3)) } else { Some((word, th.text_2)) };
             let words = div().relative().w_full().h(px(14.)).when_some(state, |d, (s, c)| d.child(small().text_color(c).group_hover(group.clone(), |s| s.opacity(0.)).child(tr(s)))).child(small().text_color(th.text_2).opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).child(tr(word)));
-            let badge = div().absolute().right(px(-5.)).bottom(px(-4.)).size(px(20.)).rounded_full().bg(th.text).border_2().border_color(th.surface).flex().items_center().justify_center().child(icon(sign, 9., th.bg)).opacity(0.).group_hover(group.clone(), |s| s.opacity(1.));
+            let badge = div().absolute().right(px(-5.)).bottom(px(-4.)).size(px(20.)).rounded_full().bg(th.text).border_2().border_color(th.overlay).flex().items_center().justify_center().child(icon(sign, 9., th.bg)).opacity(0.).group_hover(group.clone(), |s| s.opacity(1.));
             let el = col().w(px(wide - 4.)).h(px(TILE - 4.)).pt(px(8.)).px(px(4.)).items_center().rounded(px(14.)).soft(th.hover).child(div().relative().flex_none().child(self.pit(&key, on, cx)).child(badge))
                 .child(div().mt(px(6.)).w_full().truncate().text_center().text_size(px(12.5)).line_height(px(17.)).text_color(if on { th.text } else { th.text_3 }).child(name.clone())).child(words)
                 .id(SharedString::from(format!("row-{key}"))).control(format!("{word} {name}")).group(group).cursor_pointer().drag_over::<Held>(move |s, _, _, _| s.border_1().border_color(line)).when_some(why, |d, f| d.tooltip(move |_, cx| super::picker::hint(f.clone(), cx)))
@@ -161,7 +161,7 @@ impl Shelf {
     }
     fn panel(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let view = window.viewport_size(); let (vw, vh) = (f32::from(view.width), f32::from(view.height)); let w = 880f32.min(vw - 32.); let h = 500f32.min(vh - FOOT - 60.); let inner = w - 36. - 28.; let (lw, rw) = (inner / 3., inner * 2. / 3.);
-        let q = self.query.read(cx).value().trim().to_lowercase(); let (sn, sh, servers) = self.server_list(lw, &q, cx); let (tn, high, tools) = self.tool_list(rw, &q, cx); let art = h > 430.; let bg = th.surface;
+        let q = self.query.read(cx).value().trim().to_lowercase(); let (sn, sh, servers) = self.server_list(lw, &q, cx); let (tn, high, tools) = self.tool_list(rw, &q, cx); let art = h > 430.; let bg = th.overlay; // darker than the page behind it, so the two do not run into each other
         let list = |i: usize, name: &'static str, about: String, n: usize, tall: f32, rows: Vec<AnyElement>, none: &'static str, cx: &mut Context<Self>| col().min_h_0().flex_1()
             .child(row().flex_none().h(px(28.)).pl(px(8.)).gap(px(8.)).child(display(name, 16., cx)).child(div().text_size(px(12.5)).text_color(th.text_3).min_w_0().truncate().child(about)))
             .child(div().relative().flex_1().min_h_0().child(div().id(("shelf-scroll", i)).size_full().overflow_y_scroll().track_scroll(&self.lists[i]).child(div().relative().w_full().h(px(tall + 12.)).children(rows)))
@@ -170,7 +170,7 @@ impl Shelf {
                 .when(self.lists[i].offset().y < px(-1.), |d| d.child(div().absolute().left_0().right_0().top_0().h(px(16.)).bg(linear_gradient(180., linear_color_stop(bg, 0.), linear_color_stop(bg.opacity(0.), 1.))))));
         let found = !q.is_empty(); let a = list(0, "Servers", sn.to_string(), sn, sh, servers, if found { "Nothing matches." } else { "Nothing here yet" }, cx).w(px(lw)).flex_none(); let b = list(1, "Tools", tr("Click one to start it. Those that run stand in the line below.").to_string(), tn, high, tools, if found { "Nothing matches." } else { "Nothing here yet" }, cx);
         let card = col().id("shelf-panel").occlude().w(px(w)).h(px(h)).p(px(16.)).pb(px(14.)).gap(px(12.)).rounded(px(22.)).bg(bg).border_1().border_color(th.line_strong).shadow_lg()
-            .child(row().h(px(36.)).flex_none().px(px(12.)).gap(px(6.)).rounded_full().bg(th.bg).child(icon("search", 14., th.text_3)).child(div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.query).appearance(false))))
+            .child(row().h(px(36.)).flex_none().px(px(12.)).gap(px(6.)).rounded_full().bg(th.surface).child(icon("search", 14., th.text_3)).child(div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.query).appearance(false))))
             .child(div().flex().flex_1().min_h_0().gap(px(28.)).child(a.h_full()).child(div().w(px(1.)).h_full().flex_none().mx(px(-14.5)).bg(th.line_strong)).child(col().w(px(rw)).h_full().min_h_0().gap(px(10.)).child(b).when(art, |d| d.child(div().relative().w_full().h(px(140.)).flex_none().overflow_hidden().child(self.art_strip(rw))
                 // Its upper edge comes softly out of the panel.
                 .child(div().absolute().left_0().right_0().top(px(-1.)).h(px(30.)).bg(linear_gradient(180., linear_color_stop(bg, 0.), linear_color_stop(bg.opacity(0.), 1.))))))));

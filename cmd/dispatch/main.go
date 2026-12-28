@@ -13,7 +13,6 @@ import (
 	"github.com/fatihacan1/dispatch-app/internal/tui"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -119,36 +118,7 @@ func main() {
 	}
 	switch args[0] {
 	case "index":
-		if len(args) < 3 || args[1] != "search" {
-			fatal(fmt.Errorf("usage: dispatch index search <symbol>"))
-		}
-		file := os.Getenv("DISPATCH_INDEX_INFO")
-		if file == "" {
-			fatal(fmt.Errorf("workspace index is unavailable"))
-		}
-		contents, err := os.ReadFile(file)
-		fatal(err)
-		var info struct {
-			Port  int    `json:"port"`
-			Token string `json:"token"`
-		}
-		fatal(json.Unmarshal(contents, &info))
-		if info.Port < 1 || info.Port > 65535 || info.Token == "" {
-			fatal(fmt.Errorf("invalid workspace index connection"))
-		}
-		req, err := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/search?q=%s", info.Port, url.QueryEscape(strings.Join(args[2:], " "))), nil)
-		fatal(err)
-		req.Header.Set("Authorization", "Bearer "+info.Token)
-		client := &http.Client{Timeout: 5 * time.Second}
-		response, err := client.Do(req)
-		fatal(err)
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			fatal(fmt.Errorf("index returned HTTP %d", response.StatusCode))
-		}
-		_, err = io.Copy(os.Stdout, io.LimitReader(response.Body, 65536))
-		fatal(err)
-		fmt.Println()
+		runIndex(project, args[1:])
 	case "snapshot":
 		f := flag.NewFlagSet("snapshot", flag.ExitOnError)
 		demo := f.Bool("demo", false, "use demo data")
@@ -589,6 +559,8 @@ func main() {
 			time.Sleep(200 * time.Millisecond)
 		}
 		fatal(fmt.Errorf("Dispatch did not answer; the browser needs the Dispatch app to be running"))
+	case "draw":
+		runDraw(b.Root, args[1:])
 	case "outputs":
 		// Shared gallery: every agent's finished files under .dispatch/outputs/<agent>/.
 		root := filepath.Join(b.Root, "outputs")

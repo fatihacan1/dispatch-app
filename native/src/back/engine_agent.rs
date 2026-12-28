@@ -93,7 +93,7 @@ impl Engine {
     pub fn same(&self, name: &str, serial: u64) -> bool { self.processes.get(name).is_some_and(|a| a.serial == serial) }
     pub fn diagram_help(&self) -> String {
         let skill = self.global_dir().join("skills").join("skills").join("diagram-design").join("SKILL.md"); let has = skill.exists();
-        format!("Diagrams: draw one when a picture teaches more than a few sentences would: how parts connect, a flow or sequence, states, and after research a small chart of the numbers that decide (only real, sourced ones). Many replies need none; never draw one for lists, short answers or status reports, and at most one per reply. Draw it for the chat, small: a self-contained .html with one inline SVG, viewBox about 440 wide and 160-360 high, 3-6 nodes, more than three steps go down and not across, words at least 14 high (it is read on a phone too), short labels, no title, eyebrow, subtitle or legend (your message says what it shows), no dashed or dotted lines, no background rect (the chat puts it on the message background; fill nodes with var(--color-paper), ink var(--color-ink), one accent). Save it in your outputs folder and show it on its own line as ![short title](<full path>.html). Only a genuinely big diagram (a whole system) may be drawn full size; the chat then shows it small with an \"Open full size\" link.{}",
+        format!("Diagrams: bars, a line over time and a flow come from dispatch draw (run it with --help); draw by hand only what it cannot. Draw one when a picture teaches more than a few sentences would: how parts connect, a flow or sequence, states, and after research a small chart of the numbers that decide (only real, sourced ones). Many replies need none; never draw one for lists, short answers or status reports, and at most one per reply. Draw it for the chat, small: a self-contained .html with one inline SVG, viewBox about 440 wide and 160-360 high, 3-6 nodes, more than three steps go down and not across, words at least 14 high (it is read on a phone too), short labels, no title, eyebrow, subtitle or legend (your message says what it shows), no dashed or dotted lines, no background rect (the chat puts it on the message background; fill nodes with var(--color-paper), ink var(--color-ink), one accent). Save it in your outputs folder and show it on its own line as ![short title](<full path>.html). Only a genuinely big diagram (a whole system) may be drawn full size; the chat then shows it small with an \"Open full size\" link.{}",
             if has { format!(" For layout per diagram type, follow the diagram-design skill (use it if you have it, else read {}) with its dark template tokens, but the chat rules above win over its page layout; skip its first-run style question: the user chose the default style.", skill.display()) } else { String::new() })
     }
     pub fn agent_browser(&self) -> PathBuf { self.bin().parent().map(|d| d.join(crate::back::js::exe("agent-browser"))).unwrap_or_else(|| crate::back::js::exe("agent-browser").into()) }
@@ -264,7 +264,7 @@ impl Engine {
             env.extend(gemini_env.clone());
             if provider == "claude" && (name != "boss" || memory_on) && self.memory_store("").is_some_and(|m| !m.active().is_empty() && js::truthy(&m.settings()["disableProviderMemory"])) { env.push(("CLAUDE_CODE_DISABLE_AUTO_MEMORY".into(), "1".into())); }
             if provider == "claude" { env.push(("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY".into(), "1".into())); }
-            env.extend([("DISPATCH_INDEX_INFO".into(), self.code_index.as_ref().map(|c| c.info.to_string_lossy().into_owned()).unwrap_or_default()), ("DISPATCH_AGENT".into(), name.into()), ("MYARMY_AGENT".into(), name.into())]); env.extend(self.browser_env(name, &provider));
+            env.extend([("DISPATCH_INDEX_INFO".into(), self.code_index.as_ref().map(|c| c.info.clone()).unwrap_or_else(|| super::code_index::CodeIndex::dir(&self.workspace)).to_string_lossy().into_owned()), ("DISPATCH_AGENT".into(), name.into()), ("MYARMY_AGENT".into(), name.into())]); env.extend(self.browser_env(name, &provider));
             if via_codex { let k = self.local.api_key(&s(&local_config.as_ref().unwrap()["model"])); env.push((super::local_ai::PROVIDER_ENV.into(), if k.is_empty() { "none".into() } else { k })); }
             env.push(("DISPATCH_ROUTING_FILE".into(), self.routing_path.to_string_lossy().into_owned()));
             env.push(("DISPATCH_OPERATION_ID".into(), self.op_id().unwrap_or_default()));
@@ -1270,7 +1270,7 @@ fn agent_prompt(parts: PromptParts<'_>, coordination: bool, routing: bool) -> St
         tools,
     } = parts;
     let mut prompt = format!(
-        "{}{}\nCode index (saves tokens): this workspace has a symbol index. Reading whole files and running broad searches costs many tokens, so look things up in the index first: to find a function, class, type or component, run dispatch index search <name>; it returns file paths and line numbers. Then read only those lines (offset/limit), not the whole file. If the command fails, finds nothing, or you need text that is not a symbol name, fall back to your usual way (grep, glob, reading files). The index may lag edits made in the last seconds, so check the lines you open.\nYou are {name}. You report to {report_to}. Squad: {squad}. {how} For optional interim updates on an assigned task, dispatch send --progress --to <lead> records progress without waking the lead. Use normal send for a final report or blocker. A message with line breaks, quotes or backticks gets cut by the shell: write it to a file and send it with dispatch send --to <agent> --file <path> (dispatch spawn takes --task-file <path> the same way). Keep reports to other agents short. Use dispatch list to see the squad.{}{boss_part}\nShared outputs: save every finished deliverable (images, video, audio, documents, exports) in {} so the user and the other agents can find it. Run dispatch outputs [agent] to see what the squad has produced and reuse those files by path. To show an image, video or audio in the chat, save it in that folder and write ![short description](<full path>) in your reply (images render and videos/audio play inline). Also download any image, video or audio produced by tools or plugins (MCP)—including URL-only results—into that folder and show it the same way.{}{}{}{apps}{memory_text}{agy_lazy}",
+        "{}{}\nCode index: use it before grep. dispatch index search <name or text> [more ...] [--in <part of a path>] prints where things are defined and used, as path:line; dispatch index outline <file> lists what a file defines; dispatch index show <name> prints its code. It is always current. grep is for patterns and for files outside this workspace.\nYou are {name}. You report to {report_to}. Squad: {squad}. {how} For optional interim updates on an assigned task, dispatch send --progress --to <lead> records progress without waking the lead. Use normal send for a final report or blocker. A message with line breaks, quotes or backticks gets cut by the shell: write it to a file and send it with dispatch send --to <agent> --file <path> (dispatch spawn takes --task-file <path> the same way). Keep reports to other agents short. Use dispatch list to see the squad.{}{boss_part}\nShared outputs: save every finished deliverable (images, video, audio, documents, exports) in {} so the user and the other agents can find it. Run dispatch outputs [agent] to see what the squad has produced and reuse those files by path. To show an image, video or audio in the chat, save it in that folder and write ![short description](<full path>) in your reply (images render and videos/audio play inline). Also download any image, video or audio produced by tools or plugins (MCP)—including URL-only results—into that folder and show it the same way.{}{}{}{apps}{memory_text}{agy_lazy}",
         body,
         workflows,
         if name == "boss" {
@@ -1301,15 +1301,15 @@ fn agent_prompt(parts: PromptParts<'_>, coordination: bool, routing: bool) -> St
 #[test]
 fn all_off_prompts_match_285fee5_bytes() {
     use sha2::{Digest, Sha256};
-    // SHA-256 of the two 285fee5 format! results with these literal inputs.
+    // SHA-256 of the two 285fee5 format! results with these literal inputs; since then only the code index paragraph changed.
     for (name, expected) in [
         (
             "boss",
-            "ccefb690ded335ef8ca93aab8907996d4a8e30ca9e384535781c060b25a8a843",
+            "6d1e9100f999bc97c4eb5ef96f23b0d6925a3e969de618844b85ab5abad20bae",
         ),
         (
             "worker",
-            "fa846bc5dacad47cc20dec52ed890a6436b9bfa6206eeabcb22551547bc5241c",
+            "43d42eecba80b959756cd656f91499707702d62c5d28283b2ac75c07fde2d124",
         ),
     ] {
         let parts = || PromptParts {
