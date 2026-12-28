@@ -19,7 +19,9 @@ macro_rules! option { () => { re!(r"^<s>*(?:[>❯›▶●]<s>+)?(<d>{1,2})[.)]<
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu { pub title: String, pub body: String, pub question: String, pub options: Vec<String>, pub selected: usize, pub numbered: bool,
     /// A command or an edit the menu is about, as Claude draws it between two thin rules: what it is, the text itself, and the remarks under it.
-    pub about: String, pub code: String, pub note: String }
+    pub about: String, pub code: String, pub note: String,
+    /// The menu is taller than the terminal, which says so with a count ("↑ 17 more lines"): only its end is on the screen.
+    pub clipped: bool }
 
 fn trim_end(s: &str) -> &str { s.trim_end_matches(js::space) }
 fn unbox(l: &str) -> String {
@@ -32,7 +34,9 @@ fn pad(s: &str) -> usize { s.chars().take_while(|c| js::space(*c)).count() }
 /// A menu with numbers ("> 1. Yes, allow access  2. ...") or agy's trust list ("> Yes, I trust this folder / No, exit"). A list in an agent's
 /// prose is not one: it has no selector mark, or the CLI's prompt box (two rules) is drawn under it.
 pub fn parse_menu(raw: &[String]) -> Option<Menu> {
-    let lines: Vec<String> = raw.iter().map(|l| { let t = trim_end(l); if re!(r"^<s>*[╭╰┌└][─━]+<.>*[╮╯┐┘]$").is_match(t) { String::new() } else if rule!().is_match(t) { t.to_string() } else { unbox(t) } }).collect();
+    // That count is not a part of the last choice, and it changes while the menu stands.
+    let more = |l: &str| re!(r"(?i)^<s>*[↑↓]<s>*<d>+ more lines?(?-u:\b)").is_match(l); let clipped = raw.iter().rev().skip_while(|l| trim(l).is_empty()).take(40).any(|l| more(l));
+    let lines: Vec<String> = raw.iter().map(|l| { let t = trim_end(l); if more(t) { String::new() } else if re!(r"^<s>*[╭╰┌└][─━]+<.>*[╮╯┐┘]$").is_match(t) { String::new() } else if rule!().is_match(t) { t.to_string() } else { unbox(t) } }).collect();
     let mut end = lines.len() as isize - 1; while end >= 0 && trim(at(&lines, end)).is_empty() { end -= 1 } if end < 1 { return None }
     let mut sel = -1; let mut i = end; while i >= 0 && end - i < 24 { if rule!().is_match(at(&lines, i)) { break } if select!().is_match(at(&lines, i)) { sel = i; break } i -= 1 } if sel < 0 { return None }
     let numbered = option!().is_match(at(&lines, sel)); let (first, last, options, selected): (isize, isize, Vec<String>, usize);
@@ -87,7 +91,7 @@ pub fn parse_menu(raw: &[String]) -> Option<Menu> {
         about = said(i + 1, high); note = said(low + 1, top + 1); let width = lines.iter().map(|l| js::len(l)).max().unwrap_or(0);
         code = inner(&lines[(high + 1) as usize..low as usize], if about.lines().next().is_some_and(|l| l.ends_with("command")) { width } else { 0 });
     }
-    body.extend(between); let menu = Menu { title, body: body.join("\n"), question, options, selected, numbered, about, code, note };
+    body.extend(between); let menu = Menu { title, body: body.join("\n"), question, options, selected, numbered, about, code, note, clipped };
     if bare && !is_account_menu(Some(&menu)) { return None } Some(menu)
 }
 /// A line that changes by itself while the menu stands: a spinner, a clock, "Running…".
@@ -107,6 +111,13 @@ fn inner(rows: &[String], width: usize) -> String {
     #[test] fn a_command_comes_in_parts_and_a_clock_above_it_is_not_one() {
         let m = menu("  ⎿  Sleeping (12s)"); assert_eq!((m.about.as_str(), m.note.as_str(), m.title.as_str()), ("PowerShell command\nList the files", "Rule PowerShell says to ask.", ""));
         assert_eq!(m.code, "foreach ($f in ls) { $f }; Set-Content -Path yeni.txt \"merhaba 42\"\n  echo b"); assert_eq!(m, menu("  42 files so far"));
+    }
+}
+
+#[cfg(test)] mod taller_than_the_window {
+    #[test] fn the_count_is_no_part_of_a_choice() {
+        let menu = |n: u32| super::parse_menu(&format!("   cp a b\n   plutil -replace x\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ {n} more lines\n\n esc to cancel").lines().map(String::from).collect::<Vec<_>>()).unwrap();
+        let m = menu(17); assert_eq!(m.options, ["Yes", "No"]); assert!(m.clipped); assert_eq!(m, menu(4));
     }
 }
 

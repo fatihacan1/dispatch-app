@@ -81,6 +81,12 @@ pub fn menu_sig(m: Option<&screen::Menu>) -> String { m.map(|m| {
     // Claude's own questions stay the same ones when the window gets another width and their lines break elsewhere.
     if own_question(m) { return format!("{}|{}|{}", m.question, m.body, m.options.join("|")).split_whitespace().collect() }
     let still = |t: &str| t.lines().filter(|l| !screen::live(l)).collect::<Vec<_>>().join("\n"); let mut p = vec![still(&m.title), if m.code.is_empty() { still(&m.body) } else { m.code.clone() }, m.question.clone()]; p.extend(m.options.iter().cloned()); p.join("|") }).unwrap_or_default() }
+/// The same question drawn again with more or less of its command on the screen: what both show ends alike. Only for a menu that says it does not fit.
+fn same_clipped(old: &Value, m: &screen::Menu) -> bool {
+    let bare = |t: &str| t.lines().filter(|l| !screen::live(l)).flat_map(|l| l.chars().filter(|c| !c.is_whitespace())).collect::<String>();
+    if !(m.clipped || old["clipped"] == true) || old["question"] != m.question.as_str() || old["options"] != json!(m.options) { return false }
+    let (a, b) = (bare(&s(&old["message"])), bare(&m.body)); let (short, long) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) }; short.len() >= 24 && long.ends_with(short.as_str())
+}
 /// What Claude asks before a conversation goes on: about its account, or about its length.
 fn own_question(m: &screen::Menu) -> bool { matches!(screen::menu_kind(Some(m)), Some("Account" | "Resume")) }
 const STALL_THINKING: i64 = 6 * 60000; const STALL_TOOL: i64 = 20 * 60000; const QUIET_IDLE: i64 = 60000; const QUIET_ANY: i64 = 4 * 60000;
@@ -601,11 +607,13 @@ impl Engine {
         let Some(a) = self.agent(name) else { return }; let sig = menu_sig(a.menu.as_ref());
         if let Some(q) = &a.question && (q["kind"] != "menu" || q["sig"] == sig.as_str()) { return }
         let m = a.menu.clone().unwrap(); let serial = a.serial;
+        // An answer on its way from the phone names the question by its id: drawn again it keeps it.
+        if a.question.as_ref().is_some_and(|q| same_clipped(q, &m)) { return }
         let (account, resume) = (screen::is_account_menu(Some(&m)), screen::is_resume_menu(Some(&m)));
         // Half drawn it would be one question and whole another: two windows for one. It is asked once it stands still.
         if own_question(&m) && a.settling != sig { self.agent_mut(name).unwrap().settling = sig; return self.scan_soon(name, serial, 250) }
         let copies = m.options.iter().any(|o| re!(r"(?i)^copy\b").is_match(o));
-        self.show_question(name, json!({ "id": format!("menu-{}", now()), "kind": "menu", "sig": sig, "title": m.title, "message": m.body, "about": m.about, "code": m.code, "note": m.note, "question": m.question, "options": m.options, "account": account, "resume": resume, "copies": copies }));
+        self.show_question(name, json!({ "id": format!("menu-{}", now()), "kind": "menu", "sig": sig, "title": m.title, "message": m.body, "about": m.about, "code": m.code, "note": m.note, "question": m.question, "options": m.options, "account": account, "resume": resume, "copies": copies, "clipped": m.clipped }));
     }
     /// Menu keys one at a time, after the menu has settled.
     pub fn type_keys(&mut self, name: &str, keys: &str, first: i64) {
@@ -1394,4 +1402,15 @@ fn an_agent_put_on_an_account_stays_there_when_the_others_move() {
     let r = e.route(&spawn("x\n{\"provider\":\"codex\",\"account\":\"nobody\",\"body\":\"b\"}\n"), ""); assert!(r.unwrap_err().to_string().contains("ACC-2")); assert!(e.saved("x").is_none());
     assert_eq!(account_words(&e.accounts().choices("codex")), " · accounts: \"Default\", \"ACC-2\" (in use)"); assert_eq!(account_words(&e.accounts().choices("claude")), "");
     let _ = fs::remove_dir_all(root);
+}
+#[cfg(test)] mod clipped_menus {
+    use super::*;
+    fn menu(body: &str, clipped: bool) -> screen::Menu { screen::Menu { title: String::new(), body: body.into(), question: "Do you want to proceed?".into(), options: vec!["Yes".into(), "No".into()], selected: 0, numbered: true, about: String::new(), code: String::new(), note: String::new(), clipped } }
+    fn asked(m: &screen::Menu) -> Value { json!({ "message": m.body, "question": m.question, "options": m.options, "clipped": m.clipped }) }
+    #[test] fn a_long_command_drawn_again_is_the_same_question_and_another_one_is_not() {
+        let long = menu("first line of it\ncp -R one two\nplutil -replace name in the file", true); let less = menu("cp -R one two\nplutil -replace name in the file", true);
+        assert!(same_clipped(&asked(&long), &less)); assert!(same_clipped(&asked(&less), &long));
+        assert!(!same_clipped(&asked(&long), &menu("rm -r something else entirely here", true)));
+        assert!(!same_clipped(&asked(&menu(&long.body, false)), &menu(&less.body, false)));
+    }
 }

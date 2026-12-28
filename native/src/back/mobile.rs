@@ -646,6 +646,12 @@ impl Mobile {
                 let id = js::lit(Some(&a(0))); let item = Self::map_outputs(&call("outputs:list", json!([]))?, usize::MAX).into_iter().find(|o| s(&o["id"]) == id || s(&o["assetKey"]) == id).filter(|o| o["kind"] != "image").ok_or_else(|| anyhow!("This file is not there any more"))?;
                 let (port, path) = super::media_door::offer(&super::media_door::light(std::path::Path::new(&s(&item["assetKey"]))))?; let mut o = self.lines.open(device, OUTPUT, port); o["path"] = path.into(); o
             }
+            // (output, project): who made it and from what words; of a sound also how it looks, so the phone draws it as the computer does.
+            "outputs:about" => {
+                let id = js::lit(Some(&a(0))); let item = Self::map_outputs(&call("outputs:list", json!([]))?, usize::MAX).into_iter().find(|o| s(&o["id"]) == id || s(&o["assetKey"]) == id).ok_or_else(|| anyhow!("This file is not there any more"))?;
+                let file = std::path::PathBuf::from(s(&item["assetKey"])); let mut o = json!({ "made": self.maker_of(&a(1), &s(&item["agentName"]), &file, item["kind"] == "audio") });
+                if item["kind"] == "audio" { let shape = crate::play::Shape::of(&crate::play::read(&file)?); let (loud, said) = looks(&shape); o["loud"] = json!(loud); o["said"] = json!(said); o["secs"] = json!(shape.secs); } o
+            }
             "brain:skills" => { let r = call("skills:list", json!([]))?; if r.is_array() { r } else if r["skills"].is_array() { r["skills"].clone() } else { json!([]) } }
             "brain:templates" => { let r = call("templates:list", json!([]))?; let l = if r.is_array() { r } else { r["items"].clone() }; l.as_array().into_iter().flatten().map(|t| { let mut o = json!({ "name": s(&t["name"]), "provider": s(&t["provider"]), "scope": str_or(&t["scope"], "project") }); if js::truthy(&t["model"]) { o["model"] = t["model"].clone(); } if js::truthy(&t["description"]) { o["description"] = t["description"].clone(); } o }).collect::<Vec<_>>().into() }
             "brain:memory" => { let r = call("memory:get", json!([]))?; r["scopes"].as_object().into_iter().flatten().flat_map(|(scope, sc)| sc["entities"].as_array().cloned().unwrap_or_default().into_iter().map(move |e| (scope.clone(), e))).map(|(scope, e)| json!({ "name": s(&e["name"]), "scope": scope, "summary": s(&e["summary"]), "entityType": s(&e["entityType"]), "observations": e["observations"].as_array().into_iter().flatten().map(|o| if o.is_string() { o.clone() } else { json!(s(&o["text"])) }).collect::<Vec<_>>() })).collect::<Vec<_>>().into() }
@@ -707,6 +713,17 @@ impl Mobile {
         let short = |v: &Value| js::cut(&s(v).split_whitespace().collect::<Vec<_>>().join(" "), 200);
         l.into_iter().map(|n| json!({ "path": s(&n["path"]), "title": short(&n["title"]), "kind": short(&n["kind"]), "summary": short(&n["summary"]), "project": short(&n["project"]), "pinned": n["pinned"] == true, "updated": s(&n["updated"]) })).collect()
     }
+    /// The app that made a file: the last call of its kind the agent did before the file was there.
+    fn maker_of(&self, p: &Value, agent: &str, file: &std::path::Path, sound: bool) -> Value {
+        use crate::ui::makers::{self, Makes}; const BEFORE: i64 = 20 * 60_000; let kind = if sound { Makes::Sound } else { Makes::Picture };
+        let Some(at) = std::fs::metadata(file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64) else { return Value::Null };
+        let info = self.on(p, "info", json!([])).unwrap_or(Value::Null); let who = info["operations"].as_array().into_iter().flatten().flat_map(|o| o["agents"].as_array().into_iter().flatten()).find(|x| s(&x["name"]) == agent && js::truthy(&x["sessionId"])).cloned().unwrap_or(Value::Null);
+        let provider = s(&who["template"]["provider"]); if provider.is_empty() { return Value::Null }
+        let steps: Vec<Value> = super::activity::read_steps(&provider, &s(&info["workspace"]), &s(&who["sessionId"]), who["accountDir"].as_str(), 600).into_iter().filter(|x| s(&x["time"]).parse::<jiff::Timestamp>().is_ok_and(|t| { let t = t.as_millisecond(); t <= at + 1000 && t > at - BEFORE })).collect();
+        let Some(step) = crate::model::steps_of(&Value::from(steps)).into_iter().rev().find(|x| makers::app(x).is_some_and(|(id, does)| makers::makes(&id, &does) == Some(kind))) else { return Value::Null };
+        if sound { return makers::made(&[step], 0, 1).map_or(Value::Null, |m| json!({ "id": m.id, "name": makers::title(&m.id), "words": m.words.map(|w| js::cut(&w, 4000)), "spoken": m.spoken, "voice": m.voice })) }
+        makers::app(&step).map_or(Value::Null, |(id, _)| json!({ "id": id, "name": makers::title(&id) }))
+    }
     fn activity(&self, id: &str, cursor: &Value, limit: &Value, p: &Value) -> Result<Value> {
         let max = limit.as_f64().filter(|n| *n != 0.).unwrap_or(60.).clamp(1., 100.) as usize;
         let info = self.on(p, "info", json!([])).unwrap_or(Value::Null); let msgs = self.on(p, "chat:recent", json!([200])).unwrap_or(json!([])); let working = self.on(p, "agent:working", json!([id])).is_ok_and(|w| js::truthy(&w));
@@ -728,6 +745,16 @@ impl Mobile {
         let end = cursor.as_f64().map_or(events.len(), |c| (c.max(0.) as usize).min(events.len())); let start = end.saturating_sub(max);
         Ok(json!({ "events": events[start..end], "nextCursor": if start > 0 { json!(start) } else { Value::Null } }))
     }
+}
+/// A sound for a small screen: so many slices, whole numbers from 0 to 100.
+fn looks(shape: &crate::play::Shape) -> (Vec<u8>, Vec<u8>) {
+    const N: usize = 200; let whole = |v: f32| (v.clamp(0., 1.) * 100.).round() as u8;
+    (0..N).map(|i| { let (a, b) = (i as f32 / N as f32, (i as f32 + 0.9) / N as f32); (whole(shape.between(a, b)), whole(shape.said(b))) }).unzip()
+}
+#[test]
+fn a_sound_is_told_to_the_phone_in_few_numbers() {
+    let tape = crate::play::Tape { rate: 1000, data: (0..4000).map(|i| if i < 2000 { [0; 2] } else { [if i % 2 == 0 { 9000 } else { -9000 }; 2] }).collect() }; let shape = crate::play::Shape::of(&tape); let (loud, said) = looks(&shape);
+    assert_eq!((loud.len(), said.len()), (200, 200)); assert!(loud[..95].iter().all(|v| *v == 0) && loud[105..].iter().all(|v| *v > 90)); assert!(said[90] == 0 && said[199] == 100 && said.windows(2).all(|w| w[0] <= w[1]));
 }
 fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 fn hex_to(h: &str) -> Vec<u8> { (0..h.len() / 2).filter_map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()).collect() }
@@ -786,7 +813,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 10); assert_eq!(PROTOCOL["channels"]["changes:diff"]["since"], 10); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 11); assert_eq!(PROTOCOL["channels"]["outputs:about"]["since"], 11); assert_eq!(PROTOCOL["channels"]["changes:diff"]["since"], 10); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]
