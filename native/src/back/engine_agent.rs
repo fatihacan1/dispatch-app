@@ -1270,7 +1270,7 @@ fn agent_prompt(parts: PromptParts<'_>, coordination: bool, routing: bool) -> St
         tools,
     } = parts;
     let mut prompt = format!(
-        "{}{}\nCode index: use it before grep. dispatch index search <name or text> [more ...] [--in <part of a path>] prints where things are defined and used, as path:line; dispatch index outline <file> lists what a file defines; dispatch index show <name> prints its code. It is always current. grep is for patterns and for files outside this workspace.\nYou are {name}. You report to {report_to}. Squad: {squad}. {how} For optional interim updates on an assigned task, dispatch send --progress --to <lead> records progress without waking the lead. Use normal send for a final report or blocker. A message with line breaks, quotes or backticks gets cut by the shell: write it to a file and send it with dispatch send --to <agent> --file <path> (dispatch spawn takes --task-file <path> the same way). Keep reports to other agents short. Use dispatch list to see the squad.{}{boss_part}\nShared outputs: save every finished deliverable (images, video, audio, documents, exports) in {} so the user and the other agents can find it. Run dispatch outputs [agent] to see what the squad has produced and reuse those files by path. To show an image, video or audio in the chat, save it in that folder and write ![short description](<full path>) in your reply (images render and videos/audio play inline). Also download any image, video or audio produced by tools or plugins (MCP)—including URL-only results—into that folder and show it the same way.{}{}{}{apps}{memory_text}{agy_lazy}",
+        "{}{}\nCode index, optional: use it before grep in a big project (hundreds of thousands of lines) and whenever you need every use of a name; in a small project grep is as good. dispatch index search <name or text> [more ...] [--in <part of a path>] prints where things are defined and used, as path:line; dispatch index outline <file> lists what a file defines; dispatch index show <name> prints its code. It is always current.\nYou are {name}. You report to {report_to}. Squad: {squad}. {how} For optional interim updates on an assigned task, dispatch send --progress --to <lead> records progress without waking the lead. Use normal send for a final report or blocker. A message with line breaks, quotes or backticks gets cut by the shell: write it to a file and send it with dispatch send --to <agent> --file <path> (dispatch spawn takes --task-file <path> the same way). Keep reports to other agents short. Use dispatch list to see the squad.{}{boss_part}\nShared outputs: save every finished deliverable (images, video, audio, documents, exports) in {} so the user and the other agents can find it. Run dispatch outputs [agent] to see what the squad has produced and reuse those files by path. To show an image, video or audio in the chat, save it in that folder and write ![short description](<full path>) in your reply (images render and videos/audio play inline). Also download any image, video or audio produced by tools or plugins (MCP)—including URL-only results—into that folder and show it the same way.{}{}{}{apps}{memory_text}{agy_lazy}",
         body,
         workflows,
         if name == "boss" {
@@ -1305,11 +1305,11 @@ fn all_off_prompts_match_285fee5_bytes() {
     for (name, expected) in [
         (
             "boss",
-            "6d1e9100f999bc97c4eb5ef96f23b0d6925a3e969de618844b85ab5abad20bae",
+            "9420f63c3104cae0b4d6806ab767edb58cbee88a70173c8024388ca96066574a",
         ),
         (
             "worker",
-            "43d42eecba80b959756cd656f91499707702d62c5d28283b2ac75c07fde2d124",
+            "1def283da5e9aac8f9de2ad84377aebdf1685403a9e75029b8f57c393fa379cc",
         ),
     ] {
         let parts = || PromptParts {
