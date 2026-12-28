@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -108,6 +110,52 @@ func TestIndexSurvivesARestartACrashAndAWrongKey(t *testing.T) {
 		if out, err := runCLI(t, dir, info, "show", "x"); err != nil || out != "answer to /show\n" {
 			t.Fatal(info, out, err)
 		}
+	}
+}
+
+// Many files of crashed runs, all newer than the living one, neither hide it nor slow it down.
+func TestIndexIsFoundBehindManyDeadConnections(t *testing.T) {
+	dir := t.TempDir()
+	var seen url.Values
+	fakeIndex(t, dir, "connection-alive.json", "k", &seen)
+	_ = os.Chtimes(filepath.Join(dir, "connection-alive.json"), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
+	for i := range 20 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("connection-dead%d.json", i)), []byte(fmt.Sprintf(`{"port":%d,"token":"x"}`, port)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	out, err := askAny(indexConnections(dir), "search", url.Values{"q": {"x"}})
+	if err != nil || out != "answer to /search\n" {
+		t.Fatal(out, err)
+	}
+	if d := time.Since(start); d > 400*time.Millisecond {
+		t.Fatal("waited for the dead ones:", d)
+	}
+	// Of two living ones the newer is asked first, also when it is a little slower.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(40 * time.Millisecond)
+		_, _ = w.Write([]byte("newer"))
+	}))
+	defer slow.Close()
+	u, _ := url.Parse(slow.URL)
+	newer := filepath.Join(dir, "connection-newer.json")
+	if err := os.WriteFile(newer, []byte(`{"port":`+u.Port()+`,"token":"x"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		if out, err := askAny([]string{newer, filepath.Join(dir, "connection-alive.json")}, "search", nil); err != nil || out != "newer" {
+			t.Fatal(out, err)
+		}
+	}
+	if _, err := askAny(nil, "search", nil); err == nil {
+		t.Fatal("no connection must be an error")
 	}
 }
 

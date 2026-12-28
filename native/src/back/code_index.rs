@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::{HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant, UNIX_EPOCH}};
 
+/// Up to this many uses are shown whole: a list cut short by a few lines only sends an agent to grep for the rest.
+const ALL: usize = 20;
 const MAX_FILES: usize = 60000; const MAX_WALK: usize = 400000;
 fn language(ext: &str) -> Option<(&'static str, tree_sitter::Language)> {
     Some(match ext {
@@ -20,7 +22,7 @@ fn language(ext: &str) -> Option<(&'static str, tree_sitter::Language)> {
 }
 fn ext_of(rel: &str) -> String { js::ext(rel).to_lowercase() }
 /// Raised when the way symbols are read changes: a new file is then built, and an older Dispatch still running keeps its own.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 fn kind_of(t: &str) -> Option<&'static str> {
     Some(match t {
         "function_declaration" | "generator_function_declaration" | "function_definition" | "function_item" | "function_signature_item" => "function",
@@ -56,7 +58,7 @@ fn symbols(content: &str, lang: tree_sitter::Language) -> Vec<Sym> {
             let end = n.child_by_field_name("body").map(|b| b.start_byte()).unwrap_or(n.end_byte()); let mut sig = String::new();
             for w in content.get(n.start_byte()..end).unwrap_or("").split_whitespace() { if sig.len() + w.len() > 400 { break } if !sig.is_empty() { sig.push(' '); } sig.push_str(w); }
             let mut of = parent.to_string(); if let Some(r) = n.child_by_field_name("receiver") { of = text(r, src).trim_matches(['(', ')']).split_whitespace().last().unwrap_or("").trim_start_matches('*').into(); }
-            if matches!(k, "class" | "struct" | "interface") { inside = name.into(); }
+            if matches!(k, "class" | "struct" | "interface") { inside = name.into(); } else if matches!(k, "function" | "method") { inside = "".into(); } // a helper written inside a method is not a method
             out.push(Sym { name: name.into(), kind: if k == "function" && !of.is_empty() { "method" } else { k }, start: n.start_position().row as i64 + 1, end: n.end_position().row as i64 + 1, sig: js::cut(&sig, 240), parent: of });
         } }
         let mut c = n.walk(); let kids: Vec<_> = n.named_children(&mut c).collect(); for k in kids.into_iter().rev() { stack.push((k, inside.clone())); }
@@ -139,9 +141,13 @@ impl Inner {
     fn defs(&self, sql: &str, p: &[&dyn rusqlite::ToSql]) -> Vec<Def> { let db = self.db.lock().unwrap(); db.prepare(&format!("SELECT path,name,kind,start_line,end_line,signature,parent FROM symbols {sql}")).and_then(|mut st| st.query_map(p, |r| Ok(Def { path: r.get(0)?, name: r.get(1)?, kind: r.get(2)?, start: r.get(3)?, end: r.get(4)?, sig: r.get(5)?, parent: r.get(6)? }))?.collect()).unwrap_or_default() }
     /// Definitions of a name: the same name first, then names that start with it, then names that hold it. `Engine::watch` and `Engine.watch` ask for one owner.
     fn named(&self, q: &str, exact: bool) -> Vec<Def> {
-        let q = bare(q); let (owner, name) = q.rsplit_once("::").or_else(|| q.rsplit_once('.')).unwrap_or(("", q)); let owner = owner.rsplit([':', '.']).next().unwrap_or(""); if !is_name(name) { return vec![] }
+        let q = bare(q); let (owner, name) = q.rsplit_once("::").or_else(|| q.rsplit_once(':').filter(|(f, _)| f.contains('.'))).or_else(|| q.rsplit_once('.')).unwrap_or(("", q)); let owner = owner.rsplit([':', '.']).next().unwrap_or(""); if !is_name(name) { return vec![] }
         let like = name.replace('_', "\\_"); let (pre, any) = (format!("{like}%"), format!("%{like}%")); let pat = if exact { &like } else { &any };
-        self.defs("WHERE name LIKE ?1 ESCAPE '\\' AND (?4='' OR parent LIKE ?4) ORDER BY CASE WHEN name=?2 THEN 0 WHEN lower(name)=lower(?2) THEN 1 WHEN name LIKE ?3 ESCAPE '\\' THEN 2 ELSE 3 END, path, start_line LIMIT 200", &[pat, &name, &pre, &owner])
+        let found = self.defs("WHERE name LIKE ?1 ESCAPE '\\' AND (?4='' OR parent LIKE ?4) ORDER BY CASE WHEN name=?2 THEN 0 WHEN lower(name)=lower(?2) THEN 1 WHEN name LIKE ?3 ESCAPE '\\' THEN 2 ELSE 3 END, path, start_line LIMIT 200", &[pat, &name, &pre, &owner]);
+        if !found.is_empty() || owner.is_empty() { return found }
+        // `js::compare` or `src/js.rs:compare`: the file it is in, instead of the type it belongs to.
+        let at = q[..q.len() - name.len()].trim_end_matches([':', '.']).replace("::", "/").replace('\\', "/").to_lowercase(); let at = at.trim_start_matches("crate/").trim_start_matches("super/"); if at.is_empty() { return found }
+        self.defs("WHERE name=?1 ORDER BY path, start_line", &[&name]).into_iter().filter(|d| { let p = format!("/{}", d.path.to_lowercase()); let bare = p.rsplit_once('.').map_or(p.as_str(), |x| x.0); [p.as_str(), bare, bare.trim_end_matches("/mod")].iter().any(|x| x.ends_with(&format!("/{at}"))) }).collect()
     }
     /// Every file a text search may read; the walk is kept a few seconds because searches come in rows.
     fn texts(&self) -> Arc<Vec<String>> {
@@ -183,8 +189,8 @@ impl Inner {
             let starts: HashSet<(&str, i64)> = d.iter().map(|d| (d.path.as_str(), d.start)).collect(); let mut l: Vec<_> = l.iter().filter(|h| !starts.contains(&(files[h.0].as_str(), h.1))).collect(); if l.is_empty() { continue }
             // A common word is used everywhere: the lines in the language it is defined in come first.
             if known { let of: HashSet<String> = d.iter().map(|d| ext_of(&d.path)).collect(); l.sort_by_key(|h| !of.contains(&ext_of(&files[h.0]))); }
-            let most = if d.is_empty() { few * 2 } else { few }; let total: HashSet<usize> = l.iter().map(|h| h.0).collect(); out.push_str(&format!("{} in {} lines of {} files:\n", if known { "used" } else { "text" }, l.len(), total.len()));
-            let (mut shown, mut per) = (0, HashMap::<usize, usize>::new()); for h in &l { if shown == most { break } let n = per.entry(h.0).or_default(); *n += 1; if *n > 3 && total.len() > 1 { continue } shown += 1; out.push_str(&format!("{}:{}: {}\n", files[h.0], h.1, h.2)); }
+            let most = if d.is_empty() || terms.len() <= 3 && l.len() <= ALL { few * 2 } else { few }; let total: HashSet<usize> = l.iter().map(|h| h.0).collect(); out.push_str(&format!("{} in {} lines of {} files:\n", if known { "used" } else { "text" }, l.len(), total.len()));
+            let (mut shown, mut per) = (0, HashMap::<usize, usize>::new()); for h in &l { if shown == most { break } let n = per.entry(h.0).or_default(); *n += 1; if *n > 3 && total.len() > 1 && l.len() > most { continue } shown += 1; out.push_str(&format!("{}:{}: {}\n", files[h.0], h.1, h.2)); }
             if l.len() > shown { out.push_str(&format!("… {} more lines\n", l.len() - shown)); }
         }
         (out, ok)
@@ -223,13 +229,21 @@ impl Inner {
         self.note(what, &get("agent"), &terms, found, at.elapsed().as_millis()); httpd::Reply::Send(200, "text/plain; charset=utf-8", out.into_bytes())
     }
 }
+/// Removes the connection files that crashed runs left beside `mine`: nobody listens on their port any more.
+fn drop_dead(mine: &Path) {
+    let Some(rd) = mine.parent().and_then(|d| fs::read_dir(d).ok()) else { return };
+    for f in rd.flatten().map(|e| e.path()).filter(|f| f != mine && f.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("connection-") && n.ends_with(".json") })) {
+        let Some(port) = js::read_json(&f).and_then(|v| v["port"].as_u64()).and_then(|p| u16::try_from(p).ok()) else { continue };
+        if std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(3)).is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused) { let _ = fs::remove_file(&f); }
+    }
+}
 impl CodeIndex {
     /// Where the index of a project lives. Agents started before it is ready get this folder and find the connection in it.
     pub fn dir(root: &str) -> PathBuf { std::env::temp_dir().join("dispatch-code-index").join(format!("{:x}", Sha256::digest(js::full(root).as_bytes()))) }
     /// Starts indexing `root`; `indexing` is the user's skip/keep setting.
     pub fn start(root: &str, indexing: &Value) -> anyhow::Result<Self> {
         let dir = Self::dir(root); fs::create_dir_all(&dir)?;
-        let info = dir.join(format!("connection-{}.json", js::uuid())); let db = Connection::open(dir.join(format!("symbols-v{VERSION}.sqlite")))?; for old in ["symbols.sqlite", "symbols.sqlite-wal", "symbols.sqlite-shm"] { let _ = fs::remove_file(dir.join(old)); }
+        let info = dir.join(format!("connection-{}.json", js::uuid())); let db = Connection::open(dir.join(format!("symbols-v{VERSION}.sqlite")))?; for old in ["symbols.sqlite", "symbols.sqlite-wal", "symbols.sqlite-shm", "symbols-v2.sqlite", "symbols-v2.sqlite-wal", "symbols-v2.sqlite-shm"] { let _ = fs::remove_file(dir.join(old)); }
         db.execute_batch("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, hash TEXT NOT NULL, mtime_ms REAL, size INTEGER); CREATE TABLE IF NOT EXISTS symbols(path TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, signature TEXT NOT NULL, parent TEXT NOT NULL); CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name); CREATE INDEX IF NOT EXISTS symbols_path ON symbols(path);")?;
         let inner = Arc::new(Inner { root: PathBuf::from(root), db: Mutex::new(db), skipper: Mutex::new(Skipper::new(Path::new(root), indexing)), closed: Default::default(), era: Default::default(), revisions: Default::default(), pending: Default::default(), burst: Mutex::new((Instant::now(), 0)), left: AtomicU64::new(1), texts: Default::default() });
         let token = js::hex(24); let (me, t2) = (Arc::downgrade(&inner), token.clone()); // weak: the server outlives a closed index and must not keep its database open
@@ -239,6 +253,7 @@ impl CodeIndex {
             match me.upgrade() { Some(me) => me.answer(&req), None => httpd::json(503, &json!({ "error": "closed" })) }
         }))?;
         fs::write(&info, json!({ "port": port, "token": token }).to_string())?;
+        let mine = info.clone(); std::thread::spawn(move || drop_dead(&mine));
         let me = inner.clone(); let watch = notify::recommended_watcher(move |r: notify::Result<notify::Event>| { if let Ok(ev) = r { for p in &ev.paths { me.heard(p, &ev.kind); } } }).ok();
         let watch = watch.and_then(|mut w| w.watch(Path::new(root), RecursiveMode::Recursive).ok().map(|_| w));
         let me = inner.clone(); std::thread::Builder::new().name("code-index".into()).spawn(move || me.scan())?;
@@ -300,6 +315,17 @@ impl Drop for CodeIndex { fn drop(&mut self) { self.close(); } }
         // The same small stack the scan threads would run out of first.
         let n = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || names(".rs", &deep)).unwrap().join().unwrap(); assert!(n.contains(&"function before".to_string()), "{n:?}");
     }
+    #[test] fn a_start_clears_dead_connections_and_leaves_living_ones() {
+        let mut p = Project::new(&[("a.rs", "fn one() {}")]); let d = CodeIndex::dir(&p.dir.to_string_lossy()); let port = |l: &std::net::TcpListener| l.local_addr().unwrap().port();
+        let alive = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let gone = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); port(&l) };
+        for (n, t) in [("connection-dead.json", json!({ "port": gone, "token": "x" }).to_string()), ("connection-alive.json", json!({ "port": port(&alive), "token": "x" }).to_string()), ("connection-half.json", "{\"po".into())] { fs::write(d.join(n), t).unwrap(); }
+        p.start(json!({})); assert!(p.until(|_| !d.join("connection-dead.json").exists())); assert!(d.join("connection-alive.json").exists() && d.join("connection-half.json").exists() && p.has("one"));
+    }
+    #[test] fn a_name_can_be_given_with_its_file() {
+        let p = Project::new(&[("src/js.rs", "pub fn cut() {}\n"), ("src/ui/mod.rs", "pub fn cut() {}\n")]); let at = |q: &str| p.me().named(q, true).into_iter().map(|d| d.path).collect::<Vec<_>>();
+        for q in ["js::cut", "crate::js::cut", "src/js.rs:cut", "js.rs::cut", "src\\js.rs:cut"] { assert_eq!(at(q), ["src/js.rs"], "{q}"); } assert_eq!(at("ui::cut"), ["src/ui/mod.rs"]); assert!(at("s::cut").is_empty()); assert_eq!(at("cut").len(), 2);
+    }
+    #[test] fn a_helper_inside_a_method_is_a_function() { assert_eq!(names(".rs", "impl K { fn all(&self) { fn go() {} go() } fn b() {} }"), ["method K.all", "function go", "method K.b"]); assert_eq!(names(".ts", "class K { m() { function h() {} } n() {} }"), ["class K", "method K.m", "function h", "method K.n"]); }
     #[test] fn broken_code_still_gives_names() { let n = names(".rs", "fn good() {} fn bad( { let = ; fn later() {}"); assert!(n.contains(&"function good".to_string()), "{n:?}"); assert!(names(".ts", "").is_empty()); }
     #[test] fn exact_names_come_first_and_uses_are_whole_words() {
         let p = Project::new(&[("a.rs", "fn run_all() {}\nfn rerun() {}\n"), ("z.rs", "fn run() {}\nfn x() { run(); }\nfn y() { rerun(); }\n")]); let r = p.ask(&["run"]);
@@ -308,6 +334,11 @@ impl Drop for CodeIndex { fn drop(&mut self) { self.close(); } }
     }
     #[test] fn uses_in_the_same_language_come_first() { let p = Project::new(&[("a.ts", "const x = 1; watch(x);\n"), ("z.rs", "fn watch() {}\nfn y() { watch(); }\n")]); let r = p.ask(&["watch"]); assert!(r.find("z.rs:2:").unwrap() < r.find("a.ts:1:").unwrap(), "{r}"); }
     #[test] fn a_closed_index_lets_go_of_its_database() { let mut p = Project::new(&[("a.rs", "fn one() {}")]); let w = Arc::downgrade(p.me()); p.ix = None; assert!(p.until(|_| w.upgrade().is_none())); assert!(p.until(|p| { let d = CodeIndex::dir(&p.dir.to_string_lossy()); let _ = fs::remove_dir_all(&d); !d.exists() }), "the database is still open"); }
+    #[test] fn a_short_list_of_uses_is_whole() {
+        let uses = |n: usize| (0..n).map(|i| format!("fn u{i}() {{ target(); }}\n")).collect::<String>(); let p = Project::new(&[("a.rs", "struct K;\nimpl K { fn target() {} }\n"), ("b.rs", &uses(17)), ("c.rs", "fn c() { target(); }\n")]);
+        let r = p.ask(&["target"]); assert!(r.contains("used in 18 lines of 2 files") && r.contains("b.rs:17:") && r.contains("c.rs:1:") && !r.contains("more lines"), "{r}");
+        p.write("b.rs", &uses(40)); assert!(p.until(|p| p.has("u39"))); let r = p.ask(&["target"]); assert!(r.contains("more lines") && r.lines().count() < 16, "{r}");
+    }
     #[test] fn grep_habits_work() {
         let p = Project::new(&[("a.ts", "export function openTab(id: string) {}\nconst label = 'save (all) files?';\nlet x1 = 5, x22 = 6;\n")]);
         assert!(p.ask(&["export function openTab"]).contains("a.ts:1")); assert!(p.ask(&["OPENTAB"]).contains("a.ts:1")); assert!(p.ask(&["(all) files?"]).contains("a.ts:2"), "taken as plain text");

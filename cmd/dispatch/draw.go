@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"regexp"
 	"strconv"
 	"strings"
@@ -297,11 +298,39 @@ func drawFlow(l []string) (string, error) {
 			fmt.Fprintf(&b, `<path d="M%.1f %.1f l8 -5 v10 z" fill="%s"/>`, x, y, soft)
 		}
 	}
+	// Where arrows meet in one part, words stand where their own arrow starts. When one of those starts has more arrows, they are told together at the end.
+	round := func(i int) bool { return back[i] || level[edges[i].to]-level[edges[i].from] > 1 }
+	out, in, told := make([]int, len(names)), make([]int, len(names)), make([][]string, len(names))
+	for i, e := range edges {
+		if !round(i) {
+			out[e.from]++
+			in[e.to]++
+		}
+	}
+	early := make([]bool, len(names))
+	for n := range names {
+		early[n] = in[n] > 1
+	}
+	for i, e := range edges {
+		if !round(i) && e.say != "" && out[e.from] > 1 {
+			early[e.to] = false
+		}
+	}
+	// room is how wide words may be beside the arrow of a part before they reach the arrow of the next one.
+	room := func(n int) float64 {
+		row, x := rows[level[n]], at[n].x+at[n].w/2
+		for i, o := range row {
+			if o == n && i+1 < len(row) {
+				return at[row[i+1]].x + at[row[i+1]].w/2 - x - 16
+			}
+		}
+		return math.Min(200, drawW-x-12)
+	}
 	var said strings.Builder
 	lane := 0.0
 	for i, e := range edges {
 		f, t := at[e.from], at[e.to]
-		if back[i] || level[e.to]-level[e.from] > 1 {
+		if round(i) {
 			// Past other parts it goes round them, on the right.
 			x := wide + 8 + math.Mod(lane, 3)*12
 			lane++
@@ -315,10 +344,20 @@ func drawFlow(l []string) (string, error) {
 		}
 		x1, x2, y1, y2 := f.x+f.w/2, t.x+t.w/2, f.y+high, t.y
 		mid := y1 + 12
+		if early[e.to] {
+			mid = y2 - 16
+		}
 		fmt.Fprintf(&b, `<path d="M%.1f %.1f V%.1f H%.1f V%.1f" fill="none" stroke="%s" stroke-width="1.5" stroke-linejoin="round"/>`, x1, y1, mid, x2, y2-7, soft)
 		head(x2, y2-1, 0)
-		if e.say != "" {
-			said.WriteString(words(x2+9, y2-9, 14, "start", soft, "400", clip(e.say, math.Min(200, drawW-x2-12), 14)))
+		if e.say != "" && early[e.to] {
+			said.WriteString(words(x1+9, y1+17, 14, "start", soft, "400", clip(e.say, room(e.from), 14)))
+		} else if e.say != "" && !slices.Contains(told[e.to], e.say) {
+			told[e.to] = append(told[e.to], e.say)
+		}
+	}
+	for n, l := range told {
+		if len(l) > 0 {
+			said.WriteString(words(at[n].x+at[n].w/2+9, at[n].y-9, 14, "start", soft, "400", clip(strings.Join(l, ", "), room(n), 14)))
 		}
 	}
 	for i, n := range names {

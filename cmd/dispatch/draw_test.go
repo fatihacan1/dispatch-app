@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/xml"
+	"html"
 	"io"
 	"regexp"
 	"strconv"
@@ -87,6 +88,39 @@ func TestDrawSaysWhatIsWrong(t *testing.T) {
 	for _, bad := range [][]string{{}, {"bar", "T"}, {"pie", "T", "a=1", "b=2"}, {"bar", "T", "a=1"}, {"bar", "T", "a=-1", "b=2"}, {"flow", "T", "a"}, {"flow", "T", "a > "}, {"flow", "T", "a > a"}, {"flow", "T", "r > 1", "r > 2", "r > 3", "r > 4", "r > 5"}} {
 		if _, _, err := draw(bad); err == nil {
 			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+// Words of arrows that meet in one part, or that stand side by side, never lie on each other.
+func TestWordsOfAFlowStayApart(t *testing.T) {
+	word := regexp.MustCompile(`<text x="([\d.]+)" y="([\d.]+)" font-size="14" text-anchor="start"[^>]*>([^<]*)<`)
+	for _, l := range [][]string{
+		{"Files > Index: kept up to date", "Agent > Index: asks for a name"},
+		{"A > D: the first long one here", "B > D: the second long one", "C > D: the third long one"},
+		{"A > C: one", "A > D: two", "B > C: three", "B > D: four"},
+		{"A > B: a very long word or two here", "A > C: another very long one here", "A > D: and the last one of them"},
+	} {
+		svg := drawn(t, append([]string{"flow", "T"}, l...)...)
+		type said struct{ x, y, w float64 }
+		var all []said
+		for _, m := range word.FindAllStringSubmatch(svg, -1) {
+			x, _ := strconv.ParseFloat(m[1], 64)
+			y, _ := strconv.ParseFloat(m[2], 64)
+			all = append(all, said{x, y, float64(len([]rune(html.UnescapeString(m[3])))) * 7.84})
+		}
+		if len(all) < 2 {
+			t.Fatalf("%v: only %d words in %s", l, len(all), svg)
+		}
+		for i, a := range all {
+			if a.x+a.w > drawW {
+				t.Errorf("%v: words run out of the picture", l)
+			}
+			for _, b := range all[i+1:] {
+				if a.y == b.y && a.x < b.x+b.w && b.x < a.x+a.w {
+					t.Errorf("%v: words lie on each other", l)
+				}
+			}
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -81,7 +82,7 @@ func indexConnections(info string) []string {
 	}
 	sort.Slice(found, func(i, j int) bool { return age[found[i]].After(age[found[j]]) })
 	for _, f := range found {
-		if f != info && len(out) < 6 {
+		if f != info && len(out) < 60 {
 			out = append(out, f)
 		}
 	}
@@ -120,6 +121,46 @@ func askIndex(file, what string, q url.Values) (string, error) {
 	return string(body), err
 }
 
+// askAny asks every connection at once. The first in the list that answers wins; one further down waits a moment for those before it.
+// A crash leaves its file behind, and on Windows each dead one takes half a second to say no.
+func askAny(files []string, what string, q url.Values) (string, error) {
+	type reply struct {
+		i   int
+		out string
+		err error
+	}
+	replies := make(chan reply, len(files))
+	for i, f := range files {
+		go func() {
+			out, err := askIndex(f, what, q)
+			replies <- reply{i, out, err}
+		}()
+	}
+	err := errors.New("workspace index is unavailable")
+	silent := make([]bool, len(files))
+	best := reply{i: len(files)}
+	var late <-chan time.Time
+	for range files {
+		select {
+		case r := <-replies:
+			if silent[r.i] = r.err != nil; r.err != nil {
+				err = r.err
+			} else if r.i < best.i {
+				best = r
+				if late == nil {
+					late = time.After(150 * time.Millisecond)
+				}
+			}
+		case <-late:
+			return best.out, nil
+		}
+		if best.i < len(files) && !slices.Contains(silent[:best.i], false) {
+			return best.out, nil
+		}
+	}
+	return "", err
+}
+
 func runIndex(project string, args []string) {
 	what, in, terms, err := indexArgs(args)
 	fatal(err)
@@ -129,12 +170,10 @@ func runIndex(project string, args []string) {
 	err = errors.New("workspace index is unavailable")
 	// The index starts a moment after the app: an agent that is quicker waits for it.
 	for try := 0; try < 8 && info != ""; try++ {
-		for _, f := range indexConnections(info) {
-			var out string
-			if out, err = askIndex(f, what, q); err == nil {
-				fmt.Print(out)
-				return
-			}
+		var out string
+		if out, err = askAny(indexConnections(info), what, q); err == nil {
+			fmt.Print(out)
+			return
 		}
 		time.Sleep(400 * time.Millisecond)
 	}
