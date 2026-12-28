@@ -12,7 +12,7 @@ const CODEX: &str = "irm https://chatgpt.com/codex/install.ps1 | iex"; const COD
 pub const ALL: [Provider; 7] = [
     Provider { id: "claude", name: "Claude Code", bin: "claude", pkg: Some("@anthropic-ai/claude-code"), update: Some("claude update"), status: Some(&["auth", "status", "--json"]), login: &["auth", "login"], logout: Some(&["auth", "logout"]), models: None, install: "irm https://claude.ai/install.ps1 | iex", uninstall: "npm uninstall -g @anthropic-ai/claude-code", known: &["claude-fable-5-2", "claude-mythos-5-2", "claude-mythos-5-1", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] },
     Provider { id: "codex", name: "Codex", bin: "codex", pkg: Some("@openai/codex"), update: Some(CODEX), status: Some(&["login", "status"]), login: &["login"], logout: Some(&["logout"]), models: None, install: CODEX, uninstall: "npm uninstall -g @openai/codex", known: &["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] },
-    Provider { id: "antigravity", name: "Antigravity", bin: "agy", pkg: None, update: Some("agy update"), status: Some(&["models"]), login: &[], logout: None, models: Some(&["models"]), install: "irm https://antigravity.google/cli/install.ps1 | iex", uninstall: "Remove-Item -Recurse -Force \"$env:LOCALAPPDATA\\agy\"", known: &["default"] },
+    Provider { id: "antigravity", name: "Antigravity", bin: "agy", pkg: None, update: Some("agy update"), status: Some(&["models"]), login: &["login"], logout: Some(&["logout"]), models: Some(&["models"]), install: "irm https://antigravity.google/cli/install.ps1 | iex", uninstall: "Remove-Item -Recurse -Force \"$env:LOCALAPPDATA\\agy\"", known: &["default"] },
     Provider { id: "opencode", name: "OpenCode", bin: "opencode", pkg: Some("opencode-ai"), update: Some("npm install -g opencode-ai@latest"), status: Some(&["auth", "list"]), login: &["auth", "login"], logout: Some(&["auth", "logout"]), models: Some(&["models"]), install: "npm install -g opencode-ai", uninstall: "npm uninstall -g opencode-ai", known: &["default"] },
     Provider { id: "qoder", name: "Qoder", bin: "qodercli", pkg: Some("@qoder-ai/qodercli"), update: Some("npm install -g @qoder-ai/qodercli@latest"), status: Some(&["status", "--output", "json"]), login: &["login"], logout: None, models: Some(&["--list-models"]), install: "npm install -g @qoder-ai/qodercli", uninstall: "npm uninstall -g @qoder-ai/qodercli", known: &["default"] },
     Provider { id: "gemini", name: "Gemini CLI", bin: "gemini", pkg: Some("@google/gemini-cli"), update: Some("npm install -g @google/gemini-cli@latest"), status: None, login: &[], logout: None, models: None, install: "npm install -g @google/gemini-cli", uninstall: "npm uninstall -g @google/gemini-cli", known: &["default"] },
@@ -138,7 +138,7 @@ impl Ctx {
         let mut models = if !catalog.is_empty() { catalog } else if !codex.is_empty() { codex } else { with_known(p, &if id == "claude" { self.claude_bundle_models(None).into_iter().chain(base).collect() } else { base }) };
         if a["auth"] == "signed-in" && p.models.is_some() { models = self.refresh_models(resolve, id, if id == "antigravity" { status.as_ref() } else { None }, o)?; }
         let mut out = json!({ "id": id, "name": p.name, "installed": true, "version": version, "path": spec.args.last().cloned().filter(|x| !x.is_empty()).unwrap_or(spec.file.clone()) }); for (k, v) in a.as_object().unwrap() { out[k] = v.clone(); }
-        out["models"] = strongest_first(id, models).into(); out["canLogout"] = (p.logout.is_some() || id == "antigravity").into(); Ok(out)
+        out["models"] = strongest_first(id, models).into(); out["canLogout"] = p.logout.is_some().into(); Ok(out)
     }
     pub fn refresh_models(&self, resolve: Resolve, id: &str, recorded: Option<&Ran>, o: &Opts) -> Result<Vec<Value>> {
         let p = find(id)?; let mut models = vec![]; if id == "codex" { models = self.codex_cached_models(o.account_dir.as_deref()); } if id == "claude" { let c = self.claude_catalog_models(None); models = if c.is_empty() { with_known(p, &self.claude_bundle_models(None)) } else { c }; }
@@ -219,10 +219,7 @@ pub fn action_spec(resolve: Resolve, id: &str, kind: &str, o: &Opts) -> Result<S
     let p = find(id)?;
     #[cfg(not(windows))]
     if kind == "repair" && id == "opencode" { return Ok(shell(r#"base="${XDG_DATA_HOME:-$HOME/.local/share}"; t="$base/opencode"; if [ -e "$t" ]; then b="$t.backup-$(date +%Y%m%d-%H%M%S)-$RANDOM$RANDOM"; mv "$t" "$b" && echo "Backed up OpenCode data to $b"; else echo "OpenCode data directory not found"; fi"#, None)) }
-    #[cfg(not(windows))]
-    if kind == "logout" && id == "antigravity" { return Ok(shell(r#"if security delete-generic-password -s "gemini:antigravity" >/dev/null 2>&1; then echo "Signed out of Antigravity."; else echo "No saved Antigravity sign-in found."; fi"#, None)) }
     if kind == "repair" && id == "opencode" { return Ok(shell(r#"$base = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $env:USERPROFILE ".local\share" }; $target = Join-Path $base "opencode"; if (Test-Path -LiteralPath $target) { $backup = "$target.backup-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString("N"))"; Move-Item -LiteralPath $target -Destination $backup -ErrorAction Stop; Write-Host "Backed up OpenCode data to $backup" } else { Write-Host "OpenCode data directory not found" }"#, None)) }
-    if kind == "logout" && id == "antigravity" { return Ok(shell(r#"cmdkey /delete:gemini:antigravity; if ($LASTEXITCODE -eq 0) { Write-Host "Signed out of Antigravity." } else { Write-Host "No saved Antigravity sign-in found." }"#, None)) }
     let env_of = |c: &str| if c == CODEX { Some([("CODEX_NON_INTERACTIVE".to_string(), Value::from("1"))].into_iter().collect()) } else { p.pkg.filter(|_| re!(r"^npm\s+install\b").is_match(c)).map(allow_scripts) };
     let line = |c: &str| { #[cfg(windows)] if c.starts_with("npm ") { return super::runtimes::npm_script(c) } c.to_string() };
     // Whose Codex is it? Its own installer keeps it in a folder of its own; anything else came with npm.
@@ -231,7 +228,7 @@ pub fn action_spec(resolve: Resolve, id: &str, kind: &str, o: &Opts) -> Result<S
         let bin = resolve(p.bin)?;
         let q = |s: &str| if cfg!(windows) { format!("'{}'", s.replace('\'', "''")) } else { format!("'{}'", s.replace('\'', "'\\''")) };
         let call = |a: &[&str]| format!("{}{} {}", if cfg!(windows) { "& " } else { "" }, q(&bin.file), bin.args.iter().map(String::as_str).chain(a.iter().copied()).map(q).collect::<Vec<_>>().join(" "));
-        let out = if id == "antigravity" { if cfg!(windows) { "cmdkey /delete:gemini:antigravity | Out-Null".to_string() } else { "security delete-generic-password -s gemini:antigravity >/dev/null 2>&1".to_string() } } else { p.logout.map(call).unwrap_or_default() }; let login = if id == "antigravity" { call(&["login"]) } else { call(p.login) };
+        let out = p.logout.map(call).unwrap_or_default(); let login = call(p.login);
         return Ok(shell(&[out, login].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("; "), None))
     }
     if kind == "install" { return Ok(shell(&line(p.install), env_of(p.install))) }
@@ -246,6 +243,12 @@ pub fn action_spec(resolve: Resolve, id: &str, kind: &str, o: &Opts) -> Result<S
 #[cfg(test)] mod order {
     use super::*;
     fn sorted(p: &str, l: &[&str]) -> Vec<String> { strongest_first(p, l.iter().map(|x| Value::from(*x)).collect()).iter().map(|x| lit(Some(x))).collect() }
+    #[cfg(not(windows))]
+    #[test] fn another_antigravity_account_signs_out_first() {
+        let bin = |_: &str| Ok(Spec { file: "/bin/agy".into(), args: vec![], env: None });
+        let s = action_spec(&bin, "antigravity", "switch", &Opts::default()).unwrap(); assert!(s.args.iter().any(|a| a.contains("'/bin/agy' 'logout'; '/bin/agy' 'login'")), "{:?}", s.args);
+        assert_eq!(action_spec(&bin, "antigravity", "logout", &Opts::default()).unwrap().args, ["logout"]);
+    }
     #[test] fn the_strongest_and_newest_is_on_top() {
         assert_eq!(sorted("claude", &["claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-haiku-4-5-20251001", "claude-opus-4-8"]), ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-opus-4-8", "claude-haiku-4-5-20251001"]);
         assert_eq!(sorted("codex", &["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.1-terra", "gpt-6.3-astra", "gpt-6.2-sol", "default"]), ["default", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"]);

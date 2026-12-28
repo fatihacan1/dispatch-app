@@ -225,7 +225,8 @@ impl Engine {
         let o = m.overview(None, &Default::default())?;
         Ok(json!({ "vault": null, "settings": m.settings(), "scopes": scopes, "overview": { "text": o["text"], "shown": o["shown"], "total": o["total"], "tokens": o["tokens"] }, "activity": m.activity(200) })) // later (vault-ui): the vault part
     }
-    fn account_switched(&mut self, provider: &str) { if !self.host.account_changed(provider) { self.on_account_change(provider); } }
+    /// What was read about a sign-in counts for a minute; after a sign-in, a sign-out or a switch it is read again.
+    fn account_switched(&mut self, provider: &str) { forget_check(provider); if !self.host.account_changed(provider) { self.on_account_change(provider); } }
     /// Providers > Switch account: running agents of that provider move to the new account, a working one when its turn ends.
     /// New usage numbers go to every open tab (each shows the providers it uses).
     pub fn share_usage(&mut self, all: Value) { if !self.host.usage(&all) { self.on_usage(&all); } }
@@ -272,7 +273,7 @@ impl Engine {
         let spec = providers::action_spec(&|c| providers::resolve_command(c), id, kind, &o)?;
         let mut env: Vec<(String, String)> = o.env.iter().map(|(k, v)| (k.clone(), js::lit(Some(v)))).collect(); if let Some(e) = &spec.env { env.extend(e.iter().map(|(k, v)| (k.clone(), js::lit(Some(v))))); }
         let (id2, kind2, n2) = (id.to_string(), kind.to_string(), name.clone());
-        self.side_terminal(&name, &spec.file, spec.args.clone(), &js::home().to_string_lossy(), env, false, "", None, move |e, code| { e.notify("provider:done", json!({ "id": id2, "kind": kind2, "exitCode": code, "name": n2 })); if kind2 == "switch" && code == 0 { e.account_switched(&id2) } else { e.notify("accounts-changed", id2.into()) } }, None)?;
+        self.side_terminal(&name, &spec.file, spec.args.clone(), &js::home().to_string_lossy(), env, false, "", None, move |e, code| { forget_check(&id2); e.notify("provider:done", json!({ "id": id2, "kind": kind2, "exitCode": code, "name": n2 })); if kind2 == "switch" && code == 0 { e.account_switched(&id2) } else { e.notify("accounts-changed", id2.into()) } }, None)?;
         Ok(name)
     }
     fn account_add(&mut self, provider: &str, label: &Value) -> Result<Value> {
@@ -285,7 +286,7 @@ impl Engine {
         self.side_terminal(&name, &spec.file, spec.args.clone(), &js::home().to_string_lossy(), env, false, "", None, move |e, code| {
             let (email, plan) = accounts::meta(&p, &s(&acc["dir"])); if !email.is_empty() || !plan.is_empty() { let _ = e.accounts().update_meta(&p, &s(&acc["id"]), &json!({ "email": email, "plan": plan })); }
             let switched = accounts::has_login(&p, &s(&acc["dir"])) != Some(false) && e.accounts().activate(&p, &s(&acc["id"])).is_ok();
-            e.notify("provider:done", json!({ "id": p, "kind": "login", "exitCode": code, "name": n2 }));
+            forget_check(&p); e.notify("provider:done", json!({ "id": p, "kind": "login", "exitCode": code, "name": n2 }));
             if switched { e.account_switched(&p) } else { e.notify("accounts-changed", p.clone().into()) }
         }, None)?;
         Ok(json!({ "account": account, "terminal": name, "list": self.accounts().list(Some(provider)) }))
@@ -372,6 +373,7 @@ fn num0(v: &Value) -> Value { let n = super::small::number(v); if n.is_finite() 
 fn activity_num(n: f64) -> Value { super::activity::num(n) }
 fn go(reply: Reply, f: Box<dyn FnOnce() -> Result<Value> + Send>) { std::thread::spawn(move || reply(f())); }
 static SKILL_PREVIEW: Mutex<Option<skills::Skills>> = Mutex::new(None);
+fn forget_check(id: &str) { PROVIDER_CHECKS.lock().unwrap().remove(id); }
 pub static PROVIDER_CHECKS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (i64, Value)>>> = std::sync::LazyLock::new(Default::default);
 pub(super) static USAGE: std::sync::OnceLock<usage::Usage> = std::sync::OnceLock::new();
 

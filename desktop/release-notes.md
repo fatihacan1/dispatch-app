@@ -1,3 +1,7 @@
+0.2.64
+- **On the Mac, a click on the Dock icon brings the window back** after you closed it. Until now only the icon in the menu bar did.
+- **Another account shows at once.** After a sign-in, a sign-out or a switch, Dispatch reads the account again instead of showing the old one for up to a minute. "Use another account" for Antigravity now really signs the old one out first.
+- **Messages from a schedule** say "Scheduler" with a clock instead of "Local AI", and fold to the title of the schedule.
 0.2.63
 - **Running tools are bright in the panel, the others are faded.** It was the wrong way round. Under each one that is off stands "Start", so you see that you can click it.
 - **The panel has a second picture:** a craftsman takes a tool from the wall by lantern light. Each time you open the panel, the pictures roll on by one.

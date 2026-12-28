@@ -38,6 +38,13 @@ fn stamp(iso: &str) -> i64 { iso.parse::<jiff::Timestamp>().map(|s| s.as_millise
 pub fn came_from(text: &str) -> (Option<&'static str>, &str) { for (a, b) in [("[via Telegram", "telegram"), ("[via Mobile", "mobile")] { if text.starts_with(a) && let Some(i) = text.find(']') { return (Some(b), text[i + 1..].trim_start()) } } (None, text) }
 /// Orders and reports between agents stay out of the way: one sentence until clicked.
 fn folds(from: &str, to: &str, text: &str) -> bool { !matches!(from, "you" | "user") && !matches!(to, "you" | "user") && text.chars().count() > 220 }
+/// The name over a message. The clock of Dispatch sends the tasks of a schedule; it is no agent and has no provider.
+fn shown_name(from: &str) -> SharedString { if from == "scheduler" { crate::lang::tr("Scheduler") } else { from.to_string().into() } }
+/// What a folded message says: its first sentence, or the title of the schedule that sent it ("[Schedule id · title] task").
+fn folded(from: &str, text: &str) -> String {
+    let title = (from == "scheduler").then(|| text.strip_prefix("[Schedule ")?.split_once("] ")?.0.split_once(" · ").map(|x| x.1.to_string())).flatten();
+    title.filter(|x| !x.is_empty()).unwrap_or_else(|| parts::first_sentence(text))
+}
 /// Where the web links are in a text, without the punctuation around them.
 fn link_spots(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut out = vec![]; let mut from = 0;
@@ -66,7 +73,7 @@ pub fn bites(text: &str) -> Vec<String> {
 pub struct Recipients(pub Point<Pixels>);
 impl EventEmitter<Recipients> for Chat {}
 /// Round picture with a ring in the sender's colour: the crown is the boss, the others show their provider.
-fn avatar(name: &str, mine: bool, who: &str, tone: Hsla, cx: &App) -> Div { let th = t(cx); row().size(px(36.)).flex_none().justify_center().rounded_full().bg(th.raised).border_2().border_color(tone).child(if mine { icon("user", 18., th.text).into_any_element() } else if name == "boss" { img("crown.svg").size(px(20.)).into_any_element() } else if name == "dispatch" { img("logo-small.png").size(px(20.)).into_any_element() } else if who.is_empty() { icon("terminal", 18., th.text_2).into_any_element() } else { provider(who, 18.).into_any_element() }) }
+fn avatar(name: &str, mine: bool, who: &str, tone: Hsla, cx: &App) -> Div { let th = t(cx); row().size(px(36.)).flex_none().justify_center().rounded_full().bg(th.raised).border_2().border_color(tone).child(if mine { icon("user", 18., th.text).into_any_element() } else if name == "boss" { img("crown.svg").size(px(20.)).into_any_element() } else if name == "dispatch" { img("logo-small.png").size(px(20.)).into_any_element() } else if name == "scheduler" { icon("clock", 18., th.text_2).into_any_element() } else if who.is_empty() { icon("terminal", 18., th.text_2).into_any_element() } else { provider(who, 18.).into_any_element() }) }
 
 impl Chat {
     fn provider_of(&self, name: &str, cx: &App) -> String { let s = self.store.read(cx); s.agents.iter().find(|a| a.name == name).map(|a| a.provider.clone()).filter(|p| !p.is_empty()).or_else(|| s.providers.get(name).cloned()).unwrap_or_default() }
@@ -263,15 +270,15 @@ impl Chat {
         let same = ix > 0 && r.worked.is_none() && self.rows.get(ix - 1).is_some_and(|p| p.from == r.from && p.to == r.to && r.at - p.at < 5 * 60_000); let who = self.provider_of(&r.from, cx);
         let copy = row().id(("copy", key)).control("Copy message").absolute().top(px(5.)).right(px(7.)).group_hover("msg", |s| s.opacity(1.)).opacity(if done { 1. } else { 0. }).cursor_pointer().size(px(24.)).justify_center().rounded(px(th.shape.sm)).bg(if r.mine { th.bg } else { th.raised }).soft(th.hover).child(icon(if done { "check" } else { "copy" }, 13., if done { th.working } else { th.text_3 }))
             .on_click(move |_, _, cx| { cx.write_to_clipboard(ClipboardItem::new_string(text.clone())); me2.update(cx, |s, cx| { s.copied = Some(key); cx.notify(); cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_millis(1400)).await; let _ = this.update(cx, |s, cx| { if s.copied == Some(key) { s.copied = None; cx.notify(); } }); }).detach(); }); });
-        let face = col().w(px(52.)).flex_none().items_center().gap(px(3.)).when(!same, |d| d.child(avatar(&r.from, r.mine, &who, tone, cx)).child(div().max_w(px(52.)).truncate().text_size(px(11.)).text_color(th.text_2).child(if r.mine { "you".to_string() } else { r.from.clone() })));
+        let face = col().w(px(52.)).flex_none().items_center().gap(px(3.)).when(!same, |d| d.child(avatar(&r.from, r.mine, &who, tone, cx)).child(div().max_w(px(52.)).truncate().text_size(px(11.)).text_color(th.text_2).child(if r.mine { "you".into() } else { shown_name(&r.from) })));
         let mark = r.via.map(|v| if v == "mobile" { icon("phone", 12., th.text_3).into_any_element() } else {
             // The logo is a disc with the plane cut out: the white disc behind it makes the plane white.
             div().relative().size(px(12.)).flex_none().child(div().absolute().inset(px(1.5)).rounded_full().bg(white())).child(svg().absolute().inset_0().path("tools/telegram.svg").size(px(12.)).text_color(rgb(0x2aabee))).into_any_element() });
-        let meta = row().gap(px(8.)).pr(px(26.)).text_size(px(12.)).children(mark).when(!r.mine, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).text_color(tone).child(r.from.clone()))).when(!r.mine && !matches!(r.from.as_str(), "boss" | "dispatch"), |d| d.child(div().text_color(th.text_3).child(provider_name(&who)))).child(div().text_color(th.text_3).child(format!("→ {}", r.to))).child(mono(r.time.clone(), 11., cx).text_color(th.text_3));
+        let meta = row().gap(px(8.)).pr(px(26.)).text_size(px(12.)).children(mark).when(!r.mine, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).text_color(tone).child(shown_name(&r.from)))).when(!r.mine && !matches!(r.from.as_str(), "boss" | "dispatch" | "scheduler"), |d| d.child(div().text_color(th.text_3).child(provider_name(&who)))).child(div().text_color(th.text_3).child(format!("→ {}", r.to))).child(mono(r.time.clone(), 11., cx).text_color(th.text_3));
         let list = || col().gap(px(4.)).children(r.parts.iter().flatten().take(r.seen).enumerate().map(|(i, p)| self.part((key as usize) * 100 + i, p, r.fresh && !r.mine, me, cx))).into_any_element(); let (m, fold) = (me.clone(), key * 1000 + 998);
         let words: AnyElement = if folds(&r.from, &r.to, &r.text) {
             let open = self.is_open(fold); let over = th.text;
-            col().w_full().child(div().id(("fold", key)).control("Open message").flex().items_start().gap(px(8.)).w_full().cursor_pointer().text_color(if open { th.text_3 } else { th.text_2 }).hover(move |s| s.text_color(over)).child(div().flex_1().min_w_0().when(!open, |d| d.truncate()).when(open, |d| d.text_size(px(13.))).child(parts::first_sentence(&r.text))).child(div().pt(px(4.)).child(self.chevron(fold, open, 0., 180., th.text_3, cx))).on_click(move |_, _, cx| m.update(cx, |s, cx| s.flip(fold, cx))))
+            col().w_full().child(div().id(("fold", key)).control("Open message").flex().items_start().gap(px(8.)).w_full().cursor_pointer().text_color(if open { th.text_3 } else { th.text_2 }).hover(move |s| s.text_color(over)).child(div().flex_1().min_w_0().when(!open, |d| d.truncate()).when(open, |d| d.text_size(px(13.))).child(folded(&r.from, &r.text))).child(div().pt(px(4.)).child(self.chevron(fold, open, 0., 180., th.text_3, cx))).on_click(move |_, _, cx| m.update(cx, |s, cx| s.flip(fold, cx))))
                 .when(self.showing(fold), |d| d.child(motion::unfold(("fold-body", key), open, 0., self.height(fold, 0.), div().pt(px(8.)).child(list()).into_any_element()))).into_any_element()
         } else if r.mine && !r.text.contains(parts::MARK) && r.text.lines().map(|l| l.chars().count() / 60 + 1).sum::<usize>() <= 6 {
             // A short one can never be too tall. It is simply there: unfolding made each bubble stand empty for a moment when a project came to the front.
@@ -354,6 +361,11 @@ impl Render for Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[::core::prelude::v1::test] fn a_schedule_folds_to_its_title() {
+        assert_eq!(folded("scheduler", "[Schedule 7eb0f4bb · Check after the update] Dispatch was closed. Look at the log."), "Check after the update");
+        assert_eq!(folded("coder", "[Schedule 7eb0f4bb · Title] The build is finished now. More."), parts::first_sentence("[Schedule 7eb0f4bb · Title] The build is finished now. More."));
+        assert_eq!(folded("scheduler", "Something else entirely happened. More."), "Something else entirely happened.");
+    }
     #[::core::prelude::v1::test] fn an_answer_is_cut_without_losing_a_letter() {
         for t in ["", "Evet.", "Şu an **üç** işim var:\n\n- biri ğüşıöç\n- 👩‍🚀 diğeri", &"uzun bir cevap ".repeat(900)] { let b = bites(t); assert_eq!(b.concat(), t); assert!(b.len() <= 60, "{} pieces", b.len()); }
     }

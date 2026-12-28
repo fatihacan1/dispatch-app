@@ -18,7 +18,10 @@ fn main() {
         let f = core::own_files().join("crash.log"); let old = std::fs::read_to_string(&f).unwrap_or_default(); let new = format!("{} {} {p}\n{}\n=====\n", jiff::Zoned::now(), env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
         let kept: Vec<&str> = old.split("=====\n").filter(|x| !x.trim().is_empty()).collect(); let kept = kept[kept.len().saturating_sub(9)..].iter().map(|x| format!("{x}=====\n")).collect::<String>(); let _ = std::fs::write(&f, kept + &new); usual(p);
     }));
-    gpui_kit::application().with_assets(assets::Source).run(move |cx| {
+    let app = gpui_kit::application().with_assets(assets::Source);
+    // Closing only hides the window: a click on the Dock icon brings it back.
+    #[cfg(target_os = "macos")] app.on_reopen(|_| shell::show());
+    app.run(move |cx| {
         gpui_kit::init(cx); theme::load(cx).expect("the built-in theme is valid");
         let k: [&str; 4] = if cfg!(target_os = "macos") { ["cmd-b", "cmd-t", "cmd-k", "cmd-q"] } else { ["ctrl-b", "ctrl-t", "ctrl-k", "ctrl-q"] };
         cx.bind_keys([KeyBinding::new(k[0], ui::ToggleSide, None), KeyBinding::new(k[1], ui::ToggleTerminal, None), KeyBinding::new(k[2], ui::ToggleSearch, None), KeyBinding::new(k[3], ui::Quit, None)]);
