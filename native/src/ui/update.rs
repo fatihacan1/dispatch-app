@@ -8,7 +8,9 @@ use std::rc::Rc;
 
 /// What this version brought, when it came with a note: the first line of release-notes.md names the version it belongs to.
 pub fn note() -> Option<&'static str> { note_for(include_str!("../../../desktop/release-notes.md"), env!("CARGO_PKG_VERSION")) }
-fn note_for<'a>(file: &'a str, version: &str) -> Option<&'a str> { let (head, text) = file.split_once('\n')?; (head.trim_start_matches('#').trim() == version && !text.trim().is_empty()).then(|| text.trim()) }
+fn note_for<'a>(file: &'a str, version: &str) -> Option<&'a str> { let (head, text) = file.split_once('\n')?; let text = &text[..next_version(text)]; (head.trim_start_matches('#').trim() == version && !text.trim().is_empty()).then(|| text.trim()) }
+/// Where the note of the version before begins: a line with nothing but a version number.
+fn next_version(text: &str) -> usize { let mut at = 0; for l in text.split_inclusive('\n') { let v = l.trim_start_matches('#').trim(); if v.split('.').count() == 3 && v.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) { return at } at += l.len(); } at }
 
 /// The words of the bottom bar, and whether an update is ready to install.
 pub fn words(u: &Value, said: &str) -> (String, bool) {
@@ -52,7 +54,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[::core::prelude::v1::test] fn a_note_belongs_to_one_version() { assert_eq!(note_for("0.2.0\n- a\n", "0.2.0"), Some("- a")); assert_eq!(note_for("# 0.2.0\r\n- a", "0.2.0"), Some("- a")); assert_eq!(note_for("0.2.0\n- a", "0.2.1"), None); assert_eq!(note_for("0.2.0\n\n", "0.2.0"), None); }
+    #[::core::prelude::v1::test] fn a_note_belongs_to_one_version() { assert_eq!(note_for("0.2.0\n- a\n", "0.2.0"), Some("- a")); assert_eq!(note_for("# 0.2.0\r\n- a", "0.2.0"), Some("- a")); assert_eq!(note_for("0.2.0\n- a", "0.2.1"), None); assert_eq!(note_for("0.2.0\n\n", "0.2.0"), None); assert_eq!(note_for("0.2.1\n- b\n- c\n0.2.0\n- a\n", "0.2.1"), Some("- b\n- c")); }
     #[::core::prelude::v1::test] fn the_bottom_bar_says_where_an_update_is() {
         assert_eq!(words(&json!({ "current": "0.2.0" }), ""), ("v0.2.0".into(), false)); assert_eq!(words(&json!({ "current": "0.2.0" }), "up to date").0, "v0.2.0 · up to date");
         assert_eq!(words(&json!({ "current": "0.2.0", "available": "0.2.1", "progress": 41.6 }), "").0, "v0.2.0 · downloading 0.2.1 · 42%"); assert_eq!(words(&json!({ "available": "0.2.1", "ready": true }), ""), ("Update to 0.2.1".into(), true));

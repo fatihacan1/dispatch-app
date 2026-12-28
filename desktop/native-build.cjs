@@ -5,7 +5,8 @@ const pkg = require('./package.json'), version = /^version = "(.+)"/m.exec(fs.re
 // The optional note of this update: release-notes.md counts only when its first line names this version.
 // The app shows it twice: before the update is installed, and later under the notes button next to the version.
 const [head, ...text] = (() => { try { return fs.readFileSync(path.join(__dirname, 'release-notes.md'), 'utf8').split(/\r?\n/); } catch { return ['']; } })();
-const notes = head.replace(/^#\s*/, '').trim() === version ? text.join('\n').trim() : '';
+const next = text.findIndex(l => /^#?\s*\d+\.\d+\.\d+\s*$/.test(l)), own = next < 0 ? text : text.slice(0, next); // the versions below have had their note
+const notes = head.replace(/^#\s*/, '').trim() === version ? own.join('\n').trim() : '';
 // The folder is put together by scripts/dist-native.cjs; this only makes the installer out of it. The name, the id and the
 // kind of installer stay what they always were, so every installed Dispatch is updated in place.
 module.exports = {

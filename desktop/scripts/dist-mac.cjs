@@ -93,7 +93,8 @@ function pack() {
   const bytes = fs.readFileSync(path.join(out, zip)), sha = crypto.createHash('sha512').update(bytes).digest('base64');
   // The optional note of this update, as for Windows: release-notes.md counts only when its first line names this version.
   const [head, ...text] = (() => { try { return fs.readFileSync(path.join(desktop, 'release-notes.md'), 'utf8').split(/\r?\n/); } catch { return ['']; } })();
-  const notes = head.replace(/^#\s*/, '').trim() === version ? text.join('\n').trim() : '';
+  const next = text.findIndex(l => /^#?\s*\d+\.\d+\.\d+\s*$/.test(l)), own = next < 0 ? text : text.slice(0, next); // the versions below have had their note
+  const notes = head.replace(/^#\s*/, '').trim() === version ? own.join('\n').trim() : '';
   fs.writeFileSync(path.join(out, 'latest-mac.yml'), `version: ${version}\nfiles:\n  - url: ${zip}\n    sha512: ${sha}\n    size: ${bytes.length}\npath: ${zip}\nsha512: ${sha}\n`
     + (notes ? `releaseNotes: |-\n${notes.split('\n').map(l => l ? `  ${l}` : '').join('\n')}\n` : '') + `releaseDate: '${new Date().toISOString()}'\n`);
 }
