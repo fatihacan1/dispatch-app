@@ -71,7 +71,9 @@ function grow(t,since,ms){WIN[2]=t;go(true,since,ms)}
 function shrink(x,y,w,h,since,ms){SPOT={x:x+SIDE,y:y+RIM,w:w-2*SIDE,h:h-2*RIM};go(false,since,ms)}
 // A picture of it, for when something of the window lies over the chat.
 function still(){const k=devicePixelRatio,s=SPOT,c=document.createElement("canvas"),w=s.w+2*SIDE,h=s.h+2*RIM;c.width=w*k;c.height=h*k;const x=c.getContext("2d");x.scale(k,k);x.fillStyle="GROUND";x.fillRect(0,0,w,h);try{x.filter=`blur(${9*k}px) saturate(1.6) brightness(1.35)`;x.drawImage($("glow"),SIDE,RIM,s.w,s.h);x.filter="none";x.beginPath();x.roundRect(SIDE,RIM,s.w,s.h,14);x.clip();x.drawImage(m,SIDE,RIM,s.w,s.h)}catch{}say({still:c.toDataURL("image/jpeg",.93)})}
-let told=false;function ready(){if(told||m.readyState<2||(home&&!SPOT))return;told=true;light(1e9);lit=0;draw();requestAnimationFrame(()=>requestAnimationFrame(()=>say({shown:true})))}
-m.onloadedmetadata=()=>{$("end").textContent=clock(m.duration);draw()};m.ondurationchange=()=>$("end").textContent=clock(m.duration);m.onloadeddata=ready;onresize=()=>{if(!home)draw()};
-m.onplay=m.onpause=m.onvolumechange=state;m.ontimeupdate=m.onprogress=time;m.onseeked=()=>{lit=0;light(1e9)};m.onerror=()=>say({error:true});sign();state();draw();if(!home)$("size").style.display="none";(function run(now){if(!m.paused){time();light(now)}requestAnimationFrame(run)})(0);
+let told=false;function ready(){if(told||m.readyState<2||(home&&!SPOT))return;told=true;light(1e9);lit=0;draw();
+// A page that is not drawn gets no frames: then the clock says it.
+let said=false;const tell=()=>{if(!said){said=true;say({shown:true})}};requestAnimationFrame(()=>requestAnimationFrame(tell));setTimeout(tell,400)}
+m.onloadedmetadata=()=>{$("end").textContent=clock(m.duration);draw()};m.ondurationchange=()=>$("end").textContent=clock(m.duration);m.onloadeddata=m.oncanplay=ready;onresize=()=>{if(!home)draw()};
+m.onplay=m.onpause=m.onvolumechange=state;m.ontimeupdate=m.onprogress=time;m.onseeked=()=>{lit=0;light(1e9)};m.onerror=()=>say({error:true});sign();state();draw();if(!home)$("size").style.display="none";(function run(now){if(!m.paused){time();light(now)}requestAnimationFrame(run)})(0);say({here:true});
 </script>

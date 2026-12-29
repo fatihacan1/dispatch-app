@@ -9,12 +9,14 @@ use futures::{StreamExt as _, channel::mpsc::{UnboundedSender, unbounded}};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use gpui_webview::WebView;
 use serde_json::{Value, json};
-use std::{cell::Cell, path::PathBuf, sync::Arc, time::SystemTime};
+use std::{cell::Cell, path::PathBuf, sync::Arc, time::{Duration, Instant, SystemTime}};
 
 /// Room for the light left and right of the video in the chat, and over and under it.
 pub const SIDE: f32 = 14.; pub const RIM: f32 = 20.;
 /// Only Windows can let a part of a page through; elsewhere the page has the size of its place, and it opens at once.
 const PARTS: bool = cfg!(windows); const GROWS: f64 = if PARTS { 440. } else { 1. }; const SHRINKS: f64 = if PARTS { 380. } else { 1. };
+/// So long a film may take to open.
+const PATIENCE: Duration = Duration::from_secs(20);
 /// `since` is in milliseconds of the clock the page has, too.
 #[derive(Clone, Copy, PartialEq)] enum At { Chat, Moving { up: bool, since: f64 }, Full }
 pub enum FilmEvent { /** It takes the whole window. */ Grow, /** It is back in the chat, or closed when it was never there. */ Small }
@@ -26,7 +28,7 @@ type Box4 = (i32, i32, i32, i32);
 pub struct Film {
     pub path: PathBuf, view: Option<Entity<WebView>>, at: At, /* it has a place in the chat */ home: bool, shown: bool, error: String, pub focus: FocusHandle,
     spot: Cell<Option<Spot>>, /* the chat drew it this time */ seen: Cell<bool>, away: bool, /* the top of the video's place inside the page, and the top of the page in the window */ base: Cell<i32>, top: Cell<i32>,
-    told: Cell<Option<(i32, i32, i32, i32, i32, i32)>>, covered: bool, still: Option<Arc<RenderImage>>, shot: u64, send: UnboundedSender<News>,
+    told: Cell<Option<(i32, i32, i32, i32, i32, i32)>>, covered: bool, still: Option<Arc<RenderImage>>, shot: u64, born: Instant, send: UnboundedSender<News>,
 }
 impl EventEmitter<FilmEvent> for Film {}
 fn css(c: Hsla) -> String { let c = Rgba::from(c); let n = |x: f32| (x * 255.).round() as u8; format!("rgb({},{},{})", n(c.r), n(c.g), n(c.b)) }
@@ -49,7 +51,9 @@ impl Film {
             let made = web::build("dispatch-play", String::new(), move |r| if r.uri().path() == "/file" { web::part(&file, r.headers().get("range").and_then(|v| v.to_str().ok())) } else { web::reply(200, "text/html; charset=utf-8", page.clone()) }, move |v| { let _ = out.unbounded_send(News::Said(v)); }, at).await;
             let _ = me.update_in(cx, |s, window, cx| { match made { Ok(v) => { let v = WebView::new(v, window, cx); s.view = Some(cx.new(|_| v)); } Err(e) => s.error = e.to_string() } cx.notify(); });
         }).detach();
-        Self { path, view: None, at: if home { At::Chat } else { At::Full }, home, shown: false, error: String::new(), focus: cx.focus_handle(), spot: Default::default(), seen: Default::default(), away: false, base: Cell::new(-1), top: Cell::new(0), told: Default::default(), covered: false, still: None, shot: 0, send }
+        // One that does not open says so, and can be opened outside.
+        if home { cx.spawn(async move |this, cx| loop { cx.background_executor().timer(PATIENCE).await; let more = this.update(cx, |s: &mut Self, cx| { if s.shown || !s.error.is_empty() { return false } if s.away || s.covered { return true } s.view = None; s.error = "This file cannot be played here.".into(); cx.notify(); false }); if !more.unwrap_or(false) { break } }).detach(); }
+        Self { path, view: None, at: if home { At::Chat } else { At::Full }, home, shown: false, error: String::new(), focus: cx.focus_handle(), spot: Default::default(), seen: Default::default(), away: false, base: Cell::new(-1), top: Cell::new(0), told: Default::default(), covered: false, still: None, shot: 0, born: Instant::now(), send }
     }
     pub fn full(&self) -> bool { self.at != At::Chat }
     fn script(&self, js: String, cx: &App) { if let Some(v) = &self.view { let _ = v.read(cx).raw().evaluate_script(&js); } }
@@ -60,7 +64,9 @@ impl Film {
             News::Still(shot, r) => { if shot != self.shot || !self.covered { return } self.still = r; cx.notify(); cx.on_next_frame(window, |_, w, cx| { cx.notify(); cx.on_next_frame(w, |s, _, cx| if s.covered { s.hide(cx); }); }); return }
         };
         let is = |k: &str| v[k] == json!(true);
-        if is("shown") { self.shown = true; cx.notify(); }
+        // The page is there: what was told before it could listen is told again.
+        if is("here") { self.told.set(None); cx.notify(); }
+        else if is("shown") { self.shown = true; cx.notify(); }
         else if is("error") { self.view = None; self.error = "This file cannot be played here.".into(); cx.notify(); }
         else if is("folder") { cx.reveal_path(&self.path); } else if is("outside") { self.script("m.pause()".into(), cx); cx.open_with_system(&self.path); }
         else if is("back") { self.focus_back(cx); } else if let Some(d) = v["wheel"].as_f64() { wheel(window, d as f32); }
@@ -100,8 +106,9 @@ impl Film {
     /// The browser over its still, in the chat. It is a little larger than the still: the light needs room.
     pub fn seat(me: &Entity<Self>, cx: &App) -> AnyElement {
         let th = t(cx); let s = me.read(cx); let film = me.clone();
-        if !s.error.is_empty() { return row().absolute().inset_0().justify_center().rounded(px(14.)).bg(black().opacity(0.6)).text_size(px(13.)).text_color(th.text_2).child(tr(&s.error)).into_any_element() }
-        div().absolute().left(px(-SIDE)).right(px(-SIDE)).top(px(-RIM)).bottom(px(-RIM)).when(!s.shown, |d| d.flex().items_center().justify_center().child(row().size(px(44.)).justify_center().rounded_full().bg(th.text).child(motion::ring("film-wait", 18., th.bg)))).when_some(s.still.clone(), |d, i| d.child(img(i).absolute().inset_0().size_full()))
+        if !s.error.is_empty() { return row().absolute().inset_0().justify_center().rounded(px(14.)).flex_col().gap(px(10.)).bg(black().opacity(0.72)).text_size(px(13.)).text_color(th.text).child(tr(&s.error))
+            .child({ let p = s.path.clone(); row().id("film-outside").control("Open with default app").h(px(32.)).px(px(14.)).rounded_full().bg(th.text).text_color(th.bg).font_weight(FontWeight::MEDIUM).cursor_pointer().hover(|s| s.opacity(0.88)).child(tr("Open with default app")).on_click(move |_, _, cx| cx.open_with_system(&p)) }).into_any_element() }
+        div().absolute().left(px(-SIDE)).right(px(-SIDE)).top(px(-RIM)).bottom(px(-RIM)).when(!s.shown, |d| d.child(opening(s.born, cx))).when_some(s.still.clone(), |d, i| d.child(img(i).absolute().inset_0().size_full()))
             .child(canvas(move |b, window, cx| { let s = film.read(cx); if s.away { return } s.seen.set(true); s.spot.set(Some(Spot::of(b, window))); if s.at == At::Chat && !(s.covered && s.still.is_some()) { s.lay_small(window, cx); } }, |_, _, _, _| {}).absolute().inset_0()).into_any_element()
     }
     /// Tells the page where the video stands, when that changed.
@@ -114,9 +121,18 @@ impl Film {
         let (Some(s), Some(v)) = (self.spot.get(), &self.view) else { return }; let tall = s.all.3 - s.all.1; let lower = |base: i32| !(0..=s.h + tall).contains(&(base - s.all.1)); if self.base.get() < 0 || lower(self.base.get()) { self.base.set(s.h); }
         self.top.set(s.all.1 - self.base.get()); self.tell(s, window.scale_factor(), cx); let hole = if self.shown { s.seen } else { (0, 0, 0, 0) };
         #[cfg(windows)] lay(v, (0, self.top.get(), s.w, 2 * s.h + tall), Some((hole, 0)), cx);
-        // Elsewhere there is no region: the page is only as large as its place, and only there while all of it is seen.
-        #[cfg(not(windows))] { let _ = tall; if s.seen == s.all && self.shown { lay(v, (s.all.0, s.all.1, s.all.2 - s.all.0, tall), None, cx) } else { self.hide(cx) } }
+        // Elsewhere there is no region: the page is only as large as its place, and only there while all of it is seen. Until it has its
+        // first picture it lies beside the window: a hidden page draws nothing, so it would never say that it is ready.
+        #[cfg(not(windows))] { if !self.shown { lay(v, (-(s.all.2 - s.all.0) - 200, s.all.1, s.all.2 - s.all.0, tall), None, cx) } else if s.seen == s.all { lay(v, (s.all.0, s.all.1, s.all.2 - s.all.0, tall), None, cx) } else { self.hide(cx) } }
     }
+}
+/// Over the still while the film is opened: the play button goes, and a light runs where the line of the player will be.
+fn opening(since: Instant, cx: &App) -> Div {
+    let th = t(cx); let low = |a: f32| black().opacity(a);
+    div().absolute().left(px(SIDE)).right(px(SIDE)).top(px(RIM)).bottom(px(RIM)).rounded(px(14.)).overflow_hidden()
+        .child(div().absolute().left_0().right_0().bottom_0().h(px(44.)).rounded_b(px(14.)).bg(linear_gradient(180., linear_color_stop(low(0.), 0.), linear_color_stop(low(0.7), 1.))).with_animation("film-dim", Animation::new(Duration::from_millis(400)), |d, v| d.opacity(v)))
+        .child(row().absolute().inset_0().justify_center().child(row().justify_center().rounded_full().bg(th.text).child(icon("play", 17., th.bg)).with_animation("film-go", Animation::new(Duration::from_millis(200)), |d, v| { let v = 1. - (1. - v).powi(3); d.size(px(50. - 16. * v)).opacity(1. - v) })))
+        .child(div().absolute().left(px(14.)).right(px(14.)).bottom(px(7.)).h(px(3.)).child(motion::threading("film-wait", since)))
 }
 impl Spot { fn of(b: Bounds<Pixels>, window: &Window) -> Self { let k = window.scale_factor(); let at = |b: Bounds<Pixels>| { let f = |x: Pixels| (f32::from(x) * k).round() as i32; (f(b.origin.x), f(b.origin.y), f(b.right()), f(b.bottom())) }; let size = window.viewport_size(); let f = |x: Pixels| (f32::from(x) * k).round() as i32; Self { all: at(b), seen: at(b.intersect(&window.content_mask().bounds)), w: f(size.width), h: f(size.height) } } }
 impl Render for Film {

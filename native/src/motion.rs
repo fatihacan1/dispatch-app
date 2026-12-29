@@ -179,6 +179,17 @@ pub fn veil(owner: &'static str, id: impl Into<ElementId>, free: bool, ground: H
 pub fn breath(owner: &'static str, id: impl Into<ElementId>, radius: f32, wide: f32, color: Hsla, ms: u64) -> AnyElement {
     mover(owner, id, true, move |b, _, _, fade, window, _| { let v = clock() * 1000. / ms as f32; let c = color.opacity((0.5 - 0.5 * (v * std::f32::consts::TAU).cos()) * fade); window.paint_quad(quad(b, px(radius), transparent_black(), px(wide), c, BorderStyle::Solid)); })
 }
+/// A film that is being opened: a light runs along the line where its time will be. It comes a moment late, so a film that is there at once shows none.
+pub fn threading(id: &'static str, since: std::time::Instant) -> AnyElement {
+    mover("film", id, false, move |b, _, _, _, window, _| {
+        const PIECES: usize = 24; let time = since.elapsed().as_secs_f32(); let shown = ((time - 0.12) / 0.25).clamp(0., 1.); if shown <= 0. { return }
+        let (w, h) = (f32::from(b.size.width), f32::from(b.size.height)); let part = |x: f32, to: f32| Bounds::new(point(b.origin.x + px(x), b.origin.y), gpui_kit::size(px((to - x).max(0.)), px(h)));
+        window.paint_quad(fill(b, white().opacity(0.22 * shown)).corner_radii(px(h / 2.)));
+        // It starts and lands softly beyond the ends, with its tail behind it.
+        let p = ((time - 0.12) / 1.25).fract(); let p = p * p * (3. - 2. * p); let long = w * 0.34; let head = p * (w + long);
+        for i in 0..PIECES { let k = i as f32 / PIECES as f32; let (x, to) = ((head - long + long * k).max(0.), (head - long + long * (k + 1. / PIECES as f32)).min(w)); if to > x { window.paint_quad(fill(part(x, to), white().opacity(k * k * shown))); } }
+    })
+}
 /// The courier's steps while an agent works: five bars that lift one after another.
 pub fn wave(id: &'static str, color: Hsla) -> impl IntoElement {
     div().flex().items_end().gap(px(3.)).h(px(14.)).children((0..5usize).map(move |i| {
