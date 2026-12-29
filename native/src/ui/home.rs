@@ -21,9 +21,6 @@ pub fn ago(iso: &str, now: jiff::Timestamp) -> String {
     match s { 0..60 => "just now".into(), 60..3600 => format!("{} min ago", s / 60), 3600..86400 => format!("{} h ago", s / 3600), _ => t.to_zoned(jiff::tz::TimeZone::system()).strftime("%d.%m.%Y").to_string() }
 }
 
-/// The boss as a tag, with the crown it wears in the chat.
-fn boss_tag(name: String, cx: &App) -> Div { let th = t(cx); div().flex().child(row().h(px(24.)).max_w_full().ml(px(-7.)).pl(px(6.)).pr(px(9.)).gap(px(6.)).rounded(px(7.)).bg(th.selected).child(img("crown.svg").size(px(14.)).flex_none()).child(div().min_w_0().truncate().child(name))) }
-
 impl Home {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&store, |s: &mut Self, _, cx| { s.fill(cx); cx.notify(); });
@@ -40,7 +37,7 @@ impl Home {
     fn choose(&mut self, b: &Value) { self.boss = g(b, "file"); self.provider = g(b, "provider"); self.model = if g(b, "model").is_empty() { "default".into() } else { g(b, "model") }; }
     fn show(&self, cx: &mut Context<Self>) { let (p, m) = (self.provider.clone(), self.model.clone()); self.picker.update(cx, |x, cx| x.follow(&p, &m, "", cx)); }
     fn page(&self, channel: &str, cx: &App) -> Value { self.store.read(cx).pages.get(channel).and_then(|r| r.as_ref().ok()).cloned().unwrap_or(Value::Null) }
-    fn field(&self, label: &'static str, value: AnyElement, items: impl Fn(&mut Self, &mut Context<Self>) -> Vec<Item> + 'static, cx: &mut Context<Self>) -> Div {
+    fn field(&self, label: &'static str, value: String, items: impl Fn(&mut Self, &mut Context<Self>) -> Vec<Item> + 'static, cx: &mut Context<Self>) -> Div {
         let th = t(cx); let line = th.text_3;
         col().flex_1().min_w_0().gap(px(6.)).child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(tr(label)))
             .child(row().relative().id(label).control(label).h(px(34.)).px(px(12.)).gap(px(8.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line_strong).cursor_pointer().hover(move |s| s.border_color(line)).text_size(px(13.)).font_weight(FontWeight::MEDIUM)
@@ -58,14 +55,14 @@ impl Home {
         let mut line = row().items_end().gap(px(10.)).mt(px(120.)).p(px(14.)).rounded(px(18.)).bg(th.surface.opacity(0.9));
         if !teams.is_empty() {
             let name = team.as_ref().map(|x| g(x, "name")).unwrap_or_else(|| "Boss only".into());
-            line = line.child(self.field("Team", name.into_any_element(), move |s, cx| { let me = d.clone(); let now = s.team.clone(); std::iter::once((String::new(), "Boss only".to_string())).chain(s.page("teams:list", cx).as_array().into_iter().flatten().map(|x| (g(x, "file"), g(x, "name")))).map(|(f, n)| { let (me, on) = (me.clone(), f == now); Item::new(n, move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.team = f.clone(); cx.notify(); }); }).on(on) }).collect() }, cx));
+            line = line.child(self.field("Team", name, move |s, cx| { let me = d.clone(); let now = s.team.clone(); std::iter::once((String::new(), "Boss only".to_string())).chain(s.page("teams:list", cx).as_array().into_iter().flatten().map(|x| (g(x, "file"), g(x, "name")))).map(|(f, n)| { let (me, on) = (me.clone(), f == now); Item::new(n, move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.team = f.clone(); cx.notify(); }); }).on(on) }).collect() }, cx));
         }
         if let Some(x) = &team {
             let who = x["members"].as_array().into_iter().flatten().map(|m| g(m, "name")).collect::<Vec<_>>().join(", ");
             line = line.child(div().flex_1().pb(px(8.)).text_size(px(12.5)).text_color(th.text_2).child(format!("Boss ({}) with {}. Edit it in Agents, Teams.", g(&x["boss"], "template"), if who.is_empty() { "no members".into() } else { who })));
         } else {
             // With one boss there is nothing to choose, so the field stays away.
-            if all.len() > 1 { line = line.child(self.field("Boss template", boss_tag(boss, cx).into_any_element(), move |s, cx| { let me = a.clone(); bosses(&s.store.read(cx).templates).into_iter().map(|b| { let (me, on, about) = (me.clone(), g(&b, "file") == s.boss, g(&b, "description")); Item::new(g(&b, "name"), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = false; s.choose(&b); s.show(cx); cx.notify(); }); }).under(about).on(on) }).collect() }, cx)); }
+            if all.len() > 1 { line = line.child(self.field("Boss template", boss, move |s, cx| { let me = a.clone(); bosses(&s.store.read(cx).templates).into_iter().map(|b| { let (me, on, about) = (me.clone(), g(&b, "file") == s.boss, g(&b, "description")); Item::new(g(&b, "name"), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = false; s.choose(&b); s.show(cx); cx.notify(); }); }).under(about).on(on) }).collect() }, cx)); }
             line = line.child(col().flex_grow(2.).flex_basis(px(0.)).min_w_0().gap(px(6.)).child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(row().child(tr("Model")).children(super::picker::small_window(&templates, &self.provider, &self.model, "home-ctx")))).child(self.picker.clone()));
         }
         let go = if team.is_some() { "Start team" } else { "Start operation" };
