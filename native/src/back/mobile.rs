@@ -9,6 +9,9 @@ use sha2::Digest as _;
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex, Weak, mpsc}, time::{Duration, Instant}};
 
 pub const SETUP_SQL: &str = include_str!("../../assets/mobile/setup.sql");
+/// How many messages come at once while somebody scrolls up in a chat on the phone.
+const OLDER: usize = 40;
+
 static PROTOCOL: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../assets/mobile/protocol.json")).unwrap_or_default());
 static MCP_ICONS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../assets/mcp-icons.json")).unwrap_or_default());
 const PAIR_TTL: Duration = Duration::from_secs(600);
@@ -571,6 +574,8 @@ impl Mobile {
             "tabs:open" => { call("tabs:open", json!([s(&a(0))]))?; self.tabs()? }
             "tabs:close" => { if let Some(id) = self.tab_id(&a(0)) { call("tabs:close", json!([id]))?; } self.tabs()? }
             "chat:list" => self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into(),
+            // What was said before the oldest message the phone has: it asks again while somebody scrolls up. Fewer than it asked for: that was the beginning.
+            "chat:older" => self.on(&a(0), "chat:recent", json!([OLDER, s(&a(1))]))?.as_array().into_iter().flatten().filter(|_| js::truthy(&a(1))).map(Self::map_chat).collect::<Vec<_>>().into(),
             "chat:send" => { let t = js::trim(&s(&a(0))).to_string(); if t.is_empty() { bail!("Empty message") } self.on(&a(1), "send", json!(["boss", format!("[via Mobile] {t}")]))?; self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into() }
             // Pictures and files from the phone: copied to the chat's attachments and named in the message, as the window does it.
             "chat:sendFiles" => {
@@ -590,7 +595,7 @@ impl Mobile {
             }
             "overview:agentAction" => { let act = s(&a(1)); if act != "stop" && act != "restart" { bail!("Unknown action") } self.on(&a(2), "agent:action", json!([js::lit(Some(&a(0))), act]))?; self.agents(&a(2))? }
             "overview:tasks" => self.on(&a(1), "tasks:list", json!([]))?.as_array().into_iter().flatten().enumerate().map(|(i, t)| { let owner = [&t["owner"], &t["agent"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_else(|| "boss".into()); let st = s(&t["status"]); json!({ "id": str_or(&t["id"], &format!("t-{i}")), "title": ([&t["subject"], &t["title"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_else(|| "Task".into())), "agentId": owner, "agentName": owner, "status": if st == "done" || st == "completed" { "done" } else if st == "waiting" || st == "blocked" { "waiting" } else { "working" }, "age": if js::truthy(&t["updatedAt"]) { Self::ago(&t["updatedAt"]) } else { "now".into() } }) }).collect::<Vec<_>>().into(),
-            "overview:messages" => { let l = self.on(&a(1), "chat:between", json!([50]))?.as_array().cloned().unwrap_or_default(); l.iter().rev().map(|m| json!({ "id": s(&m["id"]), "from": s(&m["from"]), "to": s(&m["to"]), "time": Self::hhmm(&m["time"]), "text": s(&m["text"]) })).collect::<Vec<_>>().into() }
+            "overview:messages" | "overview:olderMessages" => { let (at, before) = if ch == "overview:messages" { (a(1), Value::Null) } else { if !js::truthy(&a(1)) { return Ok(json!([])) } (a(0), a(1)) }; let l = self.on(&at, "chat:between", json!([if before.is_null() { 50 } else { OLDER }, before]))?.as_array().cloned().unwrap_or_default(); l.iter().rev().map(|m| json!({ "id": s(&m["id"]), "from": s(&m["from"]), "to": s(&m["to"]), "time": Self::hhmm(&m["time"]), "text": s(&m["text"]) })).collect::<Vec<_>>().into() }
             "overview:agentActivity" => self.activity(&s(&a(0)), &a(1), &a(2), &a(3))?,
             // Phones from before ask without a word and answer in the project in front, so they see only that one.
             "approvals:list" => if a(0) == "all" { self.all_approvals() } else { self.approvals(&Value::Null) },
@@ -813,7 +818,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 11); assert_eq!(PROTOCOL["channels"]["outputs:about"]["since"], 11); assert_eq!(PROTOCOL["channels"]["changes:diff"]["since"], 10); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 12); assert_eq!(PROTOCOL["channels"]["chat:older"]["since"], 12); assert_eq!(PROTOCOL["channels"]["outputs:about"]["since"], 11); assert_eq!(PROTOCOL["channels"]["changes:diff"]["since"], 10); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]
