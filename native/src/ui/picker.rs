@@ -10,7 +10,7 @@ pub const PROVIDERS: [&str; 6] = ["claude", "codex", "antigravity", "opencode", 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Choice { pub provider: String, pub model: String, pub effort: String, pub permission: String, pub speed: String }
 pub struct Changed;
-pub struct Picker { store: Entity<Store>, pub value: Choice, open: bool, opens: u64, browse: String, from_below: bool, query: Entity<InputState>, flat: bool, plain: bool, slim: bool, framed: bool, chip: bool, pub health: std::collections::HashMap<String, String>, rail: Rc<Cell<Bounds<Pixels>>>, _subs: [Subscription; 2] }
+pub struct Picker { store: Entity<Store>, pub value: Choice, open: bool, opens: u64, browse: String, from_below: bool, query: Entity<InputState>, every: bool, plain: bool, slim: bool, framed: bool, chip: bool, pub health: std::collections::HashMap<String, String>, rail: Rc<Cell<Bounds<Pixels>>>, _subs: [Subscription; 2] }
 impl EventEmitter<Changed> for Picker {}
 
 pub fn effort_name(v: &str) -> &str { match v { "" => "Auto", "minimal" => "Minimal", "low" => "Low", "medium" => "Medium", "high" => "High", "xhigh" => "Extra high", "max" => "Max", "ultra" => "Ultra", "none" => "None", v => v } }
@@ -60,9 +60,9 @@ pub fn line_of(names: impl IntoIterator<Item = SharedString>, window: &Window, c
 pub fn strings(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() }
 
 impl Picker {
-    pub fn new(store: Entity<Store>, value: Choice, window: &mut Window, cx: &mut Context<Self>) -> Self { let query = cx.new(|cx| InputState::new(window, cx)); let subs = [cx.observe(&query, |_, _, cx| cx.notify()), cx.subscribe(&query, |s: &mut Self, _, e: &InputEvent, cx| if matches!(e, InputEvent::PressEnter { .. }) { s.first(cx) })]; Self { store, browse: value.provider.clone(), value, open: false, opens: 0, from_below: true, query, flat: false, plain: false, slim: false, framed: false, chip: false, health: Default::default(), rail: Rc::default(), _subs: subs } }
-    /// Always open, as a part of a form.
-    pub fn inline(mut self) -> Self { self.flat = true; self }
+    pub fn new(store: Entity<Store>, value: Choice, window: &mut Window, cx: &mut Context<Self>) -> Self { let query = cx.new(|cx| InputState::new(window, cx)); let subs = [cx.observe(&query, |_, _, cx| cx.notify()), cx.subscribe(&query, |s: &mut Self, _, e: &InputEvent, cx| if matches!(e, InputEvent::PressEnter { .. }) { s.first(cx) })]; Self { store, browse: value.provider.clone(), value, open: false, opens: 0, from_below: true, query, every: false, plain: false, slim: false, framed: false, chip: false, health: Default::default(), rail: Rc::default(), _subs: subs } }
+    /// Also the CLIs that only a template offers.
+    pub fn every(mut self) -> Self { self.every = true; self }
     /// Only who and which model.
     pub fn simple(mut self) -> Self { self.plain = true; self }
     /// A quiet word in the bottom line of a message box; the list opens over it and stays as narrow as a side panel.
@@ -91,7 +91,7 @@ impl Picker {
     pub fn show(&mut self, v: Choice, window: &mut Window, cx: &mut Context<Self>) { self.browse = v.provider.clone(); self.value = v; self.opens += 1; let hint = format!("Search {} models", self.name(&self.browse, cx)); self.query.update(cx, |q, cx| { q.set_value("", window, cx); q.set_placeholder(hint, window, cx); }); cx.notify(); }
     /// The CLIs, then the providers the user added.
     fn providers(&self, cx: &App) -> Vec<(String, String)> {
-        let mut l: Vec<(String, String)> = PROVIDERS.iter().map(|p| (p.to_string(), provider_name(p).to_string())).collect(); if self.flat || self.plain { l.insert(5, ("gemini".into(), provider_name("gemini").into())); }
+        let mut l: Vec<(String, String)> = PROVIDERS.iter().map(|p| (p.to_string(), provider_name(p).to_string())).collect(); if self.every || self.plain { l.insert(5, ("gemini".into(), provider_name("gemini").into())); }
         // A provider the user added is saved once per model; here it is one row with its models.
         let now = self.group(&self.value.provider, cx); for (id, g, _) in self.own(cx) { if l.iter().any(|x| x.1 == g && x.0.starts_with("local:")) { continue } let id = if g == now { self.value.provider.clone() } else { id }; l.push((id, g)); } l
     }
@@ -119,7 +119,7 @@ impl Picker {
             glow::choice((id, i), name.into(), glow::of(id, &v), on, 24.).on_click(cx.listener(move |s, _, _, cx| { let mut c = s.value.clone(); set(&mut c, v.clone()); s.put(c, cx); })) }))
     }
     fn foot(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let th = t(cx); let v = self.value.clone(); let flat = self.flat; let line = |d: Div| d.px(px(if flat { 0. } else { 18. })).pt(px(12.)).pb(px(if flat { 0. } else { 14. })).when(!flat, |d| d.border_t_1().border_color(th.line));
+        let th = t(cx); let v = self.value.clone(); let line = |d: Div| d.px(px(18.)).pt(px(12.)).pb(px(14.)).border_t_1().border_color(th.line);
         if self.plain && !self.chip { return None } if self.chip && !self.same(&self.browse, &v.provider, cx) { return None } if !self.same(&self.browse, &v.provider, cx) { return Some(line(div()).text_size(px(12.5)).text_color(th.text_3).child(format!("Pick a {} model to set its effort and mode.", self.name(&self.browse, cx))).into_any_element()) }
         let levels = self.levels(&v.provider, &v.model, cx); let mut access = self.list("permissions", &v.provider, cx); if self.chip { access.clear(); if levels.is_empty() { return None } } if v.provider == "codex" { access.retain(|x| matches!(x.as_str(), "read-only" | "bypass") || *x == v.permission); }
         if levels.is_empty() && access.is_empty() && v.provider != "codex" { return None }
@@ -147,12 +147,8 @@ impl Picker {
             let r = row().id(("mp-m", i)).control(m.clone()).w_full().min_h(px(36.)).flex_none().px(px(12.)).gap(px(8.)).rounded(px(12.)).cursor_pointer().text_color(if on { th.text } else { th.text_2 }).when(on, |d| d.bg(th.selected)).when(!on, |d| d.soft(hover).hover(move |s| s.text_color(hi))).when(other, |d| d.child(provider(p, 16.))).child(row().flex_1().min_w_0().child(mono(if self.chip { m.strip_prefix(&format!("{p}/")).unwrap_or(m).to_string() } else { m.clone() }, 12.5, cx).min_w_0().truncate()).children(small)).when(on, |d| d.child(icon("check", 14., th.text))).on_click(cx.listener(move |s, _, _, cx| { s.browse = p2.clone(); s.choose(m2.clone(), cx); }));
             motion::slide(r, ("mp-in", self.opens * 1000 + i as u64), dx, 16 * i.min(10) as u64, cx) }).collect::<Vec<_>>();
         let write = write.then(|| { let q2 = q.clone(); row().id("mp-write").control("Use this model").w_full().min_h(px(36.)).flex_none().px(px(12.)).gap(px(8.)).rounded(px(12.)).cursor_pointer().text_size(px(12.5)).text_color(th.text_2).soft(hover).hover(move |s| s.text_color(hi)).child(tr("Use")).child(mono(q.clone(), 12.5, cx).min_w_0().truncate()).child(div().flex_1()).child(div().flex_none().text_color(th.text_3).child(self.name(&self.browse, cx))).on_click(cx.listener(move |s, _, _, cx| s.choose(q2.clone(), cx))) });
-        let right = col().flex_1().min_w_0().h_full().child(div().child(row().h(px(40.)).flex_none().px(px(14.)).gap(px(8.)).map(|d| if self.flat { d.h(px(36.)).rounded(px(12.)).bg(well_bg(cx)) } else { d.border_b_1().border_color(th.line) }).child(icon("search", 14., th.text_3)).child(div().flex_1().text_size(px(13.)).child(Input::new(&self.query).appearance(false).bordered(false)))))
-            .child(div().id("mp-models").flex_1().min_h_0().overflow_y_scroll().child(col().px(px(if self.flat { 0. } else { 8. })).py(px(8.)).gap(px(2.)).when(rows.is_empty(), |d| d.child(div().px(px(12.)).py(px(10.)).text_size(px(12.5)).text_color(th.text_3).child(tr(none)))).children(rows).children(write)));
-        if self.flat {
-            let pills = row().flex_wrap().gap(px(6.)).children(self.providers(cx).into_iter().enumerate().map(|(i, (p, n))| { let on = self.same(&self.browse, &p, cx); row().id(("mp-pill", i)).control(n.clone()).h(px(30.)).pl(px(7.)).pr(px(11.)).gap(px(7.)).rounded_full().cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).bg(if on { th.text } else { th.raised }).text_color(if on { th.bg } else { th.text_2 }).when(!on, |d| d.soft(hover).hover(move |s| s.text_color(hi))).child(provider(&p, 18.)).child(n).on_click(cx.listener(move |s, _, w, cx| s.look(&p, w, cx))) }));
-            return col().w_full().gap(px(10.)).child(pills).child(div().flex().h(px(230.)).min_h_0().child(right)).children(self.foot(cx)).into_any_element()
-        }
+        let right = col().flex_1().min_w_0().h_full().child(div().child(row().h(px(40.)).flex_none().px(px(14.)).gap(px(8.)).border_b_1().border_color(th.line).child(icon("search", 14., th.text_3)).child(div().flex_1().text_size(px(13.)).child(Input::new(&self.query).appearance(false).bordered(false)))))
+            .child(div().id("mp-models").flex_1().min_h_0().overflow_y_scroll().child(col().px(px(8.)).py(px(8.)).gap(px(2.)).when(rows.is_empty(), |d| d.child(div().px(px(12.)).py(px(10.)).text_size(px(12.5)).text_color(th.text_3).child(tr(none)))).children(rows).children(write)));
         col().id("mp").w(px(self.width(window, cx))).rounded(px(18.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().overflow_hidden().occlude().capture_key_down(cx.listener(|s, k: &KeyDownEvent, _, cx| if k.keystroke.key == "escape" { s.close(cx); cx.stop_propagation(); })).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, _, cx| { if !s.rail.get().contains(&e.position) { s.open = false; cx.notify(); } }))
             .child(div().flex().h(px(300.)).min_h_0().child(left).child(right)).children(self.foot(cx)).into_any_element()
     }
@@ -162,7 +158,6 @@ impl Picker {
 }
 impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.flat { return div().w_full().child(self.panel(window, cx)) }
         let th = t(cx); let v = self.value.clone(); let open = self.open;
         if self.chip {
             let name = if v.model.is_empty() { self.name(&v.provider, cx) } else { super::setup::model_name(&v.model) };
