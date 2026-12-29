@@ -20,7 +20,6 @@ pub fn ago(iso: &str, now: jiff::Timestamp) -> String {
     let Ok(t) = iso.parse::<jiff::Timestamp>() else { return String::new() }; let s = (now.as_second() - t.as_second()).max(0);
     match s { 0..60 => "just now".into(), 60..3600 => format!("{} min ago", s / 60), 3600..86400 => format!("{} h ago", s / 3600), _ => t.to_zoned(jiff::tz::TimeZone::system()).strftime("%d.%m.%Y").to_string() }
 }
-pub fn scope_name(s: &str) -> &'static str { match s { "built-in" => "Default", "project" => "Project", "global" => "Global", _ => "Claude Code" } }
 
 impl Home {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -51,24 +50,25 @@ impl Home {
     fn hero(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let templates = self.store.read(cx).templates.clone(); let teams = self.page("teams:list", cx).as_array().cloned().unwrap_or_default(); let team = teams.iter().find(|x| g(x, "file") == self.team).cloned();
         let big = (f32::from(window.viewport_size().height) * 0.08).clamp(48., 80.);
-        let boss = bosses(&templates).iter().find(|b| g(b, "file") == self.boss).map(|b| format!("{} · {}", g(b, "name"), scope_name(&g(b, "scope")))).unwrap_or_default();
+        let all = bosses(&templates); let boss = all.iter().find(|b| g(b, "file") == self.boss).map(|b| g(b, "name")).unwrap_or_default();
         let me = cx.entity().downgrade(); let (a, d) = (me.clone(), me);
         let mut line = row().items_end().gap(px(10.)).mt(px(120.)).p(px(14.)).rounded(px(18.)).bg(th.surface.opacity(0.9));
         if !teams.is_empty() {
-            let name = team.as_ref().map(|x| format!("{} · boss + {}", g(x, "name"), x["members"].as_array().map_or(0, |m| m.len()))).unwrap_or_else(|| "Boss only".into());
+            let name = team.as_ref().map(|x| g(x, "name")).unwrap_or_else(|| "Boss only".into());
             line = line.child(self.field("Team", name, move |s, cx| { let me = d.clone(); let now = s.team.clone(); std::iter::once((String::new(), "Boss only".to_string())).chain(s.page("teams:list", cx).as_array().into_iter().flatten().map(|x| (g(x, "file"), g(x, "name")))).map(|(f, n)| { let (me, on) = (me.clone(), f == now); Item::new(n, move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.team = f.clone(); cx.notify(); }); }).on(on) }).collect() }, cx));
         }
         if let Some(x) = &team {
             let who = x["members"].as_array().into_iter().flatten().map(|m| g(m, "name")).collect::<Vec<_>>().join(", ");
             line = line.child(div().flex_1().pb(px(8.)).text_size(px(12.5)).text_color(th.text_2).child(format!("Boss ({}) with {}. Edit it in Agents, Teams.", g(&x["boss"], "template"), if who.is_empty() { "no members".into() } else { who })));
         } else {
-            line = line.child(self.field("Boss template", boss, move |s, cx| { let me = a.clone(); bosses(&s.store.read(cx).templates).into_iter().map(|b| { let (me, on) = (me.clone(), g(&b, "file") == s.boss); Item::new(format!("{} · {}", g(&b, "name"), scope_name(&g(&b, "scope"))), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = false; s.choose(&b); s.show(cx); cx.notify(); }); }).on(on) }).collect() }, cx))
-                .child(col().flex_grow(2.).flex_basis(px(0.)).min_w_0().gap(px(6.)).child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(row().child(tr("Model")).children(super::picker::small_window(&templates, &self.provider, &self.model, "home-ctx")))).child(self.picker.clone()));
+            // With one boss there is nothing to choose, so the field stays away.
+            if all.len() > 1 { line = line.child(self.field("Boss template", boss, move |s, cx| { let me = a.clone(); bosses(&s.store.read(cx).templates).into_iter().map(|b| { let (me, on, about) = (me.clone(), g(&b, "file") == s.boss, g(&b, "description")); Item::new(g(&b, "name"), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = false; s.choose(&b); s.show(cx); cx.notify(); }); }).under(about).on(on) }).collect() }, cx)); }
+            line = line.child(col().flex_grow(2.).flex_basis(px(0.)).min_w_0().gap(px(6.)).child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(row().child(tr("Model")).children(super::picker::small_window(&templates, &self.provider, &self.model, "home-ctx")))).child(self.picker.clone()));
         }
         let go = if team.is_some() { "Start team" } else { "Start operation" };
         let line = line.child(row().id("start").control(go).h(px(34.)).px(px(16.)).flex_none().rounded_full().bg(th.primary).text_color(th.on_primary).text_size(px(13.)).font_weight(FontWeight::MEDIUM).cursor_pointer().hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.75)).child(go).on_click(cx.listener(|s, _, _, cx| s.start(cx))));
         let shade = |a: f32, b: f32, deg: f32, from: f32, to: f32| div().absolute().inset_0().bg(linear_gradient(deg, linear_color_stop(black().opacity(a), from), linear_color_stop(black().opacity(b), to)));
-        let lead = if team.is_some() { "The team starts together: its boss plans the work and hands it to the members." } else { "Pick a boss. It plans the work and enlists the agents it needs." };
+        let lead = if team.is_some() { "The team starts together: its boss plans the work and hands it to the members." } else { "The boss plans the work and enlists the agents it needs." };
         let body = col().relative().px(px(32.)).pt(px(44.)).pb(px(28.)).child(display("New operation", big, cx).line_height(relative(0.95))).child(div().mt(px(12.)).max_w(px(420.)).text_size(px(13.5)).line_height(relative(1.5)).text_color(th.text_2).child(lead)).child(line).children(self.usage(cx));
         div().relative().overflow_hidden().rounded(px(24.)).bg(black()).child(img("courier.jpg").absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded(px(24.)))
             .child(shade(1., 0.12, 90., 0.05, 0.85).rounded(px(24.))).child(shade(0.7, 0., 0., 0., 0.55).rounded(px(24.))).child(body).into_any_element()

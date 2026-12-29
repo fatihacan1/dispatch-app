@@ -77,7 +77,7 @@ pub fn menu(m: &Menu, window: &Window, cx: &mut Context<Shell>) -> impl IntoElem
         col().flex_none().when(it.line, |c| c.child(div().h(px(1.)).mx(px(6.)).my(px(5.)).bg(th.line))).child(d)
     }).collect::<Vec<_>>();
     // Under its field, or above it when there is more room there; a list never covers the field it belongs to.
-    let tall = (m.items.iter().map(|i| (if i.under.is_empty() { 34. } else { 47. }) + if i.line { 11. } else { 0. }).sum::<f32>() + 14.).min(420.); let view = window.viewport_size(); let (below, above) = m.under.map(|b| (f32::from(view.height - b.bottom()) - 14., f32::from(b.top()) - 14.)).unwrap_or((420., 0.));
+    let tall = (m.items.iter().map(|i| (if i.under.is_empty() { 34. } else { 52. }) + if i.line { 11. } else { 0. }).sum::<f32>() + 14.).min(420.); let view = window.viewport_size(); let (below, above) = m.under.map(|b| (f32::from(view.height - b.bottom()) - 14., f32::from(b.top()) - 14.)).unwrap_or((420., 0.));
     let up = below < tall && above > below; let high = if m.under.is_some() { tall.min(if up { above } else { below }).max(90.) } else { 420. };
     let card = col().id("menu-card").track_scroll(&m.scroll).min_w(m.under.map(|b| b.size.width).unwrap_or_default().max(px(200.))).max_w(m.under.map(|b| b.size.width).unwrap_or_default().max(px(460.))).max_h(px(high)).overflow_y_scroll().p(px(6.)).rounded(px(16.)).bg(th.overlay).border_1().border_color(th.line_strong).shadow_lg().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(rows);
     scrim("menu-scrim", 0.).on_mouse_down(MouseButton::Left, cx.listener(|s, _, _, cx| { s.menu = None; cx.notify(); }))

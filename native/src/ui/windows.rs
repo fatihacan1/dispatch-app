@@ -1,5 +1,5 @@
 //! Small windows about the team: trust a folder, write a model's name, switch or change the boss, keep the team as a template.
-use super::{home::{bosses, scope_name}, kit::*, overlay::{Ask, modal, select}, pages::provider_name, picker::{Changed, Choice, Picker, strings}};
+use super::{home::bosses, kit::*, overlay::{Ask, modal, select}, pages::provider_name, picker::{Changed, Choice, Picker, strings}};
 use crate::{model::Store, motion::Soft as _, theme::t};
 use gpui_kit::{component::input::{InputEvent, InputState}, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
@@ -71,7 +71,7 @@ impl Render for Sheet {
                 let mut from = vec![("template".to_string(), "Boss template".to_string())]; from.extend(team.iter().filter(|a| a.name != "boss").map(|a| (a.name.clone(), a.name.clone())));
                 let from = select("boss-from", "Choose from", self.source.clone(), from, None, |s: &mut Self, v, _, cx| { s.source = v; cx.notify(); }, cx); body = body.child(labeled("Choose from", "", from, cx));
                 if self.source == "template" {
-                    let all = bosses(&tpl); let files = all.iter().map(|b| (g(b, "file"), format!("{} · {}", g(b, "name"), scope_name(&g(b, "scope"))))).collect();
+                    let all = bosses(&tpl); let files = all.iter().map(|b| (g(b, "file"), g(b, "name"))).collect();
                     let file = select("boss-file", "Boss template", self.file.clone(), files, None, move |s: &mut Self, v, _, cx| { if let Some(b) = all.iter().find(|b| g(b, "file") == v) { s.provider = g(b, "provider"); s.model = Some(g(b, "model")).filter(|m| !m.is_empty()).unwrap_or_else(|| "default".into()); } s.file = v; cx.notify(); }, cx);
                     let (p, m) = (self.provider.clone(), self.model.clone()); self.picker.update(cx, |x, cx| x.follow(&p, &m, "", cx));
                     body = body.child(labeled("Boss template", "", file, cx)).child(labeled("Model", "", self.picker.clone().into_any_element(), cx));

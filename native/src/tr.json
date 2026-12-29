@@ -1491,7 +1491,7 @@
 "The boss sees the name and description in its catalogue.": "Yönetici kataloğunda adı ve açıklamayı görür.",
 "How this template is named and when the boss should pick it.": "Şablonun adı ve yöneticinin onu ne zaman seçmesi gerektiği.",
 "What the agent gets each time, as you would write it in chat.": "Her seferinde ajana gönderilecek mesajı sohbetteki gibi yaz.",
-"Pick a boss. It plans the work and enlists the agents it needs.": "Bir yönetici seç. İşi planlar ve gereken ajanları ekibe alır.",
+"The boss plans the work and enlists the agents it needs.": "Yönetici işi planlar ve gereken ajanları ekibe alır.",
 "Boss visibility saved. Restart the boss to update its catalogue.": "Görünürlük kaydedildi. Kataloğu güncellemek için yöneticiyi yeniden başlat.",
 "Agents of this provider stop working until it is installed again.": "Tekrar kurulana kadar bu sağlayıcının ajanları çalışmaz.",
 "The workflow file is removed. Templates that list it simply skip it.": "İş akışı dosyası kaldırılır. Bu akışı kullanan şablonlar bu adımı atlar.",
