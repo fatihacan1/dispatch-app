@@ -74,11 +74,26 @@ pub fn sections(t: &str, title: &str) -> Vec<Section> {
 }
 
 // ── Files and their bounds ──
+#[cfg(test)]
+#[test]
+fn a_new_file_never_replaces_another_one() {
+    let d = std::env::temp_dir().join(format!("dispatch-new-{}", js::hex(6))); let f = d.join("alt/ş not.md"); create_exclusive(&f, "bir").unwrap(); assert_eq!(create_exclusive(&f, "iki").unwrap_err().kind(), ErrorKind::AlreadyExists); assert_eq!(fs::read_to_string(&f).unwrap(), "bir");
+    atomic_write(&f, "üç").unwrap(); assert_eq!(fs::read_to_string(&f).unwrap(), "üç"); assert_eq!(fs::read_dir(d.join("alt")).unwrap().count(), 1); let _ = fs::remove_dir_all(d);
+}
 fn beside(f: &Path) -> PathBuf { f.with_file_name(format!(".{}.{}.tmp", f.file_name().unwrap_or_default().to_string_lossy(), js::hex(6))) }
 pub fn atomic_write(f: &Path, t: &str) -> Result<()> { if let Some(d) = f.parent() { fs::create_dir_all(d)?; } let tmp = beside(f); let r = fs::write(&tmp, t).and_then(|_| super::js::put_in_place(&tmp, f)); if r.is_err() { let _ = fs::remove_file(&tmp); } Ok(r?) }
-/// Fails with AlreadyExists instead of replacing a file: a hard link of the finished one, or a plain exclusive write where links are not possible.
+/// The finished file gets its name, unless another one has it. Not by a hard link on Windows: a file made so can refuse for seconds
+/// to be replaced, and the next change of a new note was lost.
+#[cfg(windows)]
+fn name_it(tmp: &Path, f: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _; use windows::{Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW}, core::PCWSTR}; let w = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>(); let (a, b) = (w(tmp), w(f));
+    unsafe { MoveFileExW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr()), MOVE_FILE_FLAGS(0)) }.map_err(|_| std::io::Error::last_os_error())
+}
+#[cfg(not(windows))]
+fn name_it(tmp: &Path, f: &Path) -> std::io::Result<()> { fs::hard_link(tmp, f) }
+/// Fails with AlreadyExists instead of replacing a file: the finished one is given its name, or a plain exclusive write where that is not possible.
 pub fn create_exclusive(f: &Path, t: &str) -> std::io::Result<()> {
-    if let Some(d) = f.parent() { fs::create_dir_all(d)?; } let tmp = beside(f); fs::write(&tmp, t)?; let r = match fs::hard_link(&tmp, f) { Err(e) if e.kind() != ErrorKind::AlreadyExists => fs::OpenOptions::new().write(true).create_new(true).open(f).and_then(|mut x| std::io::Write::write_all(&mut x, t.as_bytes())), r => r }; let _ = fs::remove_file(&tmp); r
+    if let Some(d) = f.parent() { fs::create_dir_all(d)?; } let tmp = beside(f); fs::write(&tmp, t)?; let r = match name_it(&tmp, f) { Err(e) if e.kind() != ErrorKind::AlreadyExists => fs::OpenOptions::new().write(true).create_new(true).open(f).and_then(|mut x| std::io::Write::write_all(&mut x, t.as_bytes())), r => r }; let _ = fs::remove_file(&tmp); r
 }
 fn skip_dir(n: &str) -> bool { n.starts_with('.') || ["arsiv", "arşiv", "eski", "node_modules"].contains(&n.to_lowercase().as_str()) }
 fn skip_file(n: &str) -> bool { let l = n.to_lowercase(); !l.ends_with(".md") || n.starts_with('.') || l.contains("-oncesi-") || l.contains(".bak") }

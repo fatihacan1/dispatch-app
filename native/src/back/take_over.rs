@@ -91,7 +91,8 @@ mod tests {
     /// The case of 0.2.9: one installer is still at work when the next update is started, and the old Dispatch is still closing.
     #[test] fn an_update_waits_for_the_old_dispatch_and_for_another_installer_and_then_opens_dispatch() {
         let id = js::hex(4); let dir = std::env::temp_dir().join(format!("dispatch take over {id}")); std::fs::create_dir_all(&dir).unwrap(); let (update, other) = (format!("Local\\DispatchUpdateTest{id}"), format!("DispatchSetupTest{id}"));
-        let log = dir.join("log.txt"); let script = |name: &str| { let f = dir.join(name); std::fs::write(&f, format!("@echo {name} %*>>\"%~dp0log.txt\"\r\n")).unwrap(); f.to_string_lossy().into_owned() }; let (setup, app) = (script("setup.cmd"), script("app.cmd"));
+        // Both windows write at the same moment, and Windows lets one in at a time: the other tries again.
+        let log = dir.join("log.txt"); let script = |name: &str| { let f = dir.join(name); std::fs::write(&f, format!(":again\r\n@(echo {name} %*>>\"%~dp0log.txt\") 2>nul || goto again\r\n")).unwrap(); f.to_string_lossy().into_owned() }; let (setup, app) = (script("setup.cmd"), script("app.cmd"));
         let mut old = Command::new("ping").args(["-n", "2", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap(); let first = Held::new(&other).unwrap();
         let go = |a: Vec<String>| { let (u, o) = (update.clone(), other.clone()); std::thread::spawn(move || work(&a, &u, &o)) };
         let a = go(vec![old.id().to_string(), setup, app.clone(), String::new(), String::new()]);

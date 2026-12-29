@@ -39,8 +39,16 @@ pub fn names(dir: &Path, end: &str) -> Option<Vec<String>> { Some(fs::read_dir(d
 pub fn random(n: usize) -> Vec<u8> { let mut b = vec![0u8; n]; unsafe { libc::arc4random_buf(b.as_mut_ptr().cast(), n) }; b }
 #[cfg(windows)]
 pub fn random(n: usize) -> Vec<u8> { let mut b = vec![0u8; n]; let _ = unsafe { windows::Win32::Security::Cryptography::BCryptGenRandom(None, &mut b, windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG) }; b }
-/// Renames over `f`. On Windows a virus scanner or an indexer may hold a file for a moment right after it was written.
-pub fn put_in_place(part: &Path, f: &Path) -> std::io::Result<()> { let mut last = Ok(()); for i in 0..10 { last = fs::rename(part, f); if last.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(5 * (i + 1))); } last }
+/// Renames over `f`. On Windows a virus scanner or an indexer may hold a file right after it was written, on a busy computer for
+/// longer than a moment: only what stays refused for three seconds is an error.
+pub fn put_in_place(part: &Path, f: &Path) -> std::io::Result<()> {
+    let start = std::time::Instant::now(); let mut wait = 5;
+    loop {
+        let r = fs::rename(part, f); let Err(e) = &r else { return r };
+        let held = matches!(e.raw_os_error(), Some(5 | 32 | 33)) && cfg!(windows) && !f.is_dir(); if !held || start.elapsed().as_millis() > 3000 { return r }
+        std::thread::sleep(std::time::Duration::from_millis(wait)); wait = (wait * 2).min(100);
+    }
+}
 pub fn hex(bytes: usize) -> String { random(bytes).iter().map(|x| format!("{x:02x}")).collect() }
 
 pub fn uuid() -> String { let mut b = random(16); b[6] = b[6] & 0x0f | 0x40; b[8] = b[8] & 0x3f | 0x80; let h: String = b.iter().map(|x| format!("{x:02x}")).collect(); format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]) }

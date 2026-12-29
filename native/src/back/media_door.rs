@@ -17,7 +17,7 @@ pub fn offer(file: &Path) -> Result<(u16, String)> {
     if !file.is_file() { bail!("This file is not there any more") }
     let Some((port, files)) = DOOR.get_or_init(|| {
         let l = TcpListener::bind("127.0.0.1:0").ok()?; let port = l.local_addr().ok()?.port(); let files: Files = Arc::default(); let f = files.clone();
-        std::thread::spawn(move || for c in l.incoming().flatten() { let f = f.clone(); std::thread::spawn(move || { let _ = serve(c, &f); }); }); Some((port, files))
+        std::thread::spawn(move || for c in l.incoming().flatten() { let f = f.clone(); std::thread::spawn(move || { let whole = c.try_clone(); let _ = serve(c, &f); if let Ok(w) = whole { part_well(w); } }); }); Some((port, files))
     }) else { bail!("The file could not be opened for the phone") };
     let mut m = files.lock().unwrap(); if let Some((k, _)) = m.iter().find(|(_, p)| p.as_path() == file) { return Ok((*port, format!("/{k}/"))) }
     if m.len() >= MOST { m.clear(); } let word = js::hex(24); m.insert(word.clone(), file.into()); Ok((*port, format!("/{word}/")))
@@ -50,6 +50,12 @@ fn small(file: &Path, dir: &Path, wait: Duration) -> Option<PathBuf> {
 fn range(h: &str, size: u64) -> Option<(u64, u64)> {
     let (a, b) = h.trim().strip_prefix("bytes=")?.split(',').next()?.split_once('-')?; let last = size.checked_sub(1)?;
     let r = if a.is_empty() { (size.saturating_sub(b.parse().ok()?), last) } else { (a.parse().ok()?, b.parse::<u64>().map_or(last, |b| b.min(last))) }; (r.0 <= r.1).then_some(r)
+}
+/// Says that this was all and waits until the other side has it. Closed at once, Windows may break the line off instead, and
+/// the player takes a film that came whole for a broken one.
+fn part_well(mut c: TcpStream) {
+    if c.shutdown(std::net::Shutdown::Write).is_err() { return } let _ = c.set_read_timeout(Some(Duration::from_secs(1))); let end = std::time::Instant::now() + Duration::from_secs(20); let mut b = [0u8; 1024];
+    while std::time::Instant::now() < end { match c.read(&mut b) { Ok(0) => break, Ok(_) => {} Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {} Err(_) => break } }
 }
 fn serve(mut c: TcpStream, files: &Files) -> Result<()> {
     c.set_read_timeout(Some(Duration::from_secs(20)))?; c.set_write_timeout(Some(Duration::from_secs(120)))?; let _ = c.set_nodelay(true);

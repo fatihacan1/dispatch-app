@@ -13,20 +13,22 @@ impl EventListener for Replies { fn send_event(&self, e: TermEvent) { if let Ter
 struct Dim { cols: usize, rows: usize }
 impl Dimensions for Dim { fn total_lines(&self) -> usize { self.rows } fn screen_lines(&self) -> usize { self.rows } fn columns(&self) -> usize { self.cols } }
 
-pub struct TerminalView { name: String, store: Entity<Store>, term: Term<Replies>, replies: Replies, area: Bounds<Pixels>, cell: Size<Pixels>, drag: bool, held: bool, parser: Processor, dim: Dim, focus: FocusHandle, scroll: f32, small: bool, pane: bool, wanted: Dim, sized: bool, due: bool, rows: Vec<Option<Row>>, _sub: Subscription }
+pub struct TerminalView { name: String, store: Entity<Store>, term: Term<Replies>, replies: Replies, area: Bounds<Pixels>, cell: Size<Pixels>, drag: bool, held: bool, parser: Processor, dim: Dim, focus: FocusHandle, scroll: f32, small: bool, pane: bool, server: bool, wanted: Dim, sized: bool, due: bool, rows: Vec<Option<Row>>, _sub: Subscription }
 
 impl TerminalView {
     pub fn new(name: String, store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let dim = Dim { cols: 100, rows: 30 };
         let sub = cx.subscribe(&store, |s: &mut Self, _, e: &Feed, cx| match e { Feed::Terminal(n, d) if *n == s.name => { s.feed(d.as_bytes()); /* Questions in what is shown again were answered long ago. */ if d.starts_with(crate::back::screen::PICTURE) { s.replies.0.lock().unwrap().clear(); } let r = std::mem::take(&mut *s.replies.0.lock().unwrap()); for r in r { s.send(r, cx); } s.soon(cx); } Feed::Restarted(n) if *n == s.name && s.sized => s.load(cx), _ => {} });
         let replies = Replies::default();
-        let s = Self { name, store, term: screen(&dim, &replies), replies, area: Bounds::default(), cell: size(px(7.8), px(19.)), drag: false, held: false, parser: Processor::new(), dim, focus: cx.focus_handle(), scroll: 0., small: false, pane: false, wanted: dim, sized: false, due: false, rows: vec![], _sub: sub };
+        let s = Self { name, store, term: screen(&dim, &replies), replies, area: Bounds::default(), cell: size(px(7.8), px(19.)), drag: false, held: false, parser: Processor::new(), dim, focus: cx.focus_handle(), scroll: 0., small: false, pane: false, server: false, wanted: dim, sized: false, due: false, rows: vec![], _sub: sub };
         s
     }
     /// A small monitor: shows the program, takes no keys.
     pub fn mini(name: String, store: Entity<Store>, cx: &mut Context<Self>) -> Self { let mut s = Self::new(name, store, cx); s.small = true; s }
     /// One that lies in the panel under the editor, close to its edges.
     pub fn pane(name: String, store: Entity<Store>, cx: &mut Context<Self>) -> Self { let mut s = Self::new(name, store, cx); s.pane = true; s }
+    /// One of a server: its plain text gets colours here.
+    pub fn server(name: String, store: Entity<Store>, cx: &mut Context<Self>) -> Self { let mut s = Self::new(name, store, cx); s.server = true; s }
     pub fn focused(&self, window: &Window) -> bool { self.focus.is_focused(window) }
     /// This view is on screen now, so the program gets its size.
     pub fn claim(&mut self, cx: &mut Context<Self>) { if self.sized { self.load(cx); } }
@@ -179,17 +181,20 @@ impl Render for TerminalView {
                 let dim = Dim { cols: (b.size.width / cell_w).floor() as usize, rows: (b.size.height / line_h).floor() as usize };
                 paint_me.update(cx, |s, _| { s.area = b; s.cell = gpui_kit::size(cell_w, line_h); }); let s = paint_me.read(cx); if dim != s.wanted || !s.sized { let m = paint_me.clone(); window.defer(cx, move |_, cx| m.update(cx, |s, cx| s.want(dim, cx))); }
                 let s = paint_me.read(cx); let off = s.term.grid().display_offset() as i32; let sel = s.term.selection.as_ref().and_then(|x| x.to_range(&s.term)); let mut out = Cells { lines: vec![], back: vec![], cursor: None }; let look = (f32::from(cell_w).to_bits(), f32::from(size).to_bits()); let mut fresh: Vec<(usize, Row)> = vec![];
+                // A program that fills the screen (an editor, htop) chooses its colours itself.
+                let shaded = s.server && !s.term.mode().contains(TermMode::ALT_SCREEN);
                 for row in 0..s.dim.rows {
                     let line = Line(row as i32 - off); let cells = &s.term.grid()[line];
                     // A line that says the same as before is taken as it was.
-                    let key = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); (look, s.dim.cols).hash(&mut h); for col in 0..s.dim.cols { let c = &cells[Column(col)]; (c.c, c.zerowidth(), c.flags.bits(), tint(c.fg), tint(c.bg)).hash(&mut h); if let Some(r) = &sel { r.contains(TPoint::new(line, Column(col))).hash(&mut h); } } h.finish() };
+                    let key = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); (look, s.dim.cols, shaded).hash(&mut h); for col in 0..s.dim.cols { let c = &cells[Column(col)]; (c.c, c.zerowidth(), c.flags.bits(), tint(c.fg), tint(c.bg)).hash(&mut h); if let Some(r) = &sel { r.contains(TPoint::new(line, Column(col))).hash(&mut h); } } h.finish() };
                     if let Some(Some(r)) = s.rows.get(row) && r.key == key { out.back.extend(r.back.iter().map(|b| (row, b.0, b.1, b.2))); out.lines.extend(r.line.iter().map(|(c, l)| (row, *c, l.clone()))); continue }
                     // The letters of a piece stand one cell apart, each. After one that takes two cells, or a sign from another font that may be of any width, a new piece begins at its own place.
                     let mut line_of: Vec<(usize, ShapedLine)> = vec![]; let mut from = 0; let mut cut = false; let shape = |text: &mut String, runs: &mut Vec<TextRun>, from: usize, to: &mut Vec<(usize, ShapedLine)>| { let (t, r) = (std::mem::take(text), std::mem::take(runs)); if !t.trim().is_empty() { to.push((from, window.text_system().shape_line(t.into(), size, &r, Some(cell_w)))); } };
+                    let mut shades = if shaded { crate::shades::of(&(0..s.dim.cols).map(|i| &cells[Column(i)]).filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| if c.c == '\0' { ' ' } else { c.c }).collect::<String>()) } else { vec![] }.into_iter();
                     let mut text = String::new(); let mut runs: Vec<TextRun> = vec![]; let mut faces: Vec<Flags> = vec![]; let mut back: Vec<(usize, usize, Hsla)> = vec![]; let face = Flags::BOLD | Flags::ITALIC | Flags::ALL_UNDERLINES | Flags::STRIKEOUT;
                     for col in 0..s.dim.cols {
-                        let c = &cells[Column(col)]; if c.flags.contains(Flags::WIDE_CHAR_SPACER) { continue }
-                        let (mut fg, mut bg) = (color(if c.flags.contains(Flags::BOLD) { bright(c.fg) } else { c.fg }, &th2, true), color(c.bg, &th2, false)); if c.flags.contains(Flags::INVERSE) { std::mem::swap(&mut fg, &mut bg); } if c.flags.contains(Flags::DIM) { fg = fg.opacity(0.65); }
+                        let c = &cells[Column(col)]; if c.flags.contains(Flags::WIDE_CHAR_SPACER) { continue } let shade = shades.next().flatten().filter(|_| matches!(c.fg, Ansi::Named(NamedColor::Foreground)) && matches!(c.bg, Ansi::Named(NamedColor::Background)) && !c.flags.intersects(Flags::INVERSE | Flags::HIDDEN));
+                        let (mut fg, mut bg) = (color(if c.flags.contains(Flags::BOLD) { bright(c.fg) } else { c.fg }, &th2, true), color(c.bg, &th2, false)); if let Some(i) = shade { fg = th2.ansi[i as usize]; } if c.flags.contains(Flags::INVERSE) { std::mem::swap(&mut fg, &mut bg); } if c.flags.contains(Flags::DIM) { fg = fg.opacity(0.65); }
                         if sel.is_some_and(|r| r.contains(TPoint::new(line, Column(col)))) { bg = th2.term_selection; }
                         if bg != th2.term_bg { match back.last_mut() { Some(l) if l.1 == col && l.2 == bg => l.1 = col + 1, _ => back.push((col, col + 1, bg)) } }
                         let ch = if c.c == '\0' || c.flags.contains(Flags::HIDDEN) { ' ' } else { c.c }; let apart = c.flags.contains(Flags::WIDE_CHAR) || own_piece(ch); if (cut || apart) && !text.is_empty() { shape(&mut text, &mut runs, from, &mut line_of); faces.clear(); } if text.is_empty() { from = col; } cut = apart;

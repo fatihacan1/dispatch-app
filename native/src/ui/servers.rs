@@ -61,7 +61,7 @@ impl Servers {
         self.error.clear(); self.selected = Some(id.clone()); cx.notify();
         ask(&self.store, "servers:connect", json!([id]), window, cx, |s: &mut Self, r, w, cx| match r { Ok(v) => { let n = v.as_str().unwrap_or("").to_string(); let view = s.term(&n, cx); view.update(cx, |v, cx| v.focus(w, cx)); s.active = Some(n); } Err(e) => s.error = e.to_string() });
     }
-    fn term(&mut self, name: &str, cx: &mut Context<Self>) -> Entity<TerminalView> { let store = self.store.clone(); self.terms.entry(name.into()).or_insert_with(|| cx.new(|cx| TerminalView::new(name.into(), store, cx))).clone() }
+    fn term(&mut self, name: &str, cx: &mut Context<Self>) -> Entity<TerminalView> { let store = self.store.clone(); self.terms.entry(name.into()).or_insert_with(|| cx.new(|cx| TerminalView::server(name.into(), store, cx))).clone() }
     pub fn pass(&mut self, from: &str, to: &str, window: &mut Window, cx: &mut Context<Self>) { if reorder(&mut self.list, from, to) { let ids: Vec<Value> = self.list.iter().map(|x| x["id"].clone()).collect(); ask(&self.store, "servers:order", json!([ids]), window, cx, |_: &mut Self, _, _, _| {}); cx.notify(); } }
     fn remove(&self, x: &Value, vpn: bool, cx: &mut Context<Self>) {
         let (id, name) = (g(x, "id"), g(x, "name")); let used: Vec<String> = self.list.iter().filter(|s| vpn && g(s, "vpnId") == id).map(|s| g(s, "name")).collect(); let me = cx.entity().downgrade();

@@ -1,6 +1,7 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The tests keep a console: without one, every program they start would open a terminal window of its own.
+#![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
 extern crate gpui_kit as gpui;
-mod assets; mod back; mod brain; mod core; #[cfg(windows)] mod desk; #[cfg(target_os = "macos")] #[path = "desk_mac.rs"] mod desk; mod mic; mod media; mod sound; mod play; mod model; mod motion; mod native; mod pic; mod term; mod theme; #[cfg(windows)] mod shell; #[cfg(windows)] mod taskbar; #[cfg(target_os = "macos")] #[path = "shell_mac.rs"] mod shell; mod lang; mod ui; mod zoom;
+mod assets; mod back; mod brain; mod core; #[cfg(windows)] mod desk; #[cfg(target_os = "macos")] #[path = "desk_mac.rs"] mod desk; mod mic; mod media; mod sound; mod play; mod model; mod motion; mod native; mod pic; mod shades; mod term; mod theme; #[cfg(windows)] mod shell; #[cfg(windows)] mod taskbar; #[cfg(target_os = "macos")] #[path = "shell_mac.rs"] mod shell; mod lang; mod ui; mod zoom;
 use gpui_kit::*;
 use std::time::Instant;
 
