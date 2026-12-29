@@ -7,7 +7,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:GROUND;color:#fff;user
 .audio #m,.audio #glow,.audio #head,.audio #size{display:none}
 #head{position:fixed;height:56px;display:none;align-items:center;gap:4px;padding:0 12px 0 20px;font-size:13px}.full #head{display:flex}#name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #bar{position:fixed;display:flex;align-items:center;gap:10px;height:56px}.audio #bar{inset:0}
-.small #bar{gap:6px;height:76px;padding:30px 8px 0;border-radius:0 0 14px 14px;background:linear-gradient(transparent,rgba(0,0,0,.35) 45%,rgba(0,0,0,.8))}.small #speed,.small #vol{display:none}
+.small #bar{gap:6px;height:76px;padding:30px 8px 0;border-radius:0 0 14px 14px;background:linear-gradient(transparent,rgba(0,0,0,.35) 45%,rgba(0,0,0,.8))}.small #speed,.small #vol{display:none}.small.slim #end,.small.slender .t,.small.slender #mute{display:none}.small.slender #bar{gap:2px;padding:30px 4px 0}
 .small #bar{opacity:0;transition:opacity .18s}.small.awake #bar{opacity:1}.moving #bar{transition:none}
 button{all:unset;position:relative;flex:none;display:grid;place-items:center;height:36px;min-width:36px;border-radius:18px;cursor:pointer;color:rgba(255,255,255,.85);font-variant-numeric:tabular-nums;transition:color .12s,background .12s}
 button svg{transition:transform .16s cubic-bezier(.2,.8,.2,1)}button:hover{background:rgba(255,255,255,.12);color:#fff}button:active svg{transform:scale(.86)}button:focus-visible{outline:2px solid #fff}
@@ -55,7 +55,7 @@ const SIDE=14,RIM=20,mix=(a,b,p)=>a+(b-a)*p;let SPOT=null,WIN=[0,0,0],p=home?0:1
 const at=(e,r)=>{e.style.left=r.x+"px";e.style.top=r.y+"px";e.style.width=r.w+"px";e.style.height=r.h+"px"};
 function wide(){const[w0,h0,t]=home?WIN:[innerWidth,innerHeight,0],w=w0-48,h=h0-56-64,k=Math.min(w/(m.videoWidth||16),h/(m.videoHeight||9)),a=Math.round((m.videoWidth||16)*k),b=Math.round((m.videoHeight||9)*k);return{x:Math.round((w0-a)/2),y:t+56+Math.round((h-b)/2),w:a,h:b,W:w0,t}}
 function sign(){const f=B.contains("full");$("size").innerHTML=svg(wave(f?"M10 4.5V10H4.5M14 19.5V14h5.5M10 10L4 4M14 14l6 6":"M13.5 4.5h6v6M10.5 19.5h-6v-6M19 5l-6 6M5 19l6-6"));name($("size"),f?W[8]:W[7])}
-function draw(){if(!film||(home&&!SPOT))return;const f=wide(),moves=p>0&&p<1,full=p>=.5,s=SPOT||f;if(full!=B.contains("full")){B.toggle("full",full);B.toggle("small",!full);sign()}B.toggle("moving",moves);
+function draw(){if(!film||(home&&!SPOT))return;const f=wide(),moves=p>0&&p<1,full=p>=.5,s=SPOT||f;if(full!=B.contains("full")){B.toggle("full",full);B.toggle("small",!full);sign()}B.toggle("moving",moves);B.toggle("slim",s.w<250);B.toggle("slender",s.w<200);
 const r=p>0?f:s,sx=p>0?mix(s.w/f.w,1,p):1,sy=p>0?mix(s.h/f.h,1,p):1,tr=moves?`translate(${(s.x-f.x)*(1-p)}px,${(s.y-f.y)*(1-p)}px) scale(${sx},${sy})`:"",g=$("glow");
 at(m,r);at(g,r);m.style.transform=g.style.transform=tr;m.style.borderRadius=14/sx+"px";g.style.filter=`blur(${mix(9,64,p)/sx}px) saturate(1.6) brightness(${mix(1.35,1,p)})`;g.style.opacity=mix(1,.6,p);tint();
 const b=$("bar");if(full){const w=Math.min(f.W-32,Math.max(480,f.w));at(b,{x:(f.W-w)/2,y:f.y+f.h+4,w,h:56});at($("head"),{x:0,y:f.t,w:f.W,h:56});b.style.opacity=$("head").style.opacity=Math.max(0,(p-.7)/.3)}else{at(b,{x:s.x,y:s.y+s.h-76,w:s.w,h:76});b.style.opacity=moves?0:""}}

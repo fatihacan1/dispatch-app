@@ -133,9 +133,11 @@ pub fn still_pixels(file: &Path, box_w: f32, box_h: f32) -> Result<RgbaImage> {
 }
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn still_pixels(_: &Path, _: f32, _: f32) -> Result<RgbaImage> { anyhow::bail!("no still") }
+/// The room a video gets in the chat: one that stands is tall instead of small.
+fn stage(w: f32, h: f32) -> (f32, f32) { if w < h * 0.87 { (400., 540.) } else if w < h * 1.3 { (420., 420.) } else { (480., 300.) } }
 /// A small video is shown as large as the others: its still is only there to be clicked.
-pub fn still(file: &Path, box_w: f32, box_h: f32) -> Result<Pic> {
-    let p = still_pixels(file, box_w, box_h)?; let (w, h) = (p.width() as f32, p.height() as f32); let k = (box_w / w).min(box_h / h); Ok(Pic { image: Drawn::Still(frame(p)), w: w * k, h: h * k, full: file.into(), big: false })
+pub fn still(file: &Path) -> Result<Pic> {
+    let p = still_pixels(file, 480., 540.)?; let (w, h) = (p.width() as f32, p.height() as f32); let (box_w, box_h) = stage(w, h); let k = (box_w / w).min(box_h / h); Ok(Pic { image: Drawn::Still(frame(p)), w: w * k, h: h * k, full: file.into(), big: false })
 }
 
 /// The custom properties of a style sheet. Rules for a light screen are left out: the app is dark.
@@ -179,9 +181,9 @@ mod tests {
     /// A film gets a still on the mac, and what is no film gets none.
     #[cfg(target_os = "macos")]
     #[::core::prelude::v1::test] fn a_film_has_a_still_on_the_mac() {
-        let bad = std::env::temp_dir().join(format!("dispatch-no-film-{}.mp4", crate::back::js::uuid())); std::fs::write(&bad, "no film").unwrap(); let none = still(&bad, 480., 300.); let _ = std::fs::remove_file(&bad); assert!(none.is_err());
+        let bad = std::env::temp_dir().join(format!("dispatch-no-film-{}.mp4", crate::back::js::uuid())); std::fs::write(&bad, "no film").unwrap(); let none = still(&bad); let _ = std::fs::remove_file(&bad); assert!(none.is_err());
         // Any film of one's own: DISPATCH_TEST_FILM=/path/x.mp4
-        if let Some(f) = std::env::var_os("DISPATCH_TEST_FILM") { let p = still(Path::new(&f), 480., 300.).unwrap(); assert!(p.w <= 480.5 && p.h <= 300.5 && p.w > 100., "{} x {}", p.w, p.h); }
+        if let Some(f) = std::env::var_os("DISPATCH_TEST_FILM") { let p = still(Path::new(&f)).unwrap(); assert!(p.w <= 480.5 && p.h <= 540.5 && p.w > 100., "{} x {}", p.w, p.h); }
     }
     #[::core::prelude::v1::test] fn pictures_stand_on_their_own() {
         let p = pieces("Bak:\n![ekran](D:\\a b\\x.png)\nve\n![akış](<D:/y z/f.html>)\n![klip](D:/v.mp4)\nD:\\ses kaydı.mp3\nson", false);
