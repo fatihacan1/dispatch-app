@@ -1,7 +1,7 @@
 //! One note of the second brain: read it or edit it, its properties, and whether it stays. Saved only over the version that was read.
 use super::{kit::*, overlay::{Ask, Confirm, Item, select}, vault::{Done, done_line}};
 use crate::{brain::{self, Note}, model::Store, motion::{self, Soft as _}, theme::t};
-use gpui_kit::{component::{input::{InputState, TextareaState}, text::{TextView, TextViewState}}, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::{input::{InputState, TextareaState}, text::TextViewState}, prelude::FluentBuilder as _, *};
 use serde_json::{Map as Json, Value, json};
 use std::rc::Rc;
 
@@ -91,7 +91,7 @@ impl Render for NoteView {
         if self.data.is_null() { return motion::rise(frame.child(if self.error.is_empty() { inner.child(div().text_size(px(13.)).text_color(th.text_3).child(tr("Loading…"))) } else { inner.child(div().text_size(px(13.)).text_color(th.danger).child(self.error.clone())).child(row().child(button("note-shut", "Close", false, false, cx).on_click(shut))) }), "note-in", 4., 0, cx) }
         let lesson = brain::lesson(self.kind.read(cx).value().as_ref(), &self.path); let dirty = self.dirty(cx); let half = f32::from(window.viewport_size().width) < 1500.;
         let me = cx.entity().downgrade(); let seg = segment("note-mode", &[("Preview", None), ("Edit", None)], self.edit as usize, false, move |i, _, cx| { let _ = me.update(cx, |s, cx| { s.edit = i == 1; if i == 0 { let b = brain::readable(s.body.read(cx).value().as_ref()); s.text = Some(cx.new(|cx| TextViewState::markdown(&b, cx))); } cx.notify(); }); }, cx);
-        let me = cx.entity().downgrade(); let body = if self.edit { area_box(&self.body, cx).font_family(th.fonts.mono.clone()).text_size(px(12.5)) } else { div().min_h(px(120.)).max_w(px(960.)).text_size(px(14.)).line_height(relative(1.6)).when_some(self.text.as_ref(), |d, v| d.child(TextView::new(v).selectable(true).on_link_click(move |url, _, _, cx| { let _ = me.update(cx, |s, cx| s.follow(url, cx)); }))) };
+        let me = cx.entity().downgrade(); let body = if self.edit { area_box(&self.body, cx).font_family(th.fonts.mono.clone()).text_size(px(12.5)) } else { div().min_h(px(120.)).max_w(px(960.)).text_size(px(14.)).line_height(relative(1.6)).when_some(self.text.as_ref(), |d, v| d.child(reading(v).on_link_click(move |url, _, _, cx| { let _ = me.update(cx, |s, cx| s.follow(url, cx)); }))) };
         let head = div().flex().gap(px(8.)).child(col().flex_1().min_w_0().gap(px(2.)).child(spelled(self.title(), 34., cx)).child(mono(self.path.clone(), 11., cx).text_color(th.text_3))).child(round("note-x", "x", "Close note", cx).size(px(30.)).on_click(shut)); let off = !dirty || self.saving;
         let wrong = (!self.error.is_empty()).then(|| row().gap(px(12.)).px(px(14.)).py(px(8.)).rounded(px(12.)).border_1().border_color(th.danger).text_size(px(12.5)).child(div().flex_1().min_w_0().child(self.error.clone())).when(self.conflict, |d| d.child(button("note-again", "Reload the note", false, false, cx).on_click(cx.listener(|s, _, w, cx| s.load(w, cx))))));
         let foot = row().gap(px(8.)).child(div().flex_1().text_size(px(12.)).text_color(th.text_3).child(tr(if dirty { "Not saved yet." } else { "Saved on disk." }))).child(button("note-undo", "Discard", false, !dirty, cx).when(dirty, |b| b.on_click(cx.listener(|s, _, w, cx| s.reset(w, cx))))).child(button("note-save", if self.saving { "Saving…" } else { "Save" }, true, off, cx).when(!off, |b| b.on_click(cx.listener(|s, _, w, cx| s.save(w, cx)))));

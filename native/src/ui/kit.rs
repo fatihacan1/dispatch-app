@@ -157,3 +157,18 @@ pub fn entry(id: impl Into<SharedString>, label: impl Into<SharedString>, e: Ent
         .child(col().flex_1().min_w_0().gap(px(3.)).child(row().gap(px(8.)).child((if e.given { spelled(e.name, 19., cx) } else { display(e.name, 19., cx) }).min_w_0().truncate().text_color(low)).children(e.marks)).when(!e.text.is_empty(), |d| d.child(div().truncate().text_size(px(13.)).text_color(if e.off { th.text_3 } else { th.text_2 }).child(e.text).map(|x| if e.told { x.with_spring((id2, 4usize), SpringAnimation::new(SpringConfig::new(420., 42., 1.)).to(if e.open == Some(true) { 0f32 } else { 1f32 }), |e, v| e.opacity(v.clamp(0., 1.))).into_any_element() } else { x.into_any_element() }))))
         .when(!e.state.is_empty(), |d| d.child(div().flex_none().max_w(px(240.)).truncate().text_size(px(13.)).text_color(th.text_2).child(tr(e.state)))).children(acts).children(chev).on_click(click)
 }
+/// Markdown the way the app shows it everywhere: words can be selected, and every block of code has its language and a copy button in the corner.
+pub fn reading(v: &Entity<gpui_kit::component::text::TextViewState>) -> gpui_kit::component::text::TextView { gpui_kit::component::text::TextView::new(v).selectable(true).code_block_actions(|b, _, _| Snippet { lang: b.lang().unwrap_or_default(), code: b.code() }) }
+/// The corner of a block of code. Its first line starts right at the top: the corner takes no line of its own.
+#[derive(IntoElement)] struct Snippet { lang: SharedString, code: SharedString }
+impl RenderOnce for Snippet {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let done = window.use_keyed_state("copied", cx, |_, _| 0usize); let ok = *done.read(cx) % 2 == 1; let th = t(cx); let code = self.code;
+        row().mt(px(3.)).gap(px(4.)).pl(px(8.)).font_family(th.fonts.ui.clone()).when(!self.lang.is_empty(), |d| d.child(div().text_size(px(12.)).line_height(px(16.)).text_color(th.text_3).child(self.lang)))
+            .child(row().id("copy-code").control("Copy code").justify_center().size(px(28.)).rounded(px(8.)).flex_none().cursor_pointer().soft(th.hover).child(icon(if ok { "check" } else { "copy" }, 14., if ok { th.text } else { th.text_2 })).tooltip(move |_, cx| super::picker::hint(tr(if ok { "Copied" } else { "Copy" }).to_string(), cx))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(code.to_string())); let at = done.update(cx, |n, cx| { *n += if *n % 2 == 1 { 2 } else { 1 }; cx.notify(); *n });
+                    let done = done.downgrade(); cx.spawn(async move |cx| { cx.background_executor().timer(std::time::Duration::from_millis(1500)).await; let _ = done.update(cx, |n, cx| if *n == at { *n += 1; cx.notify(); }); }).detach();
+                }))
+    }
+}

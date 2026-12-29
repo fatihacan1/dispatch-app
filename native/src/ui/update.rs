@@ -2,14 +2,15 @@
 //! the app restarts, when the release has a note.
 use super::{Shell, kit::*, overlay::modal};
 use crate::{motion::{self, Soft as _}, theme::t};
-use gpui_kit::{component::text::{TextView, TextViewState}, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
 /// What this version brought, when it came with a note: the first line of release-notes.md names the version it belongs to.
 pub fn note() -> Option<&'static str> { note_for(include_str!("../../../desktop/release-notes.md"), env!("CARGO_PKG_VERSION")) }
 fn note_for<'a>(file: &'a str, version: &str) -> Option<&'a str> { let (head, text) = file.split_once('\n')?; let text = &text[..next_version(text)]; (head.trim_start_matches('#').trim() == version && !text.trim().is_empty()).then(|| text.trim()) }
-/// Where the note of the version before begins: a line with nothing but a version number.
+
+/// Where the note of the version before begins: a line with nothing but a version number.
 fn next_version(text: &str) -> usize { let mut at = 0; for l in text.split_inclusive('\n') { let v = l.trim_start_matches('#').trim(); if v.split('.').count() == 3 && v.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) { return at } at += l.len(); } at }
 
 /// The words of the bottom bar, and whether an update is ready to install.
@@ -41,10 +42,10 @@ impl Shell {
         let n = self.notes.clone()?; let th = t(cx); let u = &self.store.read(cx).update; let next = u["available"].as_str().unwrap_or("").to_string(); let has = !u["notes"].as_str().unwrap_or("").is_empty();
         let me = cx.entity().downgrade(); let shut = Rc::new(move |_: &mut Window, cx: &mut App| { let _ = me.update(cx, |s, cx| { s.notes = None; cx.notify(); }); }); let s2 = shut.clone();
         if self.mine {
-            let body = div().text_size(px(13.5)).line_height(relative(1.55)).child(TextView::new(&n).selectable(true)); let foot = row().justify_end().gap(px(8.)).child(button("notes-site", "Visit site", false, false, cx).on_click(|_, _, cx| cx.open_url(super::bars::SITE))).child(button("notes-no", "Close", true, false, cx).on_click(move |_, w, cx| s2(w, cx)));
+            let body = div().text_size(px(13.5)).line_height(relative(1.55)).child(reading(&n)); let foot = row().justify_end().gap(px(8.)).child(button("notes-site", "Visit site", false, false, cx).on_click(|_, _, cx| cx.open_url(super::bars::SITE))).child(button("notes-no", "Close", true, false, cx).on_click(move |_, w, cx| s2(w, cx)));
             return Some(modal("update-notes", format!("What's new in {}", env!("CARGO_PKG_VERSION")), 520., body.into_any_element(), foot.into_any_element(), shut, window, cx))
         }
-        let body = col().gap(px(14.)).when(has, |d| d.child(display("What changed", 15., cx).text_color(th.text_3)).child(div().text_size(px(13.5)).line_height(relative(1.55)).child(TextView::new(&n).selectable(true))))
+        let body = col().gap(px(14.)).when(has, |d| d.child(display("What changed", 15., cx).text_color(th.text_3)).child(div().text_size(px(13.5)).line_height(relative(1.55)).child(reading(&n))))
             .child(div().text_size(px(12.5)).line_height(relative(1.5)).text_color(th.text_2).child(crate::lang::literal("Dispatch restarts to install it. Running agents stop and resume afterwards; your chats, templates and settings stay.")));
         let foot = row().justify_end().gap(px(8.)).child(button("notes-no", "Cancel", false, false, cx).on_click(move |_, w, cx| s2(w, cx))).child(button("notes-yes", "Update", true, false, cx).on_click(cx.listener(|s, _, _, cx| { s.notes = None; s.store.update(cx, |s, cx| s.act("update:install", json!([]), cx)); cx.notify(); })));
         Some(modal("update-notes", format!("Update to Dispatch {next}"), 520., body.into_any_element(), foot.into_any_element(), shut, window, cx))

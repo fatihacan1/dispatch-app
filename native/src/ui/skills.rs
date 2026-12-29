@@ -1,7 +1,7 @@
 //! Skills: what the boss can load. Installed from GitHub or a folder, the ones Claude Code and Codex already have, and the board that groups them.
 use super::{kit::*, memory::{find, tag}, overlay::{Ask, Confirm, modal, select}};
 use crate::{model::{Feed, Store}, motion::{self, Soft as _}, theme::t};
-use gpui_kit::{component::{input::{InputEvent, InputState}, text::{TextView, TextViewState}}, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::{input::{InputEvent, InputState}, text::TextViewState}, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
 use std::{collections::HashSet, rc::Rc};
 
@@ -105,7 +105,7 @@ impl Skills {
             let mut groups = vec![(LOOSE.to_string(), tr("Ungrouped").to_string())]; groups.extend(self.groups()); let key = c.key.clone(); let group = super::overlay::value("sk-group", "Group", self.group_of(&c.key), groups, None, move |s: &mut Self, v, w, cx| s.place(&key, &v, w, cx), cx);
             let mut facts = vec![]; if own { let a = who.clone(); facts.push(prop("In use", switch("skill-on", format!("Use {name}"), on, cx).on_click(cx.listener(move |s, _, w, cx| { let (n, sc) = (a[0].clone(), a[1].clone()); if let Some(x) = s.items.as_mut().and_then(|l| l.iter_mut().find(|x| x["name"] == n && x["scope"] == sc)) { x["enabled"] = json!(!on); } if let Some(c) = s.reading.as_mut().and_then(|r| r.chip.as_mut()) { c.on = !on; } s.act("toggle", "skills:enabled", json!([n, sc, !on]), |_, _, _, _| {}, w, cx); })).into_any_element())); facts.push(prop("Works in", word(tr(if g(&v, "scope") == "global" { "Every workspace" } else { "This workspace only" }).to_string()))); }
             facts.push(prop("From", word(c.from.clone()))); facts.push(prop("Group", group.into_any_element())); let beside = window.viewport_size().width >= px(1360.);
-            let text = match &r.view { Some(v) => TextView::new(v).selectable(true).into_any_element(), None => div().text_color(th.text_3).child(tr("Loading…")).into_any_element() };
+            let text = match &r.view { Some(v) => reading(v).into_any_element(), None => div().text_color(th.text_3).child(tr("Loading…")).into_any_element() };
             let head = div().flex().items_start().gap(px(20.)).child(col().flex_1().min_w_0().gap(px(8.)).child(spelled(name.clone(), 34., cx)).when(!c.text.is_empty(), |d| d.child(div().max_w(px(860.)).text_size(px(15.)).line_height(relative(1.5)).text_color(th.text_2).child(c.text.clone())))).child(row().flex_none().gap(px(6.)).children(acts));
             let about = col().child(display("About", 20., cx)).child(col().mt(px(8.)).children(facts)); let main = col().w_full().child(head);
             let words = col().mt(px(28.)).pt(px(24.)).border_t_1().border_color(th.line).child(display("Instructions", 20., cx)).child(div().mt(px(12.)).max_w(px(960.)).text_size(px(14.)).line_height(relative(1.6)).child(text));
@@ -168,7 +168,7 @@ impl Skills {
     fn windows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = t(cx); let me = cx.entity().downgrade(); let mut out = vec![];
         if self.as_board && let Some(r) = &self.reading {
-            let shut = Rc::new(move |_: &mut Window, cx: &mut App| { let _ = me.update(cx, |s, cx| { s.reading = None; cx.notify(); }); }); let s2 = shut.clone(); let text = match &r.view { Some(v) => TextView::new(v).selectable(true).into_any_element(), None => div().text_color(th.text_3).child(tr("Loading…")).into_any_element() };
+            let shut = Rc::new(move |_: &mut Window, cx: &mut App| { let _ = me.update(cx, |s, cx| { s.reading = None; cx.notify(); }); }); let s2 = shut.clone(); let text = match &r.view { Some(v) => reading(v).into_any_element(), None => div().text_color(th.text_3).child(tr("Loading…")).into_any_element() };
             let body = col().gap(px(12.)).child(div().text_size(px(12.5)).text_color(th.text_3).child(r.from.clone())).when(r.chip.as_ref().is_some_and(|c| !c.on), |d| d.child(div().text_size(px(13.)).child(crate::lang::literal("This skill is turned off.")))).when(!r.text.is_empty(), |d| d.child(div().text_size(px(13.5)).line_height(relative(1.5)).text_color(th.text_2).child(r.text.clone()))).child(div().pt(px(6.)).text_size(px(13.5)).line_height(relative(1.55)).child(text));
             let foot = row().gap(px(8.)).when_some(r.chip.clone(), |d, c| { let mut o = vec![(LOOSE.to_string(), "Ungrouped".to_string())]; o.extend(self.groups()); let key = c.key.clone(); d.child(select("sb-move", "Group", self.group_of(&c.key), o, Some(220.), move |s: &mut Self, v, w, cx| s.place(&key, &v, w, cx), cx)) }).child(div().flex_1()).child(button("sk-done", "Done", true, false, cx).on_click(move |_, w, cx| s2(w, cx)));
             out.push(modal("skill-reader", r.name.clone(), 820., body.into_any_element(), foot.into_any_element(), shut, window, cx));

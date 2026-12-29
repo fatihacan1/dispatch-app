@@ -2,7 +2,7 @@
 //! that turns while it runs and opens to its diff or its output.
 use super::{chat::Chat, kit::*, makers};
 use crate::{model::Step, motion, theme::t};
-use gpui_kit::{component::text::TextView, prelude::FluentBuilder as _, *};
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::{cell::Cell, rc::Rc, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Debug)] pub enum State { Running, Done, Failed }
@@ -81,7 +81,7 @@ impl Chat {
             let name = if l.iter().any(|s| s.act == "search") { "search" } else { "file-text" }; let inner = self.showing(k).then(|| motion::unfold(("group-fold", k), self.is_open(k), 0., self.height(k, 0.), col().pl(px(20.)).pt(px(2.)).pb(px(4.)).gap(px(2.)).children(g.iter().map(|i| self.call(key * 1000 + *i as u64, &steps[*i], state(steps, *i, live), me, cx))).into_any_element()));
             col().child(self.line(k, name, group_label(&l), String::new(), None, st, true, me, cx)).children(inner).into_any_element()
         } else if s.kind == "tool" { self.call(id, s, state(steps, i, live), me, cx) }
-        else if s.kind == "text" { div().py(px(3.)).text_size(px(14.)).line_height(relative(1.5)).text_color(th.text_2).child(match self.notes.get(&id) { Some((_, v)) => TextView::new(v).selectable(true).into_any_element(), None => div().child(s.text.clone()).into_any_element() }).into_any_element() }
+        else if s.kind == "text" { div().py(px(3.)).text_size(px(14.)).line_height(relative(1.5)).text_color(th.text_2).child(match self.notes.get(&id) { Some((_, v)) => reading(v).into_any_element(), None => div().child(s.text.clone()).into_any_element() }).into_any_element() }
         else { div().text_size(px(13.)).italic().text_color(if live && i + 1 == steps.len() { th.text_2 } else { th.text_3 }).truncate().child(if s.text.is_empty() { "Thinking".into() } else { s.text.lines().next().unwrap_or("").to_string() }).into_any_element() };
         motion::slide(div().w_full().min_w_0().child(el), ("step", id), -10., 0, cx).into_any_element()
     }

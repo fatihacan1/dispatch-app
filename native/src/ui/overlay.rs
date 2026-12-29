@@ -1,7 +1,7 @@
 //! What floats above the window: menus, questions, and the side chat.
 use super::{Shell, kit::*, picker::{Changed, Choice, Picker}};
 use crate::{model::Store, motion::{self, Soft as _}, theme::t};
-use gpui_kit::{component::{input::{InputEvent, Textarea, TextareaState}, text::{TextView, TextViewState}}, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::{input::{InputEvent, Textarea, TextareaState}, text::TextViewState}, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
 use std::{collections::HashMap, rc::Rc};
 
@@ -158,7 +158,7 @@ impl Aside {
         } else {
             let done = !pending && !text.is_empty(); let copied = self.copied == id; let (id2, words) = (id.clone(), text.clone());
             col().group("answer").items_start().gap(px(4.)).line_height(relative(1.55))
-                .when_some(self.texts.get(&id).filter(|_| !text.is_empty()), |d, v| d.child(div().w_full().min_w_0().child(TextView::new(&v.1).selectable(true).stream_fade(pending))))
+                .when_some(self.texts.get(&id).filter(|_| !text.is_empty()), |d, v| d.child(div().w_full().min_w_0().child(reading(&v.1).stream_fade(pending))))
                 .when_some(error, |d, e| d.child(div().text_color(th.danger).child(e)))
                 .when(done, |d| d.child(row().id(("aside-copy", i)).control("Copy answer").ml(px(-7.)).size(px(26.)).justify_center().rounded(px(th.shape.sm)).cursor_pointer().soft(th.hover).opacity(if copied { 1. } else { 0. }).group_hover("answer", |s| s.opacity(1.)).child(icon(if copied { "check" } else { "copy" }, 13., if copied { th.working } else { th.text_3 }))
                     .on_click(cx.listener(move |s, _, _, cx| { cx.write_to_clipboard(ClipboardItem::new_string(words.clone())); s.copied = id2.clone(); cx.notify(); let id = id2.clone(); cx.spawn(async move |this, cx| { cx.background_executor().timer(std::time::Duration::from_millis(1400)).await; let _ = this.update(cx, |s, cx| if s.copied == id { s.copied.clear(); cx.notify(); }); }).detach(); }))))

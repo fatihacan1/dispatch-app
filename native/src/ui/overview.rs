@@ -1,7 +1,7 @@
 //! Overview: a wall of agent monitors, the task board, and what agents say to each other.
 use super::{kit::*, setup::model_name};
 use crate::{model::Store, motion::{self, Soft as _}, term::TerminalView, theme::t};
-use gpui_kit::{component::text::{TextView, TextViewState}, prelude::FluentBuilder as _, *};
+use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use serde_json::Value;
 use std::{rc::Rc, collections::{BTreeMap, HashMap}, time::Duration};
 
@@ -115,7 +115,7 @@ impl Overview {
             let list = shown.iter().enumerate().map(|(i, m)| {
                 let time = m.time.parse::<jiff::Timestamp>().map(|s| s.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()).unwrap_or_default(); let again = i > 0 && shown[i - 1].from == m.from && shown[i - 1].to == m.to;
                 let (more, open) = (long(&m.text), self.read.get(&m.id)); let (id, text, h) = (m.id.clone(), m.text.clone(), th.hover);
-                let body = match open { Some(v) => div().text_size(px(13.5)).line_height(relative(1.55)).child(TextView::new(v).selectable(true)).into_any_element(), None => div().text_size(px(13.5)).line_height(relative(1.5)).text_color(th.text_2).line_clamp(2).text_ellipsis().child(gist(&m.text)).into_any_element() };
+                let body = match open { Some(v) => div().text_size(px(13.5)).line_height(relative(1.55)).child(reading(v)).into_any_element(), None => div().text_size(px(13.5)).line_height(relative(1.5)).text_color(th.text_2).line_clamp(2).text_ellipsis().child(gist(&m.text)).into_any_element() };
                 let turn = cx.listener(move |s: &mut Self, _: &ClickEvent, _, cx| { if s.read.remove(&id).is_none() { let v = cx.new(|cx| TextViewState::markdown(&text, cx)); s.read.insert(id.clone(), v); } cx.notify(); }); let turn = Rc::new(turn); let t2 = turn.clone(); let shut = open.is_none();
                 let memo = col().w_full().when(!again, |d| d.mt(px(if i == 0 { 0. } else { 10. })).child(row().gap(px(8.)).px(px(16.)).pb(px(6.)).text_size(px(12.5)).child(div().size(px(8.)).rounded_full().bg(th.agent(&m.from))).child(div().font_weight(FontWeight::SEMIBOLD).text_color(th.agent(&m.from)).child(m.from.clone())).child(div().text_color(th.text_3).child(format!("to {}", m.to)))))
                     .child(row().id(("memo-card", i)).items_start().gap(px(14.)).px(px(16.)).py(px(11.)).rounded(px(16.)).bg(th.raised).when(more && shut, |d| d.cursor_pointer().soft(h).on_click(move |e, w, cx| turn(e, w, cx)))
