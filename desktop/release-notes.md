@@ -1,11 +1,7 @@
-0.2.70
-- A server whose saved password no longer opens on this computer is still looked at when a key lets it in, and the password is only named as the reason when the server really refuses it.
-- The phone can go back to the first message of a chat: older messages come page by page as you scroll up, also in what the agents wrote to each other. The phone needs its newest version for that.
-- On a Mac the picture of a live tool, such as the simulator, follows its panel while you drag the panel wider or narrower.
-- A video in the chat opens on a Mac too: it no longer stays at the loading ring. One that cannot be played says so and offers to open it with another app.
-- A video in the chat never outgrows the conversation, and while it opens a light runs along its line.
-- On a Mac the name of an enlarged video or picture no longer lies under the buttons of the window.
-- Agents: the form is calmer, with the work in the middle, its settings at the right, and name and description written where they are read.
-- Home asks for a boss only when there are several, and the list says what each one does.
-- Terminals of servers have the colours of Dispatch.
-- An approval for a long command can be answered from the phone at the first tap: a terminal that draws the same question again no longer makes it "something else".
+0.2.71
+- Every page uses the room of a big window: terminals, messages, skills, notes and servers fill the screen instead of standing in a narrow column.
+- Overview: the line over each terminal is slim and says who it is, what it does and its model, with Message and Open always in sight.
+- Skills and Memory: the list at the left, what you chose in the middle to be read, and its settings at the right.
+- Second brain: folders, notes and the open note stand side by side, and the first note opens by itself.
+- Servers: a calmer page and new windows for adding a server or a VPN; notes, agents and VPN stand side by side when there is room.
+- Extensions: tools, plugins and the market are plain lists, and a tool you turned on for the phone has a phone beside its name.

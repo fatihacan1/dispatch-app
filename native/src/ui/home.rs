@@ -103,7 +103,7 @@ impl Render for Home {
         let lists = div().flex().items_start().gap(px(32.)).mt(px(40.))
             .child(col().flex_1().min_w_0().child(label("Recent operations", cx)).when(rows.is_empty(), |d| d.child(div().px(px(8.)).text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("No operations yet.")))).children(rows))
             .child(col().flex_1().min_w_0().child(label("Recent workspaces", cx)).children(places).child(line("open-folder".into(), "Open folder".into()).child(icon("plus", 16., th.text_3)).child(words("Open folder…".into(), String::new())).on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::Project(None))))));
-        div().id("home").size_full().overflow_y_scroll().child(col().w_full().max_w(px(1080.)).mx_auto().px(px(24.)).pt(px(24.)).pb(px(40.)).child(motion::rise(div().w_full().child(hero), "home-hero", 14., 0, cx)).child(lists))
+        div().id("home").size_full().overflow_y_scroll().child(col().w_full().max_w(px(measure(window))).mx_auto().px(px(24.)).pt(px(24.)).pb(px(40.)).child(motion::rise(div().w_full().child(hero), "home-hero", 14., 0, cx)).child(lists))
     }
 }
 

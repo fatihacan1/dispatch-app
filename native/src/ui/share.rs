@@ -215,8 +215,8 @@ fn big(id: &'static str, art: &str, label: &'static str, off: bool, cx: &App) ->
 impl Render for Share {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = window.viewport_size().width < px(1100.); let (body, card) = if self.import { self.import_page(narrow, cx) } else { self.export_page(narrow, cx) }; let me = cx.entity().downgrade(); let (beside, over) = if narrow { (None, card) } else { (card, None) };
-        let head = row().gap(px(22.)).child(display("Share", 46., cx)).child(segment("share-part", &[("Export", None), ("Import", None)], self.import as usize, false, move |i, _, cx| { let _ = me.update(cx, |s, cx| s.part(i == 1, cx)); }, cx));
-        let page = |d: Div| div().flex().justify_center().child(d.w_full().max_w(px(820.)));
+        let head = row().min_h(px(49.)).gap(px(22.)).child(display("Share", 46., cx)).child(segment("share-part", &[("Export", None), ("Import", None)], self.import as usize, false, move |i, _, cx| { let _ = me.update(cx, |s, cx| s.part(i == 1, cx)); }, cx));
+        let page = |d: Div| div().flex().justify_center().child(d.w_full().max_w(px(820. + (measure(window) - 1104.) * 0.8)));
         div().flex().size_full().child(col().flex_1().min_w_0().h_full().child(div().flex_none().px(px(32.)).pt(px(24.)).pb(px(12.)).child(page(div().child(head)))).child(div().id(("share-scroll", self.turn)).flex_1().min_h_0().overflow_y_scroll().px(px(32.)).child(page(col().pb(px(8.)).children(over).children(body))))).children(beside)
     }
 }

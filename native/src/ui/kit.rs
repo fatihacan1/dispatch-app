@@ -4,6 +4,13 @@ use crate::theme::t; pub use crate::lang::tr;
 use crate::motion::Soft as _;
 use gpui_kit::{base::{ObservedElement, TestSupportExt as _}, prelude::FluentBuilder as _, *};
 
+/// A sentence with values in it, in both languages.
+macro_rules! localized {
+    ($en:literal, $tr:literal $(, $value:expr)* $(,)?) => {
+        if crate::lang::turkish() { format!($tr $(, $value)*) } else { format!($en $(, $value)*) }
+    }
+}
+pub(crate) use localized;
 /// The modifiers as the app's shortcuts read them: Cmd on the mac is what Ctrl is on Windows.
 pub fn app_keys(m: Modifiers) -> Modifiers { if cfg!(target_os = "macos") && m.platform { Modifiers { control: true, platform: false, ..m } } else { m } }
 /// An app shortcut as it is written on screen: Cmd (⌘) on the mac where Windows says Ctrl.
@@ -12,6 +19,8 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg { svg().path(SharedString
 pub fn row() -> Div { div().flex().items_center() }
 pub fn col() -> Div { div().flex().flex_col() }
 pub fn display(text: impl Into<SharedString>, size: f32, cx: &App) -> Div { div().font_family(t(cx).fonts.display.clone()).font_weight(FontWeight::BOLD).text_size(px(size)).line_height(relative(1.05)).child(SharedString::from(crate::lang::heading(text))) }
+/// A name the user gave, in the type of the headlines. It keeps its own spelling in every language.
+pub fn spelled(text: impl Into<SharedString>, size: f32, cx: &App) -> Div { div().font_family(t(cx).fonts.display.clone()).font_weight(FontWeight::BOLD).text_size(px(size)).line_height(relative(1.05)).child(SharedString::from(text.into().to_uppercase())) }
 pub fn mono(text: impl Into<SharedString>, size: f32, cx: &App) -> Div { div().font_family(t(cx).fonts.mono.clone()).text_size(px(size)).child(text.into()) }
 pub fn panel(cx: &App) -> Div { let th = t(cx); col().bg(th.surface).rounded(px(th.shape.lg)).overflow_hidden() }
 pub fn provider(id: &str, size: f32) -> Pic { match id { "claude" | "codex" | "antigravity" | "gemini" | "copilot" | "opencode" | "qoder" => img(SharedString::from(format!("providers/{id}.svg"))), _ => crate::assets::own_icon(id) }.size(px(size)).flex_none() }
@@ -75,7 +84,7 @@ pub fn named(id: &'static str, name: impl Into<SharedString>, label: SharedStrin
 /// The row of sections on top of a page, with one pill that glides under the chosen one.
 pub fn section_tabs(id: &'static str, names: &[&'static str], at: usize, pick: impl Fn(usize, &mut Window, &mut App) + 'static, cx: &App) -> Div {
     let th = t(cx); let pick = std::rc::Rc::new(pick);
-    row().flex_none().px(px(16.)).py(px(10.)).child(div().relative().p(px(3.)).rounded_full().bg(th.surface).child(crate::motion::glide_x(div().top(px(3.)).h(px(26.)).rounded_full().bg(th.selected), id, 3. + 104. * at as f32, 104., cx))
+    row().flex_none().px(px(16.)).py(px(10.)).child(div().relative().p(px(3.)).rounded_full().bg(th.bg).child(crate::motion::glide_x(div().top(px(3.)).h(px(26.)).rounded_full().bg(th.selected), id, 3. + 104. * at as f32, 104., cx))
         .child(row().relative().children(names.iter().enumerate().map(|(i, n)| { let pick = pick.clone(); let hi = th.text; row().id((id, i)).control(*n).w(px(104.)).h(px(26.)).justify_center().rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(if i == at { th.text } else { th.text_3 }).hover(move |s| s.text_color(hi)).child(tr(*n)).on_click(move |_, w, cx| pick(i, w, cx)) }))))
 }
 
@@ -103,4 +112,48 @@ pub fn section(key: SharedString, name: &'static str, rows: Vec<AnyElement>, scr
     let gone = -f32::from(scroll.offset().y); let (top, tall) = GROUPS.with_borrow(|g| g.get(&key).copied()).unwrap_or((f32::MAX, 0.)); let down = (gone - top).clamp(0., (tall - 56.).max(0.)); let s = scroll.clone();
     div().relative().flex().items_start().gap(px(32.)).mb(px(36.)).child(canvas(move |b, window, _| { let now = (f32::from(b.top() - s.bounds().top() - s.offset().y), f32::from(b.size.height)); GROUPS.with_borrow_mut(|g| { let old = g.insert(key, now); if old.is_none_or(|o| (o.0 - now.0).abs() > 0.5 || (o.1 - now.1).abs() > 0.5) && now.0 < gone + 1. { let v = window.current_view(); window.on_next_frame(move |_, cx| cx.notify(v)); } }); }, |_, _, _, _| {}).absolute().inset_0())
         .child(div().relative().top(px(down)).w(px(200.)).flex_none().pt(px(16.)).child(display(name, 24., cx))).child(col().flex_1().min_w_0().children(rows))
+}
+
+/// A word of a headline. It lights up softly when it is chosen, and half way under the pointer.
+#[derive(IntoElement)]
+struct Word { id: ElementId, label: &'static str, size: f32, on: bool }
+impl RenderOnce for Word {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let th = t(cx); let hot = window.use_keyed_state((self.id.clone(), "hot"), cx, |_, _| false); let to = if self.on { 1f32 } else if *hot.read(cx) { 0.6 } else { 0. }; let (low, high) = (th.line_strong.blend(th.text_3.opacity(0.75)), th.text);
+        div().id((self.id.clone(), "word")).on_hover(move |h, _, cx| { let h = *h; hot.update(cx, |v, cx| if *v != h { *v = h; cx.notify(); }); })
+            .child(display(self.label, self.size, cx).whitespace_nowrap().with_spring((self.id, "lit"), SpringAnimation::new(SpringConfig::new(420., 42., 1.)).to(to), move |e, v| e.text_color(Hsla::from(crate::motion::mix(low, high, v)))))
+    }
+}
+/// The headline of a page. Where a page has several parts, their names are the headline: the chosen one is white, the others wait beside it.
+pub fn headline(id: &'static str, names: &[&'static str], at: usize, pick: impl Fn(usize, &mut Window, &mut App) + 'static, cx: &App) -> Div { words(id, names, at, 46., 26., pick, cx) }
+pub fn words(id: &'static str, names: &[&'static str], at: usize, size: f32, gap: f32, pick: impl Fn(usize, &mut Window, &mut App) + 'static, _: &App) -> Div {
+    let pick = std::rc::Rc::new(pick);
+    // The room between two words belongs to them, so the pointer never falls between.
+    row().flex_wrap().ml(px(-gap / 2.)).children(names.iter().enumerate().map(|(i, n)| { let pick = pick.clone(); div().id((id, i)).control(*n).px(px(gap / 2.)).cursor_pointer().child(Word { id: (SharedString::from(id), i).into(), label: n, size, on: i == at }).on_click(move |_, w, cx| pick(i, w, cx)) }))
+}
+/// How wide a page of rows may get: more on a large screen, but never so wide that a row falls apart.
+pub fn measure(window: &Window) -> f32 { let room = f32::from(window.viewport_size().width) - 100.; 1104. + (room - 1340.).max(0.) * 0.36 }
+/// The list at the left of a page of panes.
+pub fn pane(window: &Window) -> f32 { (f32::from(window.viewport_size().width) * 0.16).clamp(264., 400.) }
+/// What stands under the headline of a page of panes. The line under it parts the page from its head.
+pub fn bar(cx: &App) -> Div { row().flex_none().flex_wrap().w_full().min_h(px(34.)).gap(px(10.)).px(px(16.)).pb(px(12.)).border_b_1().border_color(t(cx).line) }
+/// The top of a page: its headline at the left, what one can do on it at the right. The same place on every page.
+pub fn page_head(title: Div, acts: Vec<AnyElement>) -> Div { div().flex_none().w_full().max_w(px(1104.)).mx_auto().px(px(32.)).pt(px(24.)).pb(px(18.)).child(row().flex_wrap().min_h(px(49.)).gap_x(px(16.)).gap_y(px(10.)).child(title.flex_grow(1.).flex_shrink_0().max_w_full()).children(acts)) }
+/// A button on the ground of the page, for things one does there.
+pub fn quiet(id: &'static str, label: impl Into<SharedString>, off: bool, cx: &App) -> Press { let b = button(id, label, false, off, cx).h(px(32.)); if off { b } else { b.bg(t(cx).raised) } }
+
+/// One thing in a list that stands on the ground of the page: its picture, its name with a word about it, how it is, and the one thing to do with it.
+#[derive(Default)]
+pub struct Entry { pub art: Option<AnyElement>, pub name: String, pub marks: Vec<AnyElement>, pub text: String, pub state: String, pub off: bool, pub acts: Vec<AnyElement>, /// Whether what lies under it is open; none when there is nothing under it.
+    pub open: Option<bool>, /// The word about it stands in what opens under it, so it steps back there.
+    pub told: bool, /// The name is not a word of the app.
+    pub given: bool }
+/// The plate under the pointer grows outwards, so no word leaves its line.
+pub fn entry(id: impl Into<SharedString>, label: impl Into<SharedString>, e: Entry, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, cx: &App) -> Press {
+    let th = t(cx); let id = id.into(); let id2 = id.clone(); let low = if e.off { th.text_3 } else { th.text };
+    let chev = e.open.map(|o| icon("chevron-down", 16., th.text_3).with_spring((id.clone(), 3usize), SpringAnimation::new(SpringConfig::new(300., 34., 1.)).to(if o { 180f32 } else { 0f32 }), |e, v| e.with_transformation(Transformation::rotate(radians(v.to_radians())))));
+    let acts = (!e.acts.is_empty()).then(|| row().id("acts").flex_none().gap(px(4.)).children(e.acts).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| cx.stop_propagation()));
+    row().id(id.clone()).group(id).control(label).relative().mx(px(-14.)).px(px(14.)).min_h(px(64.)).py(px(10.)).gap(px(16.)).rounded(px(16.)).cursor_pointer().soft(th.text.opacity(0.045)).children(e.art.map(|a| row().size(px(40.)).flex_none().justify_center().child(a)))
+        .child(col().flex_1().min_w_0().gap(px(3.)).child(row().gap(px(8.)).child((if e.given { spelled(e.name, 19., cx) } else { display(e.name, 19., cx) }).min_w_0().truncate().text_color(low)).children(e.marks)).when(!e.text.is_empty(), |d| d.child(div().truncate().text_size(px(13.)).text_color(if e.off { th.text_3 } else { th.text_2 }).child(e.text).map(|x| if e.told { x.with_spring((id2, 4usize), SpringAnimation::new(SpringConfig::new(420., 42., 1.)).to(if e.open == Some(true) { 0f32 } else { 1f32 }), |e, v| e.opacity(v.clamp(0., 1.))).into_any_element() } else { x.into_any_element() }))))
+        .when(!e.state.is_empty(), |d| d.child(div().flex_none().max_w(px(240.)).truncate().text_size(px(13.)).text_color(th.text_2).child(tr(e.state)))).children(acts).children(chev).on_click(click)
 }

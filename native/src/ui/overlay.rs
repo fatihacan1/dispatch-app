@@ -53,6 +53,16 @@ pub fn modal<T: 'static>(id: &'static str, title: String, width: f32, body: AnyE
     let scene = match id { "account-question" => Some(("scene-handover.jpg", 210.)), "trust" => Some(("scene-gate.jpg", 200.)), "server-question" => Some(("scene-kura.jpg", 200.)), _ => None }.filter(|_| size.height > px(560.)).map(|(file, h)| { let bg = th.surface;
         div().relative().flex_none().w_full().h(px(h)).child(crate::pic::img(file).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_t(px(24.)))
             .child(div().absolute().left_0().right_0().bottom_0().h(px(h * 0.5)).bg(linear_gradient(180., linear_color_stop(bg.opacity(0.), 0.), linear_color_stop(bg, 0.96)))) });
+    // A form of its own: the picture stands beside it, from edge to edge, and gives way in a narrow window.
+    let beside = match id { "server-form" => Some("scene-lantern.jpg"), "vpn-form" => Some("scene-gate.jpg"), _ => None };
+    if let Some(file) = beside { let wide = size.width > px(width + 40.); let w = if wide { width } else { width - 280. };
+        let form = col().flex_1().min_w_0().child(row().flex_none().pl(px(32.)).pr(px(18.)).pt(px(22.)).pb(px(14.)).child(display(title, 32., cx).flex_1().min_w_0().truncate()).child(round("modal-x", "x", "Close", cx).on_click(move |_, w, cx| c1(w, cx))))
+            .child(div().id("modal-body").flex_1().min_h_0().overflow_y_scroll().px(px(32.)).pb(px(20.)).child(body)).child(div().flex_none().px(px(32.)).pt(px(14.)).pb(px(24.)).child(foot));
+        let card = div().flex().w(px(w)).max_h(size.height - px(48.)).rounded(px(24.)).bg(th.surface).shadow_lg().overflow_hidden().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(wide, |d| d.child(div().relative().w(px(280.)).flex_none().child(crate::pic::img(file).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_l(px(24.))))).child(form);
+        return deferred(anchored().position(point(px(0.), px(0.))).child(div().id(id).w(size.width).h(size.height).occlude().bg(black().opacity(0.66)).flex().items_center().justify_center()
+            .on_mouse_down(MouseButton::Left, move |_, w, cx| c2(w, cx)).on_key_down(move |e, w, cx| if e.keystroke.key == "escape" { c3(w, cx); cx.stop_propagation(); }).child(motion::rise(card, (id, 1usize), 10., 0, cx)))).with_priority(1).into_any_element();
+    }
     let card = col().w(px(width)).max_h(size.height * 0.88).rounded(px(24.)).bg(th.surface).shadow_lg().overflow_hidden().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).map(|d| match scene { Some(s) => d.child(s), None => d })
         .child(row().flex_none().pl(px(20.)).pr(px(14.)).pt(px(14.)).pb(px(10.)).child(display(title, 24., cx).flex_1()).when(!["trust", "server-question"].contains(&id), |d| d.child(round("modal-x", "x", "Close", cx).on_click(move |_, w, cx| c1(w, cx)))))
         .child(div().id("modal-body").flex_1().min_h_0().overflow_y_scroll().px(px(20.)).py(px(8.)).child(body)).child(div().flex_none().px(px(20.)).map(|d| if id == "account-question" { d.pb(px(12.)) } else { d.pt(px(12.)).pb(px(16.)) }).child(foot));

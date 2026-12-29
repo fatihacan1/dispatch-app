@@ -6,11 +6,6 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 pub struct Settings { pub remote: Entity<super::remote::Remote>, store: Entity<Store>, skip: Entity<InputState>, cwd: Entity<InputState>, program: Entity<InputState>, args: Entity<InputState>, budget: Entity<InputState>, vault: [Entity<InputState>; 4], plan: Option<String>, vault_note: String, mics: Vec<String>, test: Option<crate::mic::Mic>, levels: Vec<f32>, keys: FocusHandle, waits: bool, odd: bool, moving: Entity<super::moving::Moving>, filled: bool, scroll: ScrollHandle, _subs: Vec<Subscription> }
-macro_rules! localized {
-    ($en:literal, $tr:literal $(, $value:expr)* $(,)?) => {
-        if crate::lang::turkish() { format!($tr $(, $value)*) } else { format!($en $(, $value)*) }
-    }
-}
 impl EventEmitter<Ask> for Settings {}
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 const DELEGATION: [(&str, &str); 3] = [("balanced", "Balanced: small jobs itself"), ("solo", "Boss works alone"), ("team", "Delegate freely")];
@@ -199,7 +194,7 @@ impl Settings {
     }
 }
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let th = t(cx); let ui = self.page("ui:get", cx); let project = self.store.read(cx).project.to_string_lossy().into_owned();
         let pairs = |l: &[(&str, &str)]| l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
         let mut groups: Vec<(&'static str, Vec<AnyElement>)> = vec![];
@@ -316,7 +311,7 @@ impl Render for Settings {
         let groups = groups.into_iter().enumerate().map(|(i, (name, rows))| motion::rise(
             section(SharedString::from(format!("set-{name}")), name, rows, &self.scroll, cx),
             ("set-in", i), 12., 50 * i.min(6) as u64, cx)).collect::<Vec<_>>();
-        div().id("settings").track_scroll(&self.scroll).size_full().overflow_y_scroll().child(col().w_full().max_w(px(1064.)).mx_auto().px(px(32.)).py(px(32.)).child(display("Settings", 46., cx).mb(px(24.))).children(groups))
+        div().id("settings").track_scroll(&self.scroll).size_full().overflow_y_scroll().child(col().w_full().max_w(px(measure(window))).mx_auto().px(px(32.)).pt(px(24.)).pb(px(32.)).child(row().min_h(px(49.)).mb(px(18.)).child(display("Settings", 46., cx))).children(groups))
     }
 }
 
