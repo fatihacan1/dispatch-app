@@ -61,7 +61,8 @@ fn mean(p: &Pic) -> Option<[u8; 3]> { let Drawn::Still(i) = &p.image else { retu
 /// The line over a picture or a video: its name, and what can be done with the file.
 pub fn head(name: String, count: Option<String>, path: &std::path::Path, close: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> Div {
     let th = t(cx); let (there, outside) = (path.to_path_buf(), path.to_path_buf());
-    row().flex_none().w_full().h(px(56.)).pl(px(20.)).pr(px(12.)).gap(px(4.)).text_size(px(13.)).child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name)).when_some(count, |d, c| d.child(div().flex_none().pl(px(8.)).text_color(th.text_2).child(c))).child(div().flex_1())
+    // On a Mac the buttons of the window stand at the left of the name.
+    row().flex_none().w_full().h(px(56.)).pl(px(if cfg!(target_os = "macos") { 88. } else { 20. })).pr(px(12.)).gap(px(4.)).text_size(px(13.)).child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name)).when_some(count, |d, c| d.child(div().flex_none().pl(px(8.)).text_color(th.text_2).child(c))).child(div().flex_1())
         .child(round("look-show", "folder-down", "Show in folder", cx).on_click(move |_, _, cx| { cx.stop_propagation(); cx.reveal_path(&there); })).child(round("look-outside", "external", "Open with default app", cx).on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_with_system(&outside); })).child(round("look-close", "x", "Close preview", cx).on_click(move |_, w, cx| { cx.stop_propagation(); close(w, cx); }))
 }
 

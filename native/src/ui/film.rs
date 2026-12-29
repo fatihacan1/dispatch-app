@@ -40,7 +40,8 @@ fn between(a: Box4, b: Box4, p: f64) -> Box4 { let f = |a: i32, b: i32| (a as f6
 pub fn page(kind: &str, class: &str, title: &str, ground: String) -> Vec<u8> {
     let words = ["Play", "Pause", "Mute", "Unmute", "Position", "Volume", "Speed", "Enlarge", "Make smaller", "Show in folder", "Open with default app", "Close"].map(|w| tr(w).to_string());
     // "<" could end the script.
-    include_str!("player.html").replace("KIND", kind).replace("CLASS", class).replace("GROUND", &ground).replace("WORDS", &json!(words).to_string()).replace("TITLE", &json!(title).to_string().replace('<', "\\u003c")).into_bytes()
+    // On a Mac the buttons of the window stand at the left of the name.
+    include_str!("player.html").replace("LEFT", if cfg!(target_os = "macos") { "88" } else { "20" }).replace("KIND", kind).replace("CLASS", class).replace("GROUND", &ground).replace("WORDS", &json!(words).to_string()).replace("TITLE", &json!(title).to_string().replace('<', "\\u003c")).into_bytes()
 }
 impl Film {
     /// `home`: it has a place in the chat; without one it opens over the window at once.
