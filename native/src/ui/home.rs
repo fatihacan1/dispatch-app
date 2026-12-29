@@ -25,7 +25,7 @@ pub fn scope_name(s: &str) -> &'static str { match s { "built-in" => "Default", 
 impl Home {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&store, |s: &mut Self, _, cx| { s.fill(cx); cx.notify(); });
-        let s2 = store.clone(); let picker = cx.new(|cx| Picker::new(s2, Choice::default(), window, cx).slim());
+        let s2 = store.clone(); let picker = cx.new(|cx| Picker::new(s2, Choice::default(), window, cx).framed());
         let picks = cx.subscribe(&picker, |s: &mut Self, p, _: &Changed, cx| { let c = p.read(cx).value.clone(); s.picked = true; s.provider = c.provider; s.model = c.model; cx.notify(); });
         let mut s = Self { store, boss: String::new(), provider: String::new(), model: String::new(), picked: false, team: String::new(), picker, _subs: [sub, picks] }; s.fill(cx); s
     }

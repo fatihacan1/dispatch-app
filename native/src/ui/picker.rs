@@ -10,7 +10,7 @@ pub const PROVIDERS: [&str; 6] = ["claude", "codex", "antigravity", "opencode", 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Choice { pub provider: String, pub model: String, pub effort: String, pub permission: String, pub speed: String }
 pub struct Changed;
-pub struct Picker { store: Entity<Store>, pub value: Choice, open: bool, opens: u64, browse: String, from_below: bool, query: Entity<InputState>, flat: bool, plain: bool, slim: bool, chip: bool, pub health: std::collections::HashMap<String, String>, rail: Rc<Cell<Bounds<Pixels>>>, _subs: [Subscription; 2] }
+pub struct Picker { store: Entity<Store>, pub value: Choice, open: bool, opens: u64, browse: String, from_below: bool, query: Entity<InputState>, flat: bool, plain: bool, slim: bool, framed: bool, chip: bool, pub health: std::collections::HashMap<String, String>, rail: Rc<Cell<Bounds<Pixels>>>, _subs: [Subscription; 2] }
 impl EventEmitter<Changed> for Picker {}
 
 pub fn effort_name(v: &str) -> &str { match v { "" => "Auto", "minimal" => "Minimal", "low" => "Low", "medium" => "Medium", "high" => "High", "xhigh" => "Extra high", "max" => "Max", "ultra" => "Ultra", "none" => "None", v => v } }
@@ -60,7 +60,7 @@ pub fn line_of(names: impl IntoIterator<Item = SharedString>, window: &Window, c
 pub fn strings(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() }
 
 impl Picker {
-    pub fn new(store: Entity<Store>, value: Choice, window: &mut Window, cx: &mut Context<Self>) -> Self { let query = cx.new(|cx| InputState::new(window, cx)); let subs = [cx.observe(&query, |_, _, cx| cx.notify()), cx.subscribe(&query, |s: &mut Self, _, e: &InputEvent, cx| if matches!(e, InputEvent::PressEnter { .. }) { s.first(cx) })]; Self { store, browse: value.provider.clone(), value, open: false, opens: 0, from_below: true, query, flat: false, plain: false, slim: false, chip: false, health: Default::default(), rail: Rc::default(), _subs: subs } }
+    pub fn new(store: Entity<Store>, value: Choice, window: &mut Window, cx: &mut Context<Self>) -> Self { let query = cx.new(|cx| InputState::new(window, cx)); let subs = [cx.observe(&query, |_, _, cx| cx.notify()), cx.subscribe(&query, |s: &mut Self, _, e: &InputEvent, cx| if matches!(e, InputEvent::PressEnter { .. }) { s.first(cx) })]; Self { store, browse: value.provider.clone(), value, open: false, opens: 0, from_below: true, query, flat: false, plain: false, slim: false, framed: false, chip: false, health: Default::default(), rail: Rc::default(), _subs: subs } }
     /// Always open, as a part of a form.
     pub fn inline(mut self) -> Self { self.flat = true; self }
     /// Only who and which model.
@@ -69,6 +69,8 @@ impl Picker {
     pub fn chip(mut self) -> Self { self.chip = true; self.plain = true; self }
     /// One line high, for a row of fields.
     pub fn slim(mut self) -> Self { self.slim = true; self.plain = true; self }
+    /// Slim, with the ground and the line of the fields beside it on Home.
+    pub fn framed(self) -> Self { let mut s = self.slim(); s.framed = true; s }
     /// Shows a choice that was made elsewhere. Not while the list is open: it would jump under the pointer.
     pub fn follow(&mut self, provider: &str, model: &str, effort: &str, cx: &mut Context<Self>) { if self.open || (self.value.provider == provider && self.value.model == model && self.value.effort == effort) { return } self.value = Choice { provider: provider.into(), model: model.into(), effort: effort.into(), ..Default::default() }; self.browse = provider.into(); cx.notify(); }
     /// How hard it may think, where the narrow list can say that: these CLIs take it with a question.
@@ -168,7 +170,7 @@ impl Render for Picker {
             return div().relative().min_w_0().child(trigger).when(open, |d| { let panel = self.panel(window, cx); d.child(div().absolute().bottom(px(38.)).left_0().child(deferred(anchored().anchor(Anchor::BottomLeft).snap_to_window_with_margin(px(12.)).child(motion::rise(div().child(panel), "mp-open", 6., 0, cx))).with_priority(2))) })
         }
         if self.slim {
-            let trigger = row().id("mp-trigger").control("Model").w_full().h(px(34.)).px(px(10.)).gap(px(8.)).rounded(px(12.)).bg(well_bg(cx)).cursor_pointer().soft(th.hover).text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(provider(&v.provider, 18.)).child(div().flex_none().child(self.name(&v.provider, cx))).child(mono(if v.model.is_empty() { "default".into() } else { v.model.clone() }, 12., cx).flex_1().min_w_0().text_color(th.text_2).truncate()).child(icon("chevron-down", 12., th.text_3)).on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
+            let trigger = row().id("mp-trigger").control("Model").w_full().h(px(34.)).px(px(10.)).gap(px(8.)).rounded(px(12.)).cursor_pointer().map(|d| if self.framed { let line = th.text_3; d.bg(th.bg).border_1().border_color(th.line_strong).hover(move |s| s.border_color(line)) } else { d.bg(well_bg(cx)).soft(th.hover) }).text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(provider(&v.provider, 18.)).child(div().flex_none().child(self.name(&v.provider, cx))).child(mono(if v.model.is_empty() { "default".into() } else { v.model.clone() }, 12., cx).flex_1().min_w_0().text_color(th.text_2).truncate()).child(icon("chevron-down", 12., th.text_3)).on_click(cx.listener(|s, _, w, cx| s.toggle(w, cx)));
             return div().relative().w_full().child(trigger).when(open, |d| d.child(self.drop(40., window, cx)))
         }
         let tag = |x: String, warn: bool| row().h(px(22.)).px(px(9.)).flex_none().rounded_full().bg(if warn { th.waiting } else { th.raised }).text_color(if warn { rgb(0x1a1205).into() } else { th.text_2 }).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child(x);
