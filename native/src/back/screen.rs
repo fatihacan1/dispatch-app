@@ -83,6 +83,7 @@ pub fn parse_menu(raw: &[String]) -> Option<Menu> {
         if rule!().is_match(l) { if !thin.is_empty() { break } let mut t = i - 1; while t >= 0 && trim(at(&lines, t)).is_empty() { t -= 1 } if t >= 0 && !rule!().is_match(at(&lines, t)) && js::len(trim(at(&lines, t))) < 60 && !re!(r"^[●○•>❯⎿]").is_match(trim(at(&lines, t))) && !live(at(&lines, t)) { title = trim(at(&lines, t)).to_string(); } break }
         if trim(l).is_empty() { blanks += 1; if blanks > 2 && thin.len() != 1 { break } i -= 1; continue }
         if re!(r"^<s>*[╌┄-]{10,}<s>*$").is_match(l) { thin.push(i); i -= 1; continue } // Claude's thin rules around a command
+        if re!(r"^<s>*[╌┄]+<s>*$").is_match(l) { i -= 1; continue } // the end of such a rule that broke in a narrower window
         blanks = 0; body.insert(0, trim(l).to_string()); i -= 1;
     }
     let (mut about, mut code, mut note) = (String::new(), String::new(), String::new());

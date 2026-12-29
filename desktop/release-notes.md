@@ -8,3 +8,4 @@
 - Agents: the form is calmer, with the work in the middle, its settings at the right, and name and description written where they are read.
 - Home asks for a boss only when there are several, and the list says what each one does.
 - Terminals of servers have the colours of Dispatch.
+- An approval for a long command can be answered from the phone at the first tap: a terminal that draws the same question again no longer makes it "something else".

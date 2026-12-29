@@ -406,7 +406,7 @@ impl Mobile {
             self.push.notify(kind, &json!({ "title": format!("Boss · {project}"), "body": finished(&text), "data": with("chat") }), self.auth(), &live);
         } else if channel == "message" && value["from"] == "dispatch" && value["to"] == "you" && text.contains("exited unexpectedly") {
             self.push.notify("error", &json!({ "title": format!("{} · {project}", text.split(" exited unexpectedly").next().unwrap_or("Dispatch")), "body": if tr { "Beklenmedik şekilde durdu" } else { "Stopped unexpectedly" }, "data": with("agents") }), self.auth(), &live);
-        } else if channel == "question" && js::truthy(&value["question"]) {
+        } else if channel == "question" && js::truthy(&value["question"]) && value["question"]["again"] != true {
             self.push.notify("approval", &json!({ "title": who, "body": asks_for(&value["question"], tr), "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
         } else if channel == "attention" && js::truthy(&value["reason"]) && value["reason"] != "Exited" {
             std::thread::sleep(Duration::from_millis(1500)); // The question itself comes about now and says more: it goes first, and this one is then left out.

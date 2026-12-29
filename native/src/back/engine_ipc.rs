@@ -23,7 +23,7 @@ impl Engine {
             "question:answer" => {
                 let name = s(&arg(&a, 0));
                 // Who answers from afar says which question is meant: another one may stand there by now.
-                if let Some(id) = a[2].as_str() && self.agent(&name).and_then(|x| x.question.as_ref()).is_some_and(|q| q["id"] != id) { return reply(Err(anyhow!("{name} asks something else now."))) }
+                if let Some(id) = a[2].as_str() { return self.answer_asked(&name, arg(&a, 1), id.into(), 8, Box::new(move |_, r| reply(r))) }
                 return self.answer_question(&name, arg(&a, 1), "", Box::new(move |_, r| reply(r)))
             }
             "enlist" => {

@@ -40,7 +40,7 @@ pub struct Agent {
     pub turn: bool, pub turn_known: bool, pub had_turn: bool, pub told_you: bool, pub turn_at: i64, pub turn_end_at: i64, pub last_text: String, pub tools_open: i64, pub stall_nudged: bool, pub owes: Option<(String, i64)>, pub compacting: bool,
     pub event_at: i64, pub delivered_at: i64, pub last_from: String, pub unread: String, pub saw_output: bool, pub nudged_at: i64, pub limit_told: bool, pub approve_told_at: i64, pub signin_told: bool, pub gone_at: i64,
     pub tg_approval: Option<TgApproval>, pub tg_sig: String, pub tg_sig_at: i64, pub seen_keys: VecDeque<String>, pub progress_at: i64, pub stall_told_at: i64, pub held_end: Option<(Value, i64)>, pub nudges: i64, pub start_told: bool,
-    pub context: Option<Value>, pub status_at: Option<f64>, pub account_asked_at: i64, pub copy_chosen_at: i64, pub settling: String, pub copy_looks: u8, pub pending_switches: Option<Map<String, Value>>, pub may_bypass: bool, /* a mode the keys did not reach: it takes a restart, so the work goes on until its end */ pub mode_waits: bool, pub switch_timer: Option<TimerId>, pub ended: bool,
+    pub context: Option<Value>, pub status_at: Option<f64>, pub account_asked_at: i64, pub copy_chosen_at: i64, pub settling: String, pub settling_at: i64, /* a menu that went from the screen without an answer, and when */ pub dropped: Option<(Value, i64)>, pub copy_looks: u8, pub pending_switches: Option<Map<String, Value>>, pub may_bypass: bool, /* a mode the keys did not reach: it takes a restart, so the work goes on until its end */ pub mode_waits: bool, pub switch_timer: Option<TimerId>, pub ended: bool,
 }
 impl Agent {
     pub fn kill(&mut self) { self.terminal.kill(); if let Some(w) = self.watch.as_mut() { w.stop(); } }
@@ -81,12 +81,20 @@ pub fn menu_sig(m: Option<&screen::Menu>) -> String { m.map(|m| {
     // Claude's own questions stay the same ones when the window gets another width and their lines break elsewhere.
     if own_question(m) { return format!("{}|{}|{}", m.question, m.body, m.options.join("|")).split_whitespace().collect() }
     let still = |t: &str| t.lines().filter(|l| !screen::live(l)).collect::<Vec<_>>().join("\n"); let mut p = vec![still(&m.title), if m.code.is_empty() { still(&m.body) } else { m.code.clone() }, m.question.clone()]; p.extend(m.options.iter().cloned()); p.join("|") }).unwrap_or_default() }
-/// The same question drawn again with more or less of its command on the screen: what both show ends alike. Only for a menu that says it does not fit.
-fn same_clipped(old: &Value, m: &screen::Menu) -> bool {
-    let bare = |t: &str| t.lines().filter(|l| !screen::live(l)).flat_map(|l| l.chars().filter(|c| !c.is_whitespace())).collect::<String>();
-    if !(m.clipped || old["clipped"] == true) || old["question"] != m.question.as_str() || old["options"] != json!(m.options) { return false }
-    let (a, b) = (bare(&s(&old["message"])), bare(&m.body)); let (short, long) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) }; short.len() >= 24 && long.ends_with(short.as_str())
+/// The same question drawn again. A command that does not fit is shown from its end, with more or less of it each time; its lines break
+/// elsewhere in another width, with pieces of the frame between them; and a menu that is still being drawn has only its first choices.
+fn same_menu(old: &Value, m: &screen::Menu) -> bool {
+    let tight = |t: &str| t.chars().filter(|c| !c.is_whitespace() && !('\u{2500}'..='\u{257f}').contains(c)).collect::<String>();
+    let still = |t: &str| tight(&t.lines().filter(|l| !screen::live(l)).collect::<Vec<_>>().join("\n"));
+    let (a, b): (Vec<String>, Vec<String>) = (old["options"].as_array().into_iter().flatten().map(|o| tight(&s(o))).collect(), m.options.iter().map(|o| tight(o)).collect());
+    let n = a.len().min(b.len()); if n == 0 || tight(&s(&old["question"])) != tight(&m.question) || a[..n - 1] != b[..n - 1] { return false }
+    let (x, y) = (&a[n - 1], &b[n - 1]); if x != y && !((x.starts_with(y.as_str()) && b.len() == n) || (y.starts_with(x.as_str()) && a.len() == n)) { return false }
+    let clipped = m.clipped || old["clipped"] == true; let said = s(&old["message"]);
+    let alike = |a: String, b: String| { let (short, long) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) }; short == long || (clipped && short.len() >= 24 && long.ends_with(short.as_str())) };
+    alike(tight(&said), tight(&m.body)) || alike(still(&said), still(&m.body))
 }
+/// Whether this drawing says more than the one that was shown.
+fn fuller(old: &Value, m: &screen::Menu) -> bool { let len = |l: usize, t: usize| (l, t); let o = old["options"].as_array(); len(m.options.len(), m.options.iter().map(String::len).sum()) > len(o.map_or(0, Vec::len), o.map_or(0, |l| l.iter().map(|x| s(x).len()).sum())) || (m.options.len() == o.map_or(0, Vec::len) && (m.body.len() > s(&old["message"]).len() + 8 || (!m.code.is_empty() && s(&old["code"]).is_empty()))) }
 /// What Claude asks before a conversation goes on: about its account, or about its length.
 fn own_question(m: &screen::Menu) -> bool { matches!(screen::menu_kind(Some(m)), Some("Account" | "Resume")) }
 const STALL_THINKING: i64 = 6 * 60000; const STALL_TOOL: i64 = 20 * 60000; const QUIET_IDLE: i64 = 60000; const QUIET_ANY: i64 = 4 * 60000;
@@ -292,7 +300,7 @@ impl Engine {
             prompt_buffer: String::new(), menu: None, question: None, asked_id: String::new(), answering: false, submitting: false, in_flight: None, ready: false, setup: None, typed_at: 0, codex_state_known: false, server_check: false, server_up_at: 0, server_told: String::new(), screen_state: String::new(), screen_at: 0,
             saw_box: false, box_gone_at: 0, busy_at: 0, spin_at: 0, starting: false, turn: false, turn_known: false, had_turn: false, told_you: false, turn_at: 0, turn_end_at: 0, last_text: String::new(), tools_open: 0, stall_nudged: false, owes: None, compacting: false, event_at: 0, delivered_at: 0,
             last_from: String::new(), unread: String::new(), saw_output: false, nudged_at: 0, limit_told: false, approve_told_at: 0, signin_told: false, gone_at: 0, tg_approval: None, tg_sig: String::new(), tg_sig_at: 0, seen_keys: VecDeque::new(), progress_at: 0, stall_told_at: 0, held_end: None, nudges: 0,
-            start_told: false, context: None, status_at: None, account_asked_at: 0, copy_chosen_at: 0, settling: String::new(), copy_looks: 0, pending_switches: None, switch_timer: None, may_bypass, mode_waits: false, ended: false };
+            start_told: false, context: None, status_at: None, account_asked_at: 0, copy_chosen_at: 0, settling: String::new(), settling_at: 0, dropped: None, copy_looks: 0, pending_switches: None, switch_timer: None, may_bypass, mode_waits: false, ended: false };
         self.processes.insert(name, agent);
         if provider == "antigravity" && !self.demo { if let Some(a) = self.agent_mut(name) { a.starting = true; } self.notify("starting", json!({ "name": name, "on": true })); }
         // The transcript: live thinking, tool steps and the reply itself.
@@ -563,7 +571,7 @@ impl Engine {
         if reason != Some("Trust folder") { a.trust_interacted = false; }
         a.attention = reason.map(String::from); a.blocked = reason.is_some_and(|r| attention::BLOCKING.contains(&r));
         if a.blocked { self.hold_of(a); }
-        if a.question.as_ref().is_some_and(|q| q["kind"] == "menu") && !matches!(reason, Some("Approve command" | "Question")) { a.question = None; self.notify("question", json!({ "name": name, "question": null })); }
+        if a.question.as_ref().is_some_and(|q| q["kind"] == "menu") && !matches!(reason, Some("Approve command" | "Question")) { a.dropped = a.question.take().map(|q| (q, now())); self.notify("question", json!({ "name": name, "question": null })); }
         self.notify("attention", json!({ "name": name, "reason": reason }));
         if reason == Some("Approve command") { self.tg_approval_soon(name, a); } else if a.tg_approval.is_some() { self.tg_approval_gone(name, a); }
     }
@@ -596,7 +604,7 @@ impl Engine {
         attention::trust_answer(&a.engine, &a.prompt_buffer).map(String::from)
     }
     pub fn menu_answered(&mut self, name: &str) {
-        let Some(a) = self.agent_mut(name) else { return }; a.prompt_buffer.clear(); a.awaiting_answer = true; a.answered_sig = menu_sig(a.menu.as_ref()); a.answered_at = now();
+        let Some(a) = self.agent_mut(name) else { return }; a.prompt_buffer.clear(); a.awaiting_answer = true; a.answered_sig = menu_sig(a.menu.as_ref()); a.answered_at = now(); a.dropped = None; a.settling_at = 0;
         let (at, serial) = (a.answered_at, a.serial);
         for wait in [2500, 6000] { let n = name.to_string(); self.later(wait, move |e| {
             let Some(a) = e.agent(&n).filter(|a| a.serial == serial) else { return }; if a.answered_at != at || !a.awaiting_answer || a.last_output > at + 1200 { return }
@@ -607,13 +615,31 @@ impl Engine {
         let Some(a) = self.agent(name) else { return }; let sig = menu_sig(a.menu.as_ref());
         if let Some(q) = &a.question && (q["kind"] != "menu" || q["sig"] == sig.as_str()) { return }
         let m = a.menu.clone().unwrap(); let serial = a.serial;
-        // An answer on its way from the phone names the question by its id: drawn again it keeps it.
-        if a.question.as_ref().is_some_and(|q| same_clipped(q, &m)) { return }
+        // An answer on its way from the phone names the question by its id: drawn again it keeps it, also when it was gone for a moment.
+        let back = a.dropped.as_ref().filter(|(_, at)| now() - at < 15_000).map(|(q, _)| q); let same = a.question.as_ref().or(back).filter(|q| same_menu(q, &m)).cloned(); let (open, settled) = (a.question.is_some(), a.settling == sig);
+        if same.is_some() { let a = self.agent_mut(name).unwrap(); a.settling_at = 0; if open && !fuller(same.as_ref().unwrap(), &m) { return } }
+        // Another one is believed once it stands still: read while it is being drawn, a screen is a mix of the old and the new.
+        else if open && !own_question(&m) {
+            let a = self.agent_mut(name).unwrap(); let t = now(); if a.settling_at == 0 { a.settling_at = t; a.settling.clear(); }
+            if a.settling != sig && t - a.settling_at < 1500 { a.settling = sig; return self.scan_soon(name, serial, 250) } a.settling_at = 0;
+        }
         let (account, resume) = (screen::is_account_menu(Some(&m)), screen::is_resume_menu(Some(&m)));
         // Half drawn it would be one question and whole another: two windows for one. It is asked once it stands still.
-        if own_question(&m) && a.settling != sig { self.agent_mut(name).unwrap().settling = sig; return self.scan_soon(name, serial, 250) }
+        if own_question(&m) && !settled { self.agent_mut(name).unwrap().settling = sig; return self.scan_soon(name, serial, 250) }
         let copies = m.options.iter().any(|o| re!(r"(?i)^copy\b").is_match(o));
-        self.show_question(name, json!({ "id": format!("menu-{}", now()), "kind": "menu", "sig": sig, "title": m.title, "message": m.body, "about": m.about, "code": m.code, "note": m.note, "question": m.question, "options": m.options, "account": account, "resume": resume, "copies": copies, "clipped": m.clipped }));
+        let ask = json!({ "id": same.as_ref().map_or_else(|| format!("menu-{}", now()), |q| s(&q["id"])), "kind": "menu", "sig": sig, "title": m.title, "message": m.body, "about": m.about, "code": m.code, "note": m.note, "question": m.question, "options": m.options, "account": account, "resume": resume, "copies": copies, "clipped": m.clipped });
+        // Only its words are new: nobody is told of it a second time.
+        if let Some(old) = same { let mut ask = ask; ask["at"] = old["at"].clone(); ask["again"] = true.into(); if let Some(a) = self.agent_mut(name) { a.question = Some(ask.clone()); a.dropped = None; } self.notify("question", json!({ "name": name, "question": ask })); return }
+        self.show_question(name, ask);
+    }
+    /// An answer from afar: it names the question it means. A screen that is just being drawn is looked at again, and only the menu that was asked about gets the key.
+    pub fn answer_asked(&mut self, name: &str, answers: Value, id: String, tries: u8, done: Box<dyn FnOnce(&mut Engine, Result<Value>) + Send>) {
+        let Some(q) = self.agent(name).and_then(|a| a.question.clone()) else { return self.answer_question(name, answers, "", done) };
+        let other = q["id"] != id.as_str(); let menu = q["kind"] == "menu" && !self.agent(name).is_some_and(|a| a.answering);
+        let there = other || !menu || { let label = s(&answers["label"]); screen::parse_menu(&self.agent(name).unwrap().view.lines()).is_some_and(|m| same_menu(&q, &m) && m.options.contains(&label)) };
+        if !there && tries > 0 { let n = name.to_string(); self.later(250, move |e| e.answer_asked(&n, answers, id, tries - 1, done)); return }
+        if other || !there { return done(self, Err(anyhow!("{name} asks something else now."))) }
+        self.answer_question(name, answers, "", done)
     }
     /// Menu keys one at a time, after the menu has settled.
     pub fn type_keys(&mut self, name: &str, keys: &str, first: i64) {
@@ -1409,8 +1435,25 @@ fn an_agent_put_on_an_account_stays_there_when_the_others_move() {
     fn asked(m: &screen::Menu) -> Value { json!({ "message": m.body, "question": m.question, "options": m.options, "clipped": m.clipped }) }
     #[test] fn a_long_command_drawn_again_is_the_same_question_and_another_one_is_not() {
         let long = menu("first line of it\ncp -R one two\nplutil -replace name in the file", true); let less = menu("cp -R one two\nplutil -replace name in the file", true);
-        assert!(same_clipped(&asked(&long), &less)); assert!(same_clipped(&asked(&less), &long));
-        assert!(!same_clipped(&asked(&long), &menu("rm -r something else entirely here", true)));
-        assert!(!same_clipped(&asked(&menu(&long.body, false)), &menu(&less.body, false)));
+        assert!(same_menu(&asked(&long), &less)); assert!(same_menu(&asked(&less), &long));
+        assert!(!same_menu(&asked(&long), &menu("rm -r something else entirely here", true)));
+        assert!(!same_menu(&asked(&menu(&long.body, false)), &menu(&less.body, false)));
+    }
+    #[test] fn another_width_and_a_half_drawn_menu_are_the_same_question() {
+        let wide = menu("first line of it\ncp -R one two three four\nplutil -replace name in the file\n╌╌", true); let slim = menu("cp -R one two three\nfour\nplutil -replace name in\nthe file", true);
+        assert!(same_menu(&asked(&wide), &slim)); assert!(same_menu(&asked(&slim), &wide));
+        let mut half = slim.clone(); half.options = vec!["Yes".into(), "N".into()]; assert!(same_menu(&asked(&half), &wide)); assert!(fuller(&asked(&half), &wide));
+        let mut other = slim.clone(); other.options = vec!["Yes".into(), "Maybe".into()]; assert!(!same_menu(&asked(&other), &wide));
+        assert!(!same_menu(&asked(&menu("rm -rf a", false)), &menu("rm -rf b", false)));
+    }
+    /// What Claude Code 2.1.358 drew for one long command while its terminal got other sizes: one question from the first to the last.
+    #[test] fn a_recorded_approval_stays_one_question() {
+        let d: Value = serde_json::from_str(include_str!("../../tests/approval.json")).unwrap(); let n = |v: &Value| v.as_u64().unwrap() as usize; let mut v = screen::Screen::new(n(&d["cols"]), n(&d["rows"]), false); let (mut q, mut seen) = (Value::Null, 0);
+        for x in d["log"].as_array().unwrap() {
+            if let Some(t) = x[1].as_str() { v.write(t.as_bytes()); } else { v.resize(n(&x[1][1]), n(&x[1][0])); }
+            let Some(m) = screen::parse_menu(&v.lines()).filter(|m| m.question.contains("proceed")) else { continue }; seen += 1;
+            if q.is_null() || fuller(&q, &m) { assert!(q.is_null() || same_menu(&q, &m), "{}\n{m:?}", q["message"]); q = asked(&m); } else { assert!(same_menu(&q, &m), "{}\n{m:?}", q["message"]); }
+        }
+        assert!(seen > 5, "{seen}");
     }
 }

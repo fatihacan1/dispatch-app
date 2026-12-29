@@ -42,6 +42,15 @@ pub fn answer() -> bool {
         if ci("switch account", &text) { *waiting.lock().unwrap() = "account".into(); out(&format!("\x1b[2J\x1b[H{}\r\n  This session belongs to another account\r\n\r\n  > Exit Claude Code\r\n    Change login\r\n    Copy to b@example.com and continue\r\n\r\n  enter to confirm", "▔".repeat(60))); continue }
         if ci("long chat", &text) { *waiting.lock().unwrap() = "resume".into(); out(&format!("\x1b[2J\x1b[H{}\r\n  Resume this conversation?\r\n  This conversation has been inactive for 8d 21h 55m and is 360.1k tokens long. Resuming it will use about 3% of your\r\n  5-hour usage limit.\r\n\r\n  \u{276f} 1. Resume\r\n    2. Start a new conversation  Claude can look this one up if you refer to it later\r\n\r\n  enter to confirm · esc to resume", "─".repeat(70))); continue }
         if ci("leave now", &text) { return true }
+        // The same with a command that does not fit: every drawing shows another part of its end, some in another width, and it comes in two halves.
+        if ci("ask long permission", &text) {
+            *waiting.lock().unwrap() = "approval".into(); let w = waiting.clone(); let words: Vec<String> = (1..90).map(|i| format!("word{i}")).collect();
+            std::thread::spawn(move || for s in 1usize.. {
+                if w.lock().unwrap().is_empty() { return } let wide = [9, 6, 8][s % 3]; let rows: Vec<String> = words.chunks(wide).map(|c| format!(" │ {}", c.join(" "))).collect(); let tail = rows[rows.len() - [8, 5, 9, 7][s % 4]..].join("\r\n");
+                out(&format!("\x1b[2J\x1b[H{tail}\r\n{}\r\n╌╌\r\n\r\n Do you want to proceed?\r\n \u{276f} 1. Yes\r\n   2. N", "╌".repeat(60))); std::thread::sleep(Duration::from_millis(200));
+                out(&format!("o\r\n ↑ {} more lines\r\n Esc to cancel", s + 3)); std::thread::sleep(Duration::from_millis(500));
+            }); continue
+        }
         // A question as Claude Code draws it, with a clock running above it.
         if ci("ask permission", &text) {
             *waiting.lock().unwrap() = "approval".into(); let w = waiting.clone();
