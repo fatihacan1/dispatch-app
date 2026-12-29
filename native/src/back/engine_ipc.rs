@@ -94,13 +94,13 @@ impl Engine {
                 let limit = { let n = small::number(&arg(a, 0)); if arg(a, 0).is_null() { 80. } else if n.is_nan() || n == 0. { 80. } else { n } }.clamp(1., 500.) as usize;
                 let Some(op) = self.operation.clone() else { return Ok(json!([])) };
                 let h: Vec<Value> = self.history(&op).into_iter().filter(|m| (m["from"] == "boss" && m["to"] == "you") || ((m["from"] == "you" || m["from"] == "user") && m["to"] == "boss")).collect();
-                h[h.len().saturating_sub(limit)..].to_vec().into()
+                page(h, limit, &arg(a, 1))
             }
             // What the agents say to each other: the phone's Messages. The talk with the user is chat:recent.
             "chat:between" => {
                 let Some(op) = self.operation.clone() else { return Ok(json!([])) }; let limit = (small::number(&arg(a, 0)).clamp(1., 500.)) as usize;
                 let mine = |x: &Value| ["you", "user", "orchestrator"].iter().any(|n| x == n); let h: Vec<Value> = self.history(&op).into_iter().filter(|m| !mine(&m["from"]) && !mine(&m["to"]) && m["text"].is_string()).collect();
-                h[h.len().saturating_sub(limit)..].to_vec().into()
+                page(h, limit, &arg(a, 1))
             }
             "chats:list" => { let n = name(); let active = self.saved(&n).map(|x| x["chatId"].clone()).unwrap_or(Value::Null); self.chats(&n).into_iter().filter(|c| n == "boss" || c["id"] == active).map(|mut c| { c["active"] = (c["id"] == active).into(); c }).collect::<Vec<_>>().into() }
             "chats:switch" => { let id = arg(a, 1); self.switch_chat(&name(), id.as_str())? }
@@ -443,6 +443,12 @@ impl Engine {
     }
 }
 
+/// The last `limit` messages, or those right before one the phone has already. One that is not there any more has nothing before it.
+fn page(h: Vec<Value>, limit: usize, before: &Value) -> Value {
+    let end = match before.as_str().filter(|b| !b.is_empty()) { Some(b) => h.iter().position(|m| m["id"] == b || (!m["id"].is_string() && js::lit(m.get("time")) == b)).unwrap_or(0), None => h.len() };
+    h[end.saturating_sub(limit)..end].to_vec().into()
+}
+
 #[test]
 fn the_phone_reads_what_agents_say_to_each_other() {
     let root = std::env::temp_dir().join(format!("dispatch-between-{}", js::hex(6))); fs::create_dir_all(&root).unwrap();
@@ -451,6 +457,8 @@ fn the_phone_reads_what_agents_say_to_each_other() {
     use std::io::Write as _; fs::create_dir_all(e.log_path().parent().unwrap()).unwrap(); fs::OpenOptions::new().create(true).append(true).open(e.log_path()).unwrap().write_all(lines.as_bytes()).unwrap();
     let ids = |v: Value| v.as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(ids(e.call("chat:between", &json!([50])).unwrap()), ["m1", "m2"]); assert_eq!(ids(e.call("chat:between", &json!([1])).unwrap()), ["m2"]); assert_eq!(ids(e.call("chat:recent", &json!([])).unwrap()), ["m0", "m3"]);
+    // Older ones, page by page, until there are none.
+    assert_eq!(ids(e.call("chat:recent", &json!([1, "m3"])).unwrap()), ["m0"]); assert!(ids(e.call("chat:recent", &json!([40, "m0"])).unwrap()).is_empty()); assert!(ids(e.call("chat:recent", &json!([40, "gone"])).unwrap()).is_empty()); assert_eq!(ids(e.call("chat:between", &json!([40, "m2"])).unwrap()), ["m1"]);
     let _ = fs::remove_dir_all(root);
 }
 #[test]
