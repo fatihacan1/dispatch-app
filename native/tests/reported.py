@@ -82,7 +82,7 @@ def model():
     for i in range(12):
         want='claude-'+('opus-5-6','sonnet-5-6','opus-5-5')[i%3]; st('click id:agent-model'); st(f'click label:"{want}"'); st('key escape'); [time.sleep(.2) for _ in range(25) if now()!=want]; check(f'{want} is what the agent gets',now()==want,now())
     # A model chosen on the start screen stays chosen when another project with other boss templates comes to the front.
-    st('click label:"Home"'); st('see id:start'); time.sleep(.5); st('click id:Model'); time.sleep(.6); st('click label:"claude-opus-5-6"'); time.sleep(.4); st('click id:tab-1'); time.sleep(2.5)
+    st('click label:"Home"'); st('see id:start'); time.sleep(.5); st('click id:mp-trigger'); time.sleep(.6); st('click label:"claude-opus-5-6"'); time.sleep(.4); st('click id:tab-1'); time.sleep(2.5)
     if a.bounds('id:start') is None: st('click label:"Home"')
     st('see id:start'); st('click id:start'); time.sleep(3); p=B+'/.dispatch/operations'; got=[json.load(open(f'{p}/{x}',encoding='utf8'))['agents'][0]['model'] for x in os.listdir(p) if x.endswith('.json')]; check('the start screen starts what was chosen',got==['claude-opus-5-6'],got)
 def drafts():
