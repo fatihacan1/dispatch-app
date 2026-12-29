@@ -1,3 +1,2 @@
-0.2.69
-- An approval with a command longer than the terminal is answered at the first touch, also from the phone. It no longer says that the agent asks something else now.
-- The phone gets the real wave of a sound, and the voice and the words of ElevenLabs, for its new cards.
+0.2.70
+- A server whose saved password no longer opens on this computer is still looked at when a key lets it in, and the password is only named as the reason when the server really refuses it.

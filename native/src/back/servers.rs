@@ -135,13 +135,13 @@ pub fn read_look(said: &str) -> Value {
     o["deploys"] = put.into_iter().map(|(at, name, place)| json!({ "at": at, "name": name, "place": place })).collect::<Vec<_>>().into(); o
 }
 fn shut(s: &Value, open: &Secrets) -> bool { (truthy(&s["secret"]) && open.password.is_empty()) || (truthy(&s["passSecret"]) && open.passphrase.is_empty()) }
+/// Why a look failed. A saved password that does not open here is only the reason once the server refused: a key in ~/.ssh may get in without it.
+fn trouble(said: &str, shut: bool) -> &'static str { if !said.contains("Permission denied") && !said.contains("password was rejected") { "silent" } else if shut { "locked" } else { "signin" } }
 /// How a server is doing. A sign-in it refuses is told apart from silence, so nobody waits for a server that wants another key.
 pub fn look(s: &Value, secrets: &Secrets, way: &Way) -> Value {
-    // A password that was saved but does not open here any more: knocking without it would only be refused.
-    if shut(s, secrets) { return json!({ "error": "locked" }) }
     let r = exec(s, LOOK, Duration::from_secs(17), secrets, way);
     if r.output.lines().any(|l| l.trim() == "looked") { return read_look(&r.output) }
-    json!({ "error": if r.output.contains("Permission denied") || r.output.contains("password was rejected") { "signin" } else { "silent" } })
+    json!({ "error": trouble(&r.output, shut(s, secrets)) })
 }
 #[test]
 fn a_look_at_a_server_becomes_numbers() {
@@ -150,6 +150,7 @@ fn a_look_at_a_server_becomes_numbers() {
     assert_eq!(v["deploys"], json!([{ "at": "2026-12-02T12:42:53Z", "name": "api", "place": "" }, { "at": "2026-03-29T13:22:09Z", "name": "worker", "place": "jobs" }]));
     let no = || Secrets { password: String::new(), passphrase: String::new() };
     assert!(shut(&json!({ "secret": "x" }), &no()) && !shut(&json!({ "key": "/k" }), &no()) && !shut(&json!({ "secret": "x" }), &Secrets { password: "p".into(), passphrase: String::new() }));
+    assert_eq!((trouble("root@h: Permission denied (publickey,password).", true), trouble("root@h: Permission denied (publickey).", false), trouble("Connection timed out", true)), ("locked", "signin", "silent"));
     let none = read_look("looked"); assert!(none["cpu"].is_null() && none["ram"].is_null() && none["deploys"] == json!([]));
 }
 /// Whether the server answers, and what it said.
