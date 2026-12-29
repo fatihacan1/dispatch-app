@@ -315,10 +315,7 @@ impl Chat {
         let time = row().gap(px(7.)).pr(px(26.)).children(mark).child(mono(r.time.clone(), 10.5, cx).text_color(th.text_3)).children(other);
         let list = || {
             let all: Vec<(bool, AnyElement)> = r.parts.iter().flatten().take(r.seen).enumerate().map(|(i, p)| (self.stands(p), self.part((key as usize) * 100 + i, p, r.fresh && !r.mine, r.worked.as_ref().map_or(&[], |w| &w.0), me, cx))).collect();
-            // One video that stands has its place beside the words, where there is room for both; several stand side by side.
-            let words = r.parts.iter().flatten().all(|p| matches!(p, Part::Text(_)) || self.stands(p)); let films = all.iter().filter(|x| x.0).count(); let list = f32::from(placed("chat-list").size.width).min(1240.);
-            let wide = r.parts.iter().flatten().find_map(|p| match p { Part::Media { src, .. } if self.stands(p) => match self.pics.get(src) { Some(Load::Ready(p)) => Some(fitted(p).w), _ => None }, _ => None }).unwrap_or(0.); let room = (list - 176.).min(832.) - wide - 36.;
-            if films == 1 && all.len() > 1 && words && room >= 170. { let (film, text): (Vec<_>, Vec<_>) = all.into_iter().partition(|x| x.0); return div().flex().items_start().gap(px(28.)).child(col().min_w_0().pt(px(14.)).gap(px(4.)).children(text.into_iter().map(|x| x.1))).child(div().flex_none().pr(px(8.)).children(film.into_iter().map(|x| x.1))).into_any_element() }
+            // Videos that stand share a line; the words keep their own.
             let mut out = col().gap(px(4.)); let mut line: Vec<AnyElement> = vec![]; let shelf = |l: Vec<AnyElement>| div().flex().flex_wrap().items_start().gap_x(px(28.)).children(l);
             for (stands, x) in all { if stands { line.push(x); continue } if !line.is_empty() { out = out.child(shelf(std::mem::take(&mut line))); } out = out.child(x); }
             if !line.is_empty() { out = out.child(shelf(line)); } out.into_any_element()
