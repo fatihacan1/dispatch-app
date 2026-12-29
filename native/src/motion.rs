@@ -293,6 +293,16 @@ pub fn snake(owner: &'static str, free: bool, radius: f32, since: std::time::Ins
         }
     })
 }
+/// A light that runs round a small frame, once in 1.6 seconds, for as long as what is in the frame starts.
+pub fn orbit(id: impl Into<ElementId>, radius: f32, color: Hsla) -> AnyElement {
+    div().absolute().inset_0().with_animation(id, Animation::new(Duration::from_millis(1600)).repeat().with_max_fps(60.), move |e, at| e.child(canvas(|_, _, _| (), move |b, _, window, _| {
+        let (w, h) = (f32::from(b.size.width), f32::from(b.size.height)); let r = radius.min(w / 2.).min(h / 2.); let perim = 2. * (w - 2. * r + h - 2. * r) + std::f32::consts::TAU * r; if perim <= 1. { return } let long = perim * 0.45;
+        for (x, y, cw, ch, s) in edge(w, h, r) {
+            let u = (s - at * perim).rem_euclid(perim) / long; if u >= 1. { continue } let part = Bounds::new(point(b.origin.x + px(x), b.origin.y + px(y)), size(px(cw), px(ch)));
+            window.with_content_mask(Some(ContentMask { bounds: part }), |window| window.paint_quad(quad(b, px(r), transparent_black(), px(1.5), color.opacity(u * u), BorderStyle::Solid)));
+        }
+    }).size_full())).into_any_element()
+}
 /// The same light on a line that is not a plain frame: the one with the instruments. It climbs over them on its way.
 pub fn trace(owner: &'static str, free: bool, path: std::rc::Rc<dyn Fn(f32, f32) -> Vec<(f32, f32)>>, since: std::time::Instant) -> AnyElement {
     use crate::ui::dials::{length, part}; const PIECES: usize = 40;

@@ -82,7 +82,7 @@ impl Remote {
             if online {
                 if let Some(phone) = st["pairing"]["phone"].as_str() {
                     let (yes, no) = (st["pairing"]["device"].clone(), st["pairing"]["device"].clone());
-                    let acts = row().flex_none().gap(px(8.)).child(button("mb-deny", "Don't allow", false, busy, cx).on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([no, false]), w, cx))))
+                    let acts = row().flex_none().gap(px(8.)).child(refuse("mb-deny", "Don't allow", busy, cx).on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([no, false]), w, cx))))
                         .child(self.press("mb-allow", "Allow", true, busy, cx).on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([yes, true]), w, cx)))).into_any_element();
                     rows.push(self.line(phone.to_string(), say("This phone wants to connect. Allow it only if it is yours: it can run commands on this computer.".into()), acts, cx));
                 } else {

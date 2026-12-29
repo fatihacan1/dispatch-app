@@ -85,9 +85,9 @@ impl Question {
     }
     #[allow(clippy::too_many_arguments)]
     fn option(&self, id: (&'static str, usize), key: String, label: String, about: String, on: bool, cx: &mut Context<Self>, act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static) -> AnyElement {
-        let th = t(cx); let off = self.sent.is_some(); let n = id.1 as u64;
+        let th = t(cx); let off = self.sent.is_some(); let n = id.1 as u64; let (id_no, red) = (id.0 == "menu-option" && refuses(&label), th.danger);
         let d = div().id(id).control(label.clone()).flex().items_start().gap(px(10.)).w_full().px(px(12.)).py(px(8.)).rounded(px(th.shape.sm)).when(on, |d| d.bg(th.selected)).when(off, |d| d.opacity(0.6)).when(!off && !on, |d| d.soft(th.hover)).when(!off, |d| d.cursor_pointer().on_click(cx.listener(move |s, _, w, cx| act(s, w, cx))))
-            .child(mono(key, 13., cx).w(px(14.)).flex_none().pt(px(1.)).text_color(th.text_3)).child(col().min_w_0().gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).child(label)).when(!about.is_empty(), |d| d.child(div().text_size(px(13.)).text_color(th.text_3).child(about))));
+            .child(mono(key, 13., cx).w(px(14.)).flex_none().pt(px(1.)).text_color(th.text_3)).child(col().min_w_0().gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).when(id_no, |d| d.text_color(red)).child(label)).when(!about.is_empty(), |d| d.child(div().text_size(px(13.)).text_color(th.text_3).child(about))));
         if !self.fresh() { return div().w_full().child(d).into_any_element() }
         motion::slide(div().w_full().child(d), ("question-option", n), -8., 35 * (n % 1000).min(8), cx).into_any_element()
     }
@@ -95,9 +95,9 @@ impl Question {
     fn fresh(&self) -> bool { self.born.elapsed() < Duration::from_millis(900) }
     /// "Yes" and "No" as two plain buttons.
     fn choice(&self, i: usize, label: String, main: bool, cx: &mut Context<Self>) -> AnyElement {
-        let th = t(cx); let (off, lit) = (self.sent.is_some(), th.text); let say = label.clone();
-        row().id(("menu-option", i)).control(label.clone()).h(px(30.)).px(px(14.)).flex_none().justify_center().rounded_full().text_size(px(13.)).font_weight(FontWeight::MEDIUM).when(main, |d| d.bg(th.primary).text_color(th.on_primary)).when(!main, |d| d.text_color(th.text_2)).when(off && self.sent != Some(i), |d| d.opacity(0.4))
-            .when(!off, |d| d.cursor_pointer().when(!main, |d| d.hover(move |s| s.text_color(lit))).feel(if main { black().opacity(0.14) } else { white().opacity(0.11) }, if main { black().opacity(0.16) } else { white().opacity(0.12) }).on_click(cx.listener(move |s, _, w, cx| s.send(i, json!({ "label": say }), w, cx)))).child(label.split("  ").next().unwrap_or("").to_string()).into_any_element()
+        let th = t(cx); let (off, lit) = (self.sent.is_some(), th.text); let say = label.clone(); let (no, red) = (!main && refuses(&label), th.danger);
+        row().id(("menu-option", i)).control(label.clone()).h(px(30.)).px(px(14.)).flex_none().justify_center().rounded_full().text_size(px(13.)).font_weight(FontWeight::MEDIUM).when(main, |d| d.bg(th.primary).text_color(th.on_primary)).when(!main, |d| d.text_color(if no { red } else { th.text_2 })).when(off && self.sent != Some(i), |d| d.opacity(0.4))
+            .when(!off, |d| d.cursor_pointer().when(!main, |d| d.hover(move |s| if no { s.bg(red).text_color(white()) } else { s.text_color(lit) })).feel(if main { black().opacity(0.14) } else { white().opacity(0.11) }, if main { black().opacity(0.16) } else { white().opacity(0.12) }).on_click(cx.listener(move |s, _, w, cx| s.send(i, json!({ "label": say }), w, cx)))).child(label.split("  ").next().unwrap_or("").to_string()).into_any_element()
     }
     fn field(&self, i: usize, cx: &App) -> AnyElement { let th = t(cx); div().h(px(36.)).px(px(4.)).flex().items_center().rounded(px(th.shape.sm)).bg(th.bg).border_1().border_color(th.line).child(Input::new(&self.boxes[i]).appearance(false).bordered(false)).into_any_element() }
 }
@@ -147,7 +147,7 @@ impl Render for Question {
                     card = card.child(col().gap(px(5.)).child(label).child(put));
                 }
             } else { let n = q["totalFields"].as_u64().unwrap_or(0); card = card.child(hint(if n > 0 { format!("{n} fields. Fill them in the terminal, or Accept defaults / Decline here.") } else { "Fill in the terminal, or Accept / Decline here.".into() })); }
-            foot = foot.child(button("question-decline", "Decline", false, off, cx).when(!off, |d| d.on_click(cx.listener(|s, _, w, cx| s.send(usize::MAX, json!({ "action": "decline" }), w, cx)))))
+            foot = foot.child(refuse("question-decline", "Decline", off, cx).when(!off, |d| d.on_click(cx.listener(|s, _, w, cx| s.send(usize::MAX, json!({ "action": "decline" }), w, cx)))))
                 .child(button("question-accept", if off { "Sending…" } else { "Accept" }, true, off || !ready, cx).when(ready && !off, |d| d.on_click(cx.listener(|s, _, w, cx| s.accept(w, cx)))));
         } else {
             card = card.child(from("is waiting for your answer".into())); let qs = q["questions"].as_array().cloned().unwrap_or_default(); let instant = qs.len() == 1 && !many(&qs[0]); let words = self.words(cx);
@@ -163,6 +163,10 @@ impl Render for Question {
 }
 #[cfg(test)]
 mod tests { use super::*;
+    #[::core::prelude::v1::test] fn only_a_no_is_red() {
+        for x in ["No", "Deny", "No, and tell Claude what to do differently (esc)", "Reject", "Don't trust", "Exit Claude Code"] { assert!(refuses(x), "{x}"); }
+        for x in ["Yes", "Yes, and don't ask again for: git", "Cancel", "Not now", "Allow", "Notes", "Continue"] { assert!(!refuses(x), "{x}"); }
+    }
     #[::core::prelude::v1::test] fn a_command_is_coloured_by_its_words() {
         let c = "cd src; for f in *.txt; do echo \"ş $f\" --ok 42 # son\ndone"; let p: Vec<_> = paint(c).into_iter().filter(|x| x.1 != Ink::Quiet).map(|(r, k)| (&c[r], k)).collect();
         assert_eq!(p, [("cd", Ink::Word), ("for", Ink::Key), ("in", Ink::Key), ("do", Ink::Key), ("echo", Ink::Word), ("\"ş $f\"", Ink::Text), ("--ok", Ink::Flag), ("42", Ink::Number), ("done", Ink::Key)]);

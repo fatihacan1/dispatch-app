@@ -348,7 +348,7 @@ impl Chat {
 /// The middle of the chat: as wide as the old one, in the middle of a very wide window.
 fn wide() -> Div { div().flex().w_full().max_w(px(1240.)).mx_auto() }
 /// A video is never taller than the conversation on screen, so all of it and its buttons can be seen at once.
-fn fitted(p: &parts::Pic) -> parts::Pic { let (mut p, room) = (p.clone(), f32::from(placed("chat-list").size.height)); if room > 0. { let k = ((room - 128.).max(300.) / p.h).min(1.); p.w *= k; p.h *= k; } p }
+fn fitted(p: &parts::Pic) -> parts::Pic { let (mut p, room) = (p.clone(), f32::from(placed("chat-list").size.height)); if room > 0. { let k = ((room - super::bars::HEAD - 128.).max(300.) / p.h).min(1.); p.w *= k; p.h *= k; } p }
 /// A picture with its real size, or as large as the room between the two avatars lets it be.
 fn framed(p: &parts::Pic, r: f32) -> Div { let list = f32::from(placed("chat-list").size.width); let w = if list > 0. { p.w.min((list.min(1240.) - 140.).min(832.)) } else { p.w }; div().w(px(w)).h(px(w * p.h / p.w)).overflow_hidden().child(img(p.image.source()).size_full().rounded(px(r)).object_fit(ObjectFit::Contain)) }
 /// The real place of a picture or a sound an agent shows; only files Dispatch lets agents show.
@@ -363,7 +363,7 @@ impl Render for Chat {
         // One clock for the time of the turn, however often the chat is drawn.
         if live && !self.ticking { self.ticking = true; cx.spawn(async move |this, cx| loop { cx.background_executor().timer(Duration::from_secs(1)).await; if !this.update(cx, |s, cx| { s.ticking = s.store.read(cx).working(&s.agent); cx.notify(); s.ticking }).unwrap_or(false) { return } }).detach(); }
         let list = if blank { motion::rise(empty("Start a conversation", &format!("Send an order to {}. Live CLI output is in Terminal.", self.agent), cx), "blank", 10., 0, cx).into_any_element() }
-            else { let m = me.clone(); MessageScroller::new("messages", self.scroller.clone(), move |ix, _, cx| { m.update(cx, |s, cx| for i in ix.saturating_sub(5)..=ix { s.prepare(i, cx); }); m.read(cx).row(ix, &m, cx) }).jump_button(false).with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.))).with_bottom_fade(th.surface).into_any_element() };
+            else { let m = me.clone(); MessageScroller::new("messages", self.scroller.clone(), move |ix, _, cx| { m.update(cx, |s, cx| for i in ix.saturating_sub(5)..=ix { s.prepare(i, cx); }); m.read(cx).row(ix, &m, cx) }).jump_button(false).with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.))).with_list_style(StyleRefinement::default().pt(px(super::bars::HEAD))).with_bottom_fade(th.surface).into_any_element() };
         // "Latest message": the list is at its end at once and glides the last bit in.
         if self.film.as_ref().is_some_and(|(n, f)| !f.read(cx).full() && !self.rows.iter().any(|r| r.key as usize == n / 100)) { self.film = None; }
         if !self.takes.is_empty() { let rows = &self.rows; self.takes.retain(|n, _| rows.iter().any(|r| r.key as usize == n / 100)); let free = self.bare; for v in self.takes.values().flatten() { v.update(cx, |v, _| v.free = free); } }

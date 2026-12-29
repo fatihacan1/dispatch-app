@@ -143,7 +143,7 @@ impl Automations {
             State::Ahead => { let far = days(l.at, now) > 1; end.text_color(th.text_2).child(if far { clock(l.at) } else { until(l.at, now) }) }
             State::Off => end.text_color(th.text_2).child(tr(if g(&l.s, "status") == "paused" { "Paused" } else { "Finished" })),
             State::Failed => end.child(self.act(format!("auto-again-{id}"), "Run again", false, "schedules:run-now", json!([id]), cx)),
-            State::Asks => end.child(quiet(format!("auto-no-{id}"), "Decline", false, cx).on_click({ let s2 = l.s.clone(); cx.listener(move |s, _, _, cx| { cx.stop_propagation(); s.run("schedules:remove", json!([s2["id"]]), cx); }) })).child(self.act(format!("auto-yes-{id}"), "Approve", true, "schedules:status", json!([id, "active"]), cx)),
+            State::Asks => end.child(refuse(SharedString::from(format!("auto-no-{id}")), "Decline", false, cx).h(px(30.)).px(px(14.)).on_click({ let s2 = l.s.clone(); cx.listener(move |s, _, _, cx| { cx.stop_propagation(); s.run("schedules:remove", json!([s2["id"]]), cx); }) })).child(self.act(format!("auto-yes-{id}"), "Approve", true, "schedules:status", json!([id, "active"]), cx)),
         };
         let h = th.hover; let on = chosen == format!("{key}{id}") ; let pick = id.clone();
         let r = row().id((SharedString::from(format!("auto-{key}")), i)).control(g(&l.s, "title")).h(px(48.)).flex_none().px(px(12.)).gap(px(14.)).rounded(px(12.)).cursor_pointer().when(on, |d| d.bg(th.selected)).when(!on, |d| d.soft(h))

@@ -16,6 +16,26 @@ fn lasting(id: &Value, now: bool, cx: &mut Context<Shell>) -> bool {
     let mut fresh = false; let at = SINCE.with_borrow_mut(|m| *m.entry(key).or_insert_with(|| { fresh = true; Instant::now() })); if fresh { cx.spawn(async move |this, cx| { cx.background_executor().timer(HOLD + Duration::from_millis(20)).await; let _ = this.update(cx, |_, cx| cx.notify()); }).detach(); } at.elapsed() >= HOLD
 }
 
+/// The row over the chat.
+pub const HEAD: f32 = 52.;
+/// One half of the switch between chat and terminal.
+const SEG: f32 = 90.;
+/// The switch over the chat. What marks the chosen side is a bubble with the corners of the bubbles in the chat; on its way to the terminal
+/// it becomes the square block of a cursor. Its front edge goes first and the back one catches up, and the words turn dark just where it lies.
+fn switch(terminal: bool, cx: &App) -> impl IntoElement + use<> {
+    let th = t(cx); let (track, line, thumb, low, ink) = (th.bg, th.line_strong, th.text, th.text_2, th.bg); let mono = th.fonts.mono.clone(); let (chat, term) = (tr("Chat"), tr("Terminal"));
+    div().absolute().inset_0().with_spring("mode", SpringAnimation::new(SpringConfig::new(210., 27., 1.)).to(if terminal { 1f32 } else { 0. }), move |e, v| {
+        let ease = |a: f32, b: f32| { let x = ((v - a) / (b - a)).clamp(0., 1.); x * x * (3. - 2. * x) }; let (left, right) = (ease(0.3, 1.) * SEG, ease(0., 0.7) * SEG + SEG); let k = ease(0.15, 0.85); let mix = |a: f32, b: f32| px(a + (b - a) * k);
+        let shape = |d: Div, more: f32| d.rounded_tl(mix(4. + more, 4. + more)).rounded_tr(mix(13. + more, 4. + more)).rounded_bl(mix(13. + more, 4. + more)).rounded_br(mix(13. + more, 4. + more));
+        let words = |c: Hsla| div().absolute().top_0().w(px(SEG * 2.)).h(px(32.)).flex().text_color(c).whitespace_nowrap()
+            .child(row().w(px(SEG)).h_full().justify_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(chat.clone()))
+            .child(row().w(px(SEG)).h_full().justify_center().gap(px(4.)).font_family(mono.clone()).text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(term.clone()).child(div().w(px(6.)).h(px(12.)).flex_none().bg(c).opacity(ease(0.7, 1.))));
+        e.child(shape(div().absolute().inset_0().bg(track).border_1().border_color(line), 3.)).child(words(low))
+            .child(shape(div().absolute().top(px(3.)).left(px(left + 3.)).w(px(right - left - 6.)).h(px(26.)).bg(thumb), 0.))
+            .child(div().absolute().top_0().h(px(32.)).left(px(left + 3.)).w(px(right - left - 6.)).overflow_hidden().child(words(ink).left(px(-left - 3.))))
+    })
+}
+
 impl Shell {
     /// The open projects. A turning ring: agents work there; yellow: one needs you; green: they run; grey: none does.
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -96,14 +116,14 @@ impl Shell {
         let wide = f32::from(window.viewport_size().width) - 100. - self.side_room(window, cx); let wide = wide - if self.files.read(cx).open { let (n, w) = self.files_width(window, cx); (if self.files.read(cx).compact() { n } else { w }) + 10. } else { 0. } - self.live_width(window, cx); let tiny = wide <= 620.;
         // The message box shows model, effort, access and context itself; in the terminal, and with the plain box, they stand here.
         let dials = self.mode == Mode::Chat && super::dials::on(&s.prefs); let routing = s.selected == "boss" && !tiny; let tools = self.live.read(cx).choices(); let few = tiny && tools.len() > 1;
-        let seg = |label: &'static str, m: Mode| row().id(label).control(label).w(px(76.)).h(px(26.)).justify_center().rounded_full().cursor_pointer().text_size(px(13.)).when(mode == m, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if mode == m { th.text } else { th.text_3 }).child(tr(label)).on_click(cx.listener(move |s, _, w, cx| { s.mode = m; s.visit += 1; s.focus_body(w, cx); cx.notify(); }));
-        let tabs = div().relative().flex_none().p(px(3.)).child(motion::glide_x(div().top(px(3.)).h(px(26.)).rounded_full().bg(th.selected), "mode", if mode == Mode::Chat { 3. } else { 79. }, 76., cx)).child(row().relative().child(seg("Chat", Mode::Chat)).child(seg("Terminal", Mode::Terminal)));
+        let seg = |label: &'static str, m: Mode| div().id(label).control(label).w(px(SEG)).h(px(32.)).cursor_pointer().on_click(cx.listener(move |s, _, w, cx| { if s.mode == m { return } s.mode = m; s.visit += 1; s.focus_body(w, cx); cx.notify(); }));
+        let tabs = div().relative().flex_none().w(px(SEG * 2.)).h(px(32.)).child(switch(mode == Mode::Terminal, cx)).child(div().absolute().inset_0().flex().child(seg("Chat", Mode::Chat)).child(seg("Terminal", Mode::Terminal)));
         let mut title = row().gap(px(8.)).min_w_0().overflow_hidden();
         if let Some(a) = agent {
             // What everything else in this row takes, with the gaps; the button names what fits.
             let long = |x: &str| x.chars().count() as f32;
-            let half = (wide - 158.) / 2. - 16. - 14. - 32. - if self.files.read(cx).open { 0. } else { 49. } - long(&a.name) * 8.2 - 26.;
-            let rest = 32. + 158. + 14. * 7. + 44. + if routing { 100. } else { 0. } + 34. + 64. + if few { 1. } else { tools.len() as f32 } * 48. + if self.files.read(cx).open { 0. } else { 49. } + 32. + long(&a.name) * 8.2;
+            let half = (wide - SEG * 2.) / 2. - 16. - 14. - 32. - if self.files.read(cx).open { 0. } else { 49. } - long(&a.name) * 8.2 - 26.;
+            let rest = 32. + SEG * 2. + 14. * 7. + 44. + if routing { 100. } else { 0. } + 34. + 64. + if few { 1. } else { tools.len() as f32 } * 48. + if self.files.read(cx).open { 0. } else { 49. } + 32. + long(&a.name) * 8.2;
             let who = a.name.clone(); title = title.child(row().relative().id("agent-id").gap(px(8.)).mr(px(6.)).flex_none().child(place("agent-id")).on_hover(cx.listener(move |s, h: &bool, _, cx| s.hover_card(cards::About::Agent(who.clone()), *h, placed("agent-id"), cx))).child(provider(&a.provider, 18.)).when(dials && !few || wide > 600. + 100. * tools.len().saturating_sub(1) as f32, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(a.name.clone())))).when(!dials && wide > 420., |d| d.child(self.setup_chip(&a, (wide - rest).min(half), cx)));
         }
         let files = self.files.read(cx).open;
@@ -119,7 +139,7 @@ impl Shell {
                 row().id(SharedString::from(format!("live-{id}"))).control(hint.clone()).justify_center().size(px(34.)).rounded_full().flex_none().cursor_pointer().when(on, |d| d.bg(th.selected)).soft(h).child(match mark { Some(m) => img(m).size(px(19.)).into_any_element(), None => icon("cube", 17., th.text_2).into_any_element() }).tooltip(move |_, cx| super::picker::hint(hint.clone(), cx)).on_click(cx.listener(move |s, _, w, cx| s.live.update(cx, |l, cx| l.press(&id, w, cx)))) }))
             .when(!tiny, |d| d.child({ let on = self.office.read(cx).open; round("office", "cube", if on { "Hide office" } else { "Office view (Ctrl J)" }, cx).when(on, |d| d.bg(th.selected)).on_click(cx.listener(|s, _, w, cx| s.office.update(cx, |o, cx| o.toggle(w, cx)))) }))
             .child(round("side", "panel-right", if side { "Hide side panel" } else { "Show side panel" }, cx).on_click(cx.listener(|s, _, w, cx| s.toggle_side(w, cx))));
-        row().h(px(52.)).flex_none().px(px(16.)).gap(px(14.)).child(left).child(tabs).child(right)
+        row().h(px(HEAD)).flex_none().px(px(16.)).gap(px(14.)).child(left).child(tabs).child(right)
     }
     /// How the models of the other agents are chosen.
     fn routing_chip(&self, cx: &mut Context<Self>) -> AnyElement {

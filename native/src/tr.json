@@ -1724,5 +1724,7 @@
 "Updating…": "Güncelleniyor…",
 "Changed": "Değişti",
 "A pinned entry is given to the boss with every fact when it starts.": "Sabitlenen kayıt, yönetici başlarken bütün bilgileriyle ona verilir.",
-"Nothing written about it yet. Agents read what you write here before they work on it.": "Henüz bir şey yazılmamış. Ajanlar üzerinde çalışmadan önce buraya yazdıklarını okur."
+"Nothing written about it yet. Agents read what you write here before they work on it.": "Henüz bir şey yazılmamış. Ajanlar üzerinde çalışmadan önce buraya yazdıklarını okur.",
+"Its page opens here by itself.": "Sayfası hazır olunca burada kendiliğinden açılır.",
+"Start it and its page opens here.": "Başlatınca sayfası burada açılır."
 }

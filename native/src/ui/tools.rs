@@ -31,7 +31,7 @@ enum News { Status(String, Value), Link(String), Still(String, Vec<u8>) }
 pub enum ToolEvent { Open(String) }
 pub struct Tools { want: HashMap<String, bool>, failed: HashMap<String, String>, put_away: HashSet<String>, seen: HashSet<String>, awaited: HashSet<String>, voice: Value, opening: HashSet<String>,
     store: Entity<Store>, items: Vec<Value>, order: Vec<String>, pub current: String, up: HashMap<String, bool>, views: HashMap<String, Entity<WebView>>, status: HashMap<String, Value>, marks: HashMap<String, Arc<Image>>, asked: HashSet<String>,
-    own: Entity<super::bellyflop::Bellyflop>, shown: bool, covered: bool, still: Option<Arc<RenderImage>>, ready: bool, turn: u64, shape: Option<(Bounds<Pixels>, f32)>, send: UnboundedSender<News>, _subs: Vec<Subscription>,
+    own: Entity<super::bellyflop::Bellyflop>, waits: Option<std::time::Instant>, shown: bool, covered: bool, still: Option<Arc<RenderImage>>, ready: bool, turn: u64, shape: Option<(Bounds<Pixels>, f32)>, send: UnboundedSender<News>, _subs: Vec<Subscription>,
 }
 impl EventEmitter<Ask> for Tools {}
 impl EventEmitter<ToolEvent> for Tools {}
@@ -89,13 +89,13 @@ impl Tools {
         ];
         // A page that does not answer is asked again every three seconds, like the old one.
         cx.spawn_in(window, async move |this, cx| loop { cx.background_executor().timer(Duration::from_secs(3)).await; if this.update_in(cx, |s, w, cx| { s.retry_marks(cx); s.probe(w, cx) }).is_err() { break } }).detach();
-        Self { want: HashMap::new(), failed: HashMap::new(), put_away: HashSet::new(), seen: HashSet::new(), awaited: HashSet::new(), voice: Value::Null, opening: HashSet::new(), store, items: vec![], order: vec![], current: String::new(), up: HashMap::new(), views: HashMap::new(), status: HashMap::new(), marks: HashMap::new(), asked: HashSet::new(), own, shown: false, covered: false, still: None, ready: false, turn: 0, shape: None, send, _subs: subs }
+        Self { want: HashMap::new(), failed: HashMap::new(), put_away: HashSet::new(), seen: HashSet::new(), awaited: HashSet::new(), voice: Value::Null, opening: HashSet::new(), store, items: vec![], order: vec![], current: String::new(), up: HashMap::new(), views: HashMap::new(), status: HashMap::new(), marks: HashMap::new(), asked: HashSet::new(), own, shown: false, covered: false, waits: None, still: None, ready: false, turn: 0, shape: None, send, _subs: subs }
     }
     pub fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         ask(&self.store.clone(), "ui:get", json!([]), window, cx, |s: &mut Self, r, _, cx| if let Ok(v) = r { if let Some(l) = in_order(&v["railFolders"]) { s.order = l; } s.put_away = v["shelfAway"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(); cx.notify(); });
         ask(&self.store.clone(), "custom-tools:list", json!([]), window, cx, |s: &mut Self, r, w, cx| if let Ok(v) = r {
             let built = s.tool("bellyflop").cloned(); s.items = v.as_array().into_iter().flatten().filter(|x| !g(x, "pageUrl").is_empty()).cloned().collect(); s.items.extend(built); let have: HashSet<String> = s.items.iter().map(|x| g(x, "id")).collect(); s.views.retain(|k, _| have.contains(k)); s.status.retain(|k, _| have.contains(k));
-            for x in s.items.clone() { let id = g(&x, "id"); if x["running"] == json!(true) { s.await_page(&id, cx); } else if !s.want.contains_key(&id) { s.seen.remove(&id); } }
+            for x in s.items.clone() { let id = g(&x, "id"); if x["running"] == json!(true) { s.await_page(&id, w, cx); } else if !s.want.contains_key(&id) { s.seen.remove(&id); } }
             for x in s.items.clone() { let id = g(&x, "id"); if !s.marks.contains_key(&id) && let Some(i) = picture(&g(&x, "iconData")) { s.marks.insert(id.clone(), i); } if word_icon(&g(&x, "pageIcon")).is_none() && id != "bellyflop" && s.asked.insert(format!("{id} {}", g(&x, "pageUrl"))) { s.find_mark(id, g(&x, "pageUrl"), g(&x, "pageIcon"), cx); } } s.probe(w, cx);
         });
         // Bellyflop is part of Dispatch, and sits with the tools where this build has it.
@@ -157,7 +157,7 @@ impl Tools {
     pub fn show(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let next = id.unwrap_or("").to_string(); let on = id.is_some(); if on == self.shown && (next == self.current || !on) { return }
         if self.shown { let old = self.current.clone(); if let Some(v) = self.views.get(&old) { v.update(cx, |v, _| v.hide()); } if !self.kept(&old) { self.views.remove(&old); self.up.remove(&old); self.status.remove(&old); } }
-        self.shown = on; self.still = None; self.shape = None; self.turn += 1; if on { self.current = next; } if on && self.current == "bellyflop" { self.own.update(cx, |b, cx| b.load(window, cx)); } if on && !self.covered && let Some(v) = self.views.get(&self.current) { v.update(cx, |v, _| v.show()); } self.probe(window, cx); cx.notify();
+        self.shown = on; self.waits = None; self.still = None; self.shape = None; self.turn += 1; if on { self.current = next; } if on && self.current == "bellyflop" { self.own.update(cx, |b, cx| b.load(window, cx)); } if on && !self.covered && let Some(v) = self.views.get(&self.current) { v.update(cx, |v, _| v.show()); } self.probe(window, cx); cx.notify();
     }
     /// Something of ours lies over the page now, or no longer does.
     pub fn cover(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -179,18 +179,32 @@ impl Tools {
     pub fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let id = self.current.clone(); let Some(x) = self.tool(&id).cloned() else { return div().into_any_element() }; if id == "bellyflop" { return self.own.clone().into_any_element() }
         match self.up.get(&id) {
-            None => div().size_full().into_any_element(),
-            Some(false) => {
-                let (name, running, command) = (g(&x, "name"), x["running"] == json!(true), !g(&x, "command").is_empty()); let text = format!("Its page at {} does not answer.{}", g(&x, "pageUrl"), if command { " Start the tool and the page opens here." } else { "" }); let i2 = id.clone();
-                col().size_full().items_center().justify_center().gap(px(10.)).child(display(format!("{name} is not running"), 26., cx)).child(div().max_w(px(460.)).text_center().text_size(px(14.)).text_color(th.text_2).child(text))
-                    .when(command, |d| d.child(div().pt(px(8.)).child(button("tool-start", if running { "Starting…".to_string() } else { format!("Start {name}") }, true, running, cx).when(!running, |b| b.on_click(cx.listener(move |s, _, w, cx| ask(&s.store.clone(), "custom-tools:start", json!([i2]), w, cx, |s: &mut Self, r, w, cx| { if let Err(e) = r { s.store.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }); } s.load(w, cx); }))))))).into_any_element()
-            }
-            Some(true) => {
+            Some(true) if self.views.contains_key(&id) => {
                 let me = cx.entity().downgrade(); let scale = window.scale_factor(); let radius = th.shape.lg; let still = self.still.clone(); let view = self.views.get(&id).cloned();
                 let meter = canvas(move |b, window, cx| { let me = me.clone(); window.defer(cx, move |_, cx| { let _ = me.update(cx, |s, cx| s.round_off(b, scale, radius, cx)); }); }, |_, _, _, _| {}).absolute().inset_0();
                 div().relative().size_full().children(view.map(super::web::seat)).child(meter).children(still.map(|s| img(s).absolute().inset_0().size_full().rounded(px(radius)))).into_any_element()
             }
+            // It starts, or it is off. One that runs is there in a moment, so nothing is shown before it.
+            Some(false) => self.waiting(&x, window, cx),
+            _ if self.waits.is_some() || (self.on(&x) && !self.lit(&x)) => self.waiting(&x, window, cx),
+            _ => div().size_full().into_any_element(),
         }
+    }
+
+    /// What stands there until the page opens: the workshop, and the tool on its plate with the light that runs round it while it starts.
+    fn waiting(&mut self, x: &Value, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let th = t(cx); let (id, name, url) = (g(x, "id"), g(x, "name"), g(x, "pageUrl")); let program = !g(x, "command").is_empty(); let starts = program && self.on(x); let trouble = self.trouble(x).filter(|_| !starts); let tr_on = crate::lang::turkish();
+        if !starts { self.waits = None; } let long = starts && self.waits.get_or_insert_with(std::time::Instant::now).elapsed() > Duration::from_secs(30);
+        let head = match (starts, trouble.is_some(), tr_on) { (true, _, true) => format!("{name} açılıyor"), (true, _, false) => format!("{name} is starting"), (_, true, true) => format!("{name} açılamadı"), (_, true, false) => format!("{name} did not start"), (_, _, true) => format!("{name} kapalı"), _ => format!("{name} is not running") };
+        let text = if long { if tr_on { format!("Her zamankinden uzun sürüyor. {url} henüz yanıt vermedi.") } else { format!("This takes longer than usual. {url} has not answered yet.") } } else if starts { tr("Its page opens here by itself.").to_string() } else if let Some(why) = trouble { why } else if program { tr("Start it and its page opens here.").to_string() } else if tr_on { format!("{url} adresindeki sayfası yanıt vermiyor.") } else { format!("Its page at {url} does not answer.") };
+        let tall = (f32::from(window.viewport_size().height) * 0.42).clamp(200., 440.); let ground = th.surface; let rise_id = SharedString::from(format!("tool-wait-{id}")); let still = cx.reduce_motion(); const PLATE: f32 = 92.; const ROUND: f32 = 26.;
+        let art = div().relative().flex_none().w_full().h(px(tall)).child(crate::pic::img("shelf-workshop.jpg").absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_t(px(th.shape.lg)))
+            .child(div().absolute().left_0().right_0().bottom_0().h(px(tall * 0.7)).bg(linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 0.96))));
+        let plate = div().relative().flex_none().size(px(PLATE)).rounded(px(ROUND)).bg(th.raised).flex().items_center().justify_center().child(div().when(!starts, |d| d.opacity(0.45)).child(self.mark(x, 48., cx)))
+            .child(div().absolute().inset_0().rounded(px(ROUND)).border_1().border_color(th.line_strong)).when(starts && !still, |d| d.child(motion::orbit("tool-orbit", ROUND, th.text)));
+        let body = col().w_full().px(px(24.)).mt(px(-PLATE / 2. - 14.)).items_center().child(plate).child(div().mt(px(20.)).max_w_full().truncate().child(display(head, 34., cx))).child(div().mt(px(8.)).max_w(px(460.)).text_center().text_size(px(14.)).line_height(relative(1.5)).text_color(th.text_2).child(text))
+            .when(program && !starts, |d| d.child(div().pt(px(20.)).child(named("tool-start", format!("Start {name}"), tr("Start"), true, false, cx).on_click(cx.listener(move |s, _, w, cx| s.turn_on(&id, true, w, cx))))));
+        col().id("tool-waiting").size_full().bg(ground).rounded(px(th.shape.lg)).overflow_hidden().child(art).child(motion::rise(body, rise_id, 8., 0, cx)).into_any_element()
     }
 
     pub(super) fn mark(&self, x: &Value, size: f32, cx: &App) -> AnyElement {
@@ -219,7 +233,7 @@ impl Tools {
         if g(&x, "command").is_empty() { if on { self.put_away.remove(&id); } else { self.put_away.insert(id); } let l: Vec<String> = self.put_away.iter().cloned().collect(); self.store.update(cx, |s, cx| s.act("ui:set", json!([{ "shelfAway": l }]), cx)); return }
         self.want.insert(id.clone(), on); self.seen.remove(&id); let i = id.clone();
         ask(&self.store.clone(), if on { "custom-tools:start" } else { "custom-tools:stop" }, json!([id]), window, cx, move |s: &mut Self, r, w, cx| {
-            s.want.remove(&i); match r { Ok(_) => { if let Some(x) = s.items.iter_mut().find(|x| g(x, "id") == i) { x["running"] = on.into(); x["stopped"] = (!on).into(); x["exitCode"] = Value::Null; } if on { s.await_page(&i, cx); } } Err(e) => { s.failed.insert(i.clone(), e.to_string()); } } s.load(w, cx); cx.notify();
+            s.want.remove(&i); match r { Ok(_) => { if let Some(x) = s.items.iter_mut().find(|x| g(x, "id") == i) { x["running"] = on.into(); x["stopped"] = (!on).into(); x["exitCode"] = Value::Null; } if on { s.await_page(&i, w, cx); } } Err(e) => { s.failed.insert(i.clone(), e.to_string()); } } s.load(w, cx); cx.notify();
         });
     }
     pub(super) fn again(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -227,11 +241,11 @@ impl Tools {
         ask(&self.store.clone(), "custom-tools:stop", json!([id]), window, cx, move |s: &mut Self, _, w, cx| { let i2 = i.clone(); ask(&s.store.clone(), "custom-tools:start", json!([i]), w, cx, move |s: &mut Self, r, w, cx| { s.want.remove(&i2); if let Err(e) = r { s.failed.insert(i2.clone(), e.to_string()); } s.load(w, cx); cx.notify(); }); });
     }
     /// Asks a tool that runs until its page answers, quickly at first.
-    fn await_page(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn await_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.seen.contains(id) || !self.awaited.insert(id.into()) { return } let id = id.to_string();
-        cx.spawn(async move |this, cx| { let mut n = 0u32; loop {
+        cx.spawn_in(window, async move |this, cx| { let mut n = 0u32; loop {
             let Ok(Some(url)) = this.update(cx, |s, _| s.tool(&id).filter(|x| x["running"] == json!(true)).map(|x| g(x, "pageUrl"))) else { break };
-            if cx.background_spawn(async move { answers(&url) }).await { let _ = this.update(cx, |s, cx| { s.seen.insert(id.clone()); cx.notify(); }); break }
+            if cx.background_spawn(async move { answers(&url) }).await { let _ = this.update_in(cx, |s, w, cx| { s.seen.insert(id.clone()); s.probe(w, cx); cx.notify(); }); break }
             n += 1; cx.background_executor().timer(Duration::from_millis(if n < 60 { 400 } else { 3000 })).await;
         } let _ = this.update(cx, |s, _| s.awaited.remove(&id)); }).detach();
     }

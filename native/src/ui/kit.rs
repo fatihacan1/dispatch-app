@@ -74,6 +74,13 @@ pub fn save_path<T: 'static>(name: &str, window: &mut Window, cx: &mut Context<T
 pub fn checkbox(on: bool, cx: &App) -> Div { let th = t(cx); row().size(px(16.)).flex_none().justify_center().rounded(px(5.)).border_1().border_color(if on { th.text } else { th.text_3 }).when(on, |d| d.bg(th.text).child(icon("check", 12., th.bg))) }
 /// A main button (white) or a quiet one; off means it cannot be pressed yet.
 pub fn button(id: &'static str, label: impl Into<SharedString>, main: bool, off: bool, cx: &App) -> Press { let l = tr(label); named(id, l.clone(), l, main, off, cx) }
+/// The answer that turns someone's request down: red words, and a red button under the pointer. Cancel only closes a window, so it stays grey.
+pub fn refuse(id: impl Into<ElementId>, label: impl Into<SharedString>, off: bool, cx: &App) -> Press {
+    let th = t(cx); let label = tr(label); let red = th.danger;
+    row().id(id).control(label.clone()).h(px(34.)).px(px(16.)).flex_none().justify_center().rounded_full().text_size(px(13.)).font_weight(FontWeight::MEDIUM).map(|d| if off { d.text_color(th.text_3) } else { d.text_color(red).cursor_pointer().hover(move |s| s.bg(red).text_color(white())) }).child(label)
+}
+/// Whether an answer from an agent's own menu says no. "Yes, and don't ask again" does not.
+pub fn refuses(label: &str) -> bool { let l = label.trim().to_lowercase(); let word = l.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’').next().unwrap_or(""); ["no", "deny", "reject", "decline", "refuse", "don't", "don’t", "disallow", "block", "abort", "exit"].contains(&word) }
 /// A button that shows a sign and is called something else.
 pub fn named(id: &'static str, name: impl Into<SharedString>, label: SharedString, main: bool, off: bool, cx: &App) -> Press {
     let th = t(cx);

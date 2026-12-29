@@ -178,8 +178,13 @@ impl Shell {
     fn chat_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let name = (self.mode == Mode::Terminal).then(|| self.store.read(cx).selected.clone());
         let body: AnyElement = match name { Some(n) => self.terminal(&n, cx).cached(side::full()).into_any_element(), None => self.chat.clone().cached(side::full()).into_any_element() };
+        let (terminal, ground) = (self.mode == Mode::Terminal, t(cx).surface);
         let drag = cx.listener(|s: &mut Self, e: &DragMoveEvent<web::StageGrip>, _, cx| { let (y, h) = (f32::from(e.event.position.y - e.bounds.origin.y), f32::from(e.bounds.size.height)); s.office.update(cx, |o, cx| o.resize(y, h, cx)); });
-        col().size_full().rounded(px(t(cx).shape.lg)).overflow_hidden().when(self.mode == Mode::Terminal, |d| d.bg(t(cx).term_bg)).on_drag_move(drag).child(self.office.clone()).child(self.head(window, cx)).child(motion::rise(div().flex_1().min_h_0().child(body), ("mode-in", self.visit), 8., 0, cx)).into_any_element()
+        col().size_full().rounded(px(t(cx).shape.lg)).overflow_hidden().when(terminal, |d| d.bg(t(cx).term_bg)).on_drag_move(drag).child(self.office.clone())
+            // The words of the chat go on under the header and fade away there. A terminal keeps all its lines, so it begins below it.
+            .child(div().relative().flex_1().min_h_0().child(div().size_full().when(terminal, |d| d.pt(px(bars::HEAD))).child(motion::rise(div().size_full().child(body), ("mode-in", self.visit), 8., 0, cx)))
+                .when(!terminal, |d| d.child(div().absolute().top_0().left_0().right_0().h(px(bars::HEAD + 36.)).rounded_t(px(t(cx).shape.lg)).bg(linear_gradient(180., linear_color_stop(ground, 0.36), linear_color_stop(ground.opacity(0.), 1.)))))
+                .child(div().absolute().top_0().left_0().right_0().child(self.head(window, cx)))).into_any_element()
     }
 }
 

@@ -2,7 +2,7 @@
 //! others. Every tool has its own place in the panel: one that runs stands there bright on its plate, one that does not is faded.
 //! Started, it also comes into the line; stopped, it leaves it. Nothing else changes its place, so nothing crosses anything.
 use super::{kit::*, overlay::{Ask, Confirm, Item}, servers::{Drag, Servers}, tools::{Held, ToolEvent, Tools}};
-use crate::{model::Store, motion::Soft as _, theme::t};
+use crate::{model::Store, motion::{self, Soft as _}, theme::t};
 use gpui_kit::{component::input::{Input, InputEvent, InputState}, prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc, time::Duration};
@@ -90,9 +90,10 @@ impl Shelf {
     fn face(&self, key: &str, cx: &App) -> Div {
         let th = t(cx); let lit = key.starts_with("s:") || { let t = self.tools.read(cx); t.known(&key[2..]).is_none_or(|x| !t.on(x) || t.lit(x)) };
         let on = key.strip_prefix("t:").is_some_and(|id| self.tools.read(cx).in_front(id));
-        row().h(px(CHIP)).pl(px(6.)).pr(px(12.)).gap(px(7.)).flex_none().rounded_full().border_1().border_color(if on { th.text_2 } else { th.line_strong }).text_size(px(12.5)).text_color(if on { th.text } else { th.text_2 }).whitespace_nowrap().soft(th.hover)
-            // Until its page answers, the icon breathes.
-            .child(div().flex_none().child(if lit { self.mark(key, 20., cx) } else { div().child(self.mark(key, 20., cx)).with_animation(SharedString::from(format!("wait-{key}")), Animation::new(Duration::from_millis(1300)).repeat(), |e, v| e.opacity(0.7 + 0.3 * (v * std::f32::consts::TAU).cos())).into_any_element() }).with_spring(SharedString::from(format!("lit-{key}")), SpringAnimation::new(SpringConfig::new(120., 22., 1.)).to(if lit { 1f32 } else { 0.6 }), |e, v| e.opacity(v.clamp(0., 1.)))).child(self.name(key, cx))
+        let runs = !lit && !cx.reduce_motion(); let line = if on { th.text_2 } else { th.line_strong };
+        row().h(px(CHIP)).pl(px(6.)).pr(px(12.)).gap(px(7.)).flex_none().rounded_full().border_1().border_color(if runs { transparent_black() } else { line }).text_size(px(12.5)).text_color(if on { th.text } else { th.text_2 }).whitespace_nowrap().soft(th.hover)
+            // Until its page answers, the icon is faded and a light runs round the frame. A frame of the chip itself would be drawn over the light, so then it lies under it.
+            .when(runs, |d| d.child(div().absolute().inset(px(-1.)).child(div().absolute().inset_0().rounded_full().border_1().border_color(line)).child(motion::orbit(SharedString::from(format!("wait-{key}")), CHIP / 2., th.text)))).child(div().flex_none().child(self.mark(key, 20., cx)).with_spring(SharedString::from(format!("lit-{key}")), SpringAnimation::new(SpringConfig::new(120., 22., 1.)).to(if lit { 1f32 } else { 0.6 }), |e, v| e.opacity(v.clamp(0., 1.)))).child(self.name(key, cx))
     }
     fn chip(&self, s: &Slot, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let key = s.key.clone(); let id = key[2..].to_string(); let name = self.name(&key, cx); let tool = key.starts_with("t:"); let off = if self.tools.read(cx).known(&id).is_some_and(|x| g(x, "command").is_empty()) { "Put away" } else { "Stop" };
@@ -107,11 +108,13 @@ impl Shelf {
                 l.push(Item::new(if key == "s" { "Unpin" } else if program { "Stop" } else { "Put away" }, move |_, w, cx| { let _ = me.update(cx, |s, cx| if key == "s" { s.pin(&id, cx) } else { s.turn_tool(&id, false, w, cx) }); }));
                 s.tools.update(cx, |_, cx| cx.emit(Ask::Menu(e.position, l)));
             }))
-            .when(tool, |d| { let bg = th.raised; d.child(div().absolute().right(px(3.)).top(px(3.)).size(px(22.)).rounded_full().bg(bg).opacity(0.).group_hover(group, |s| s.opacity(1.)).child(row().size_full().id(SharedString::from(format!("stop-{key}"))).control(format!("{off} {name}")).justify_center().rounded_full().soft(th.hover).child(icon("x", 12., th.text)).on_click(cx.listener(move |s, _, w, cx| { cx.stop_propagation(); s.turn_tool(&i3, false, w, cx); })))) })
+            // The cross sits on the frame, on its upper right corner. Half of it is outside the chip, so it also stays while the pointer is on itself.
+            .when(tool, |d| { let (bg, edge) = (th.raised, th.text_3); d.child(div().absolute().right(px(-4.5)).top(px(-4.5)).size(px(16.)).rounded_full().bg(bg).border_1().border_color(edge).opacity(0.).group_hover(group, |s| s.opacity(1.)).hover(|s| s.opacity(1.)).child(row().size_full().id(SharedString::from(format!("stop-{key}"))).control(format!("{off} {name}")).justify_center().rounded_full().soft(th.hover).child(icon("x", 10., th.text)).on_click(cx.listener(move |s, _, w, cx| { cx.stop_propagation(); s.turn_tool(&i3, false, w, cx); })))) })
             .when(!tool, |d| { let (from, to, sv) = (id.clone(), id.clone(), self.servers.clone()); d.on_drag(Drag(from, name.clone().into()), |d, _, _, cx| { let d = d.clone(); cx.new(|_| d) }).on_drag_move(move |e: &DragMoveEvent<Drag>, w, cx| if e.bounds.contains(&e.event.position) { let f = e.drag(cx).0.clone(); sv.update(cx, |s, cx| s.pass(&f, &to, w, cx)); }) });
         // First its place opens, then it comes down into it; leaving, it lifts out first and the place closes after it.
         let goes = || SpringAnimation::new(slow()).to(if s.leaving.is_some() { 0f32 } else { 1. }).from(if s.fresh { 0. } else { 1. }); let (a, b) = (SharedString::from(format!("slot-{key}")), SharedString::from(format!("lift-{key}")));
-        div().h(px(CHIP)).flex_none().overflow_x_hidden().with_spring(a, goes(), move |e, v| e.w(px((now + GAP) * part(v, 0., 0.6)))).map_element(move |e| e.child(div().flex().child(div().relative().flex_none().with_spring(b, goes(), |e, v| { let v = part(v, 0.4, 1.); e.top(px(-22. * (1. - v))).opacity(v) }).map_element(move |e| e.child(body))))).into_any_element()
+        // As high as the line: what is cut off at its sides is cut off above it too, and the cross stands a little over the chip.
+        div().h(px(FOOT)).pt(px((FOOT - CHIP) / 2.)).flex_none().overflow_x_hidden().with_spring(a, goes(), move |e, v| e.w(px((now + GAP) * part(v, 0., 0.6)))).map_element(move |e| e.child(div().flex().child(div().relative().flex_none().with_spring(b, goes(), |e, v| { let v = part(v, 0.4, 1.); e.top(px(-22. * (1. - v))).opacity(v) }).map_element(move |e| e.child(body))))).into_any_element()
     }
 
     /// A line of the panel at its place. When the list closes up, it glides there.
@@ -130,10 +133,11 @@ impl Shelf {
         }).collect(); (l.len(), l.len() as f32 * LINE, rows)
     }
     /// The place of a tool: faded while it is off; started, its plate comes up in full colour.
-    fn pit(&self, key: &str, on: bool, cx: &App) -> Div {
+    fn pit(&self, key: &str, on: bool, lit: bool, cx: &App) -> Div {
         let th = t(cx); let goes = || SpringAnimation::new(slow()).to(if on { 1f32 } else { 0. }); let face = || div().absolute().left_0().size(px(PIT)).flex().items_center().justify_center().child(self.mark(key, 30., cx)); let id = |s: &str| SharedString::from(format!("{s}-{key}"));
         div().relative().flex_none().size(px(PIT)).rounded(px(13.)).overflow_hidden().child(div().absolute().inset_0().rounded(px(13.)).border_1().border_color(th.line_strong)).child(face().top_0().opacity(0.35))
             .child(div().absolute().left_0().size(px(PIT)).rounded(px(13.)).bg(th.raised).child(face().top_0()).with_spring(id("drop"), goes(), |e, v| e.top(px((PIT + 2.) * (1. - part(v, 0.3, 1.))))))
+            .when(on && !lit && !cx.reduce_motion(), |d| d.child(motion::orbit(id("start"), 13., th.text)))
     }
     fn tool_list(&self, w: f32, q: &str, cx: &mut Context<Self>) -> (usize, f32, Vec<AnyElement>) {
         let th = t(cx); let tools = self.tools.clone(); let across = ((w / 104.) as usize).max(2); let wide = w / across as f32;
@@ -146,7 +150,7 @@ impl Shelf {
             let small = || div().absolute().inset_0().text_center().text_size(px(11.)).line_height(px(14.)); let state = if why.is_some() { Some(("Did not start", th.danger)) } else if on { Some((if *lit { "Running" } else { "Starting" }, th.text_3)) } else { Some((word, th.text_2)) };
             let words = div().relative().w_full().h(px(14.)).when_some(state, |d, (s, c)| d.child(small().text_color(c).group_hover(group.clone(), |s| s.opacity(0.)).child(tr(s)))).child(small().text_color(th.text_2).opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).child(tr(word)));
             let badge = div().absolute().right(px(-5.)).bottom(px(-4.)).size(px(20.)).rounded_full().bg(th.text).border_2().border_color(th.overlay).flex().items_center().justify_center().child(icon(sign, 9., th.bg)).opacity(0.).group_hover(group.clone(), |s| s.opacity(1.));
-            let el = col().w(px(wide - 4.)).h(px(TILE - 4.)).pt(px(8.)).px(px(4.)).items_center().rounded(px(14.)).soft(th.hover).child(div().relative().flex_none().child(self.pit(&key, on, cx)).child(badge))
+            let el = col().w(px(wide - 4.)).h(px(TILE - 4.)).pt(px(8.)).px(px(4.)).items_center().rounded(px(14.)).soft(th.hover).child(div().relative().flex_none().child(self.pit(&key, on, *lit, cx)).child(badge))
                 .child(div().mt(px(6.)).w_full().truncate().text_center().text_size(px(12.5)).line_height(px(17.)).text_color(if on { th.text } else { th.text_3 }).child(name.clone())).child(words)
                 .id(SharedString::from(format!("row-{key}"))).control(format!("{word} {name}")).group(group).cursor_pointer().drag_over::<Held>(move |s, _, _, _| s.border_1().border_color(line)).when_some(why, |d, f| d.tooltip(move |_, cx| super::picker::hint(f.clone(), cx)))
                 .on_drag(held, |d, _, _, cx| { let d = d.clone(); cx.new(|_| d) }).on_drop(cx.listener(move |s, h: &Held, _, cx| { cx.stop_propagation(); let b = b.clone(); s.tools.update(cx, |t, cx| t.dropped(&b, h, cx)); })).on_click(cx.listener(move |s, _, w, cx| s.turn_tool(&a, !on, w, cx)));
