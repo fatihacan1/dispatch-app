@@ -11,8 +11,8 @@ pub enum EnlistEvent { Close, Done, Providers }
 pub struct Enlist { store: Entity<Store>, choice: Option<Value>, picker: Entity<Picker>, filter: Entity<InputState>, name: Entity<InputState>, identity: Entity<TextareaState>, task: Entity<TextareaState>, health: HashMap<String, Option<Value>>, tools: Vec<String>, approve: bool, apps: Apps, picked: Vec<String>, accounts: Vec<Value>, account: Option<(String, String)>, more: bool, busy: bool, scroll: ScrollHandle, _subs: Vec<Subscription> }
 impl EventEmitter<EnlistEvent> for Enlist {}
 pub const TOOLS: [(&str, &str, &str); 7] = [
-    ("bellyflop", "Bellyflop", "Opens apps, clicks, types and reads windows"), ("rustxng", "RustXNG", "Web search and page reading"), ("ddgs", "DDGS", "Images, videos and news"), ("comfyui", "ComfyUI", "Images, video, audio, music and 3D"),
-    ("voicestudio", "VoiceStudio", "Clone voices, generate speech, transcribe audio"), ("blender", "Blender", "Cleans, textures and exports 3D models"), ("unreal", "Unreal Engine", "Blueprints, actors, levels, C++ and tests"),
+    ("bellyflop", "Bellyflop", "Uses Windows apps for you"), ("rustxng", "RustXNG", "Web search and page reading"), ("ddgs", "DDGS", "Images, videos and news"), ("comfyui", "ComfyUI", "Images, video, audio, music and 3D"),
+    ("voicestudio", "VoiceStudio", "Voices, speech, transcripts"), ("blender", "Blender", "Cleans and exports 3D models"), ("unreal", "Unreal Engine", "Blueprints, levels and C++"),
 ];
 const HINT: &str = "Who is this agent? e.g. A careful reviewer who reads diffs for bugs, security holes and missing tests, and reports findings ranked by severity.";
 const REPORT: &str = "Report back with dispatch send when you finish.";

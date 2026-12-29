@@ -32,10 +32,14 @@ pub struct Confirm { pub title: String, pub text: String, pub button: &'static s
 pub enum Ask { Menu(Point<Pixels>, Vec<Item>), Drop(Bounds<Pixels>, Vec<Item>), Confirm(Confirm), Go(&'static str), Project(String), Moved(String) }
 
 /// A drop-down field. Its list opens right under it, as wide as the field.
-pub fn select<T: EventEmitter<Ask>>(id: impl Into<ElementId>, label: impl Into<SharedString>, now: String, options: Vec<(String, String)>, width: Option<f32>, put: impl Fn(&mut T, String, &mut Window, &mut Context<T>) + 'static, cx: &mut Context<T>) -> AnyElement {
+pub fn select<T: EventEmitter<Ask>>(id: impl Into<ElementId>, label: impl Into<SharedString>, now: String, options: Vec<(String, String)>, width: Option<f32>, put: impl Fn(&mut T, String, &mut Window, &mut Context<T>) + 'static, cx: &mut Context<T>) -> AnyElement { choose(false, id, label, now, options, width, put, cx) }
+/// The same without a ground of its own, for the end of a line that already says what it is.
+pub fn value<T: EventEmitter<Ask>>(id: impl Into<ElementId>, label: impl Into<SharedString>, now: String, options: Vec<(String, String)>, width: Option<f32>, put: impl Fn(&mut T, String, &mut Window, &mut Context<T>) + 'static, cx: &mut Context<T>) -> AnyElement { choose(true, id, label, now, options, width, put, cx) }
+#[allow(clippy::too_many_arguments)]
+fn choose<T: EventEmitter<Ask>>(bare: bool, id: impl Into<ElementId>, label: impl Into<SharedString>, now: String, options: Vec<(String, String)>, width: Option<f32>, put: impl Fn(&mut T, String, &mut Window, &mut Context<T>) + 'static, cx: &mut Context<T>) -> AnyElement {
     let th = t(cx); let name = options.iter().find(|o| o.0 == now).map(|o| o.1.clone()).unwrap_or_else(|| now.clone()); let me = cx.entity().downgrade(); let put = Rc::new(put); let id: ElementId = id.into(); let key: SharedString = format!("{}-{id}", cx.entity_id()).into(); let key2 = key.clone();
-    row().relative().id(id).control(label).map(|d| match width { Some(w) => d.w(px(w)).flex_none(), None => d.w_full() }).h(px(34.)).px(px(12.)).gap(px(8.)).rounded(px(12.)).bg(well_bg(cx)).cursor_pointer().soft(th.hover).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
-        .child(place(key2)).child(div().flex_1().min_w_0().truncate().child(tr(name))).child(icon("chevron-down", 12., th.text_3))
+    row().relative().id(id).control(label).map(|d| match width { Some(w) => d.w(px(w)).flex_none(), None if bare => d.max_w_full(), None => d.w_full() }).h(px(if bare { 30. } else { 34. })).px(px(if bare { 10. } else { 12. })).gap(px(8.)).rounded(px(12.)).when(!bare, |d| d.bg(well_bg(cx))).cursor_pointer().soft(th.hover).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
+        .child(place(key2)).child(div().map(|d| if bare && width.is_none() { d } else { d.flex_1() }).min_w_0().truncate().child(tr(name))).child(icon("chevron-down", 12., th.text_3))
         .on_click(cx.listener(move |_, _, _, cx| {
             let items = options.iter().map(|(v, n)| { let (me, put, v2) = (me.clone(), put.clone(), v.clone()); Item::new(n.clone(), move |_, w, cx| { let _ = me.update(cx, |s, cx| put(s, v2.clone(), w, cx)); }).on(*v == now) }).collect();
             cx.emit(Ask::Drop(placed(&key), items));
