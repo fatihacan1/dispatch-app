@@ -197,7 +197,7 @@ enum Lazy { Value(Value), Api(String, Value) }
 
 /// In the place of a tool's id: a file is played. No tool has such an id.
 const OUTPUT: &str = "output:";
-pub struct Mobile { me: Weak<Mobile>, dir: PathBuf, file: PathBuf, st: Mutex<MSt>, supa: Mutex<Option<Arc<Supa>>>, call: Box<Call>, listeners: Mutex<Vec<Arc<dyn Fn(Value) + Send + Sync>>>, pub push: Push, pushed: Mutex<HashMap<String, Vec<String>>>, lines: Arc<super::tool_line::Lines>,
+pub struct Mobile { me: Weak<Mobile>, dir: PathBuf, file: PathBuf, st: Mutex<MSt>, supa: Mutex<Option<Arc<Supa>>>, call: Box<Call>, listeners: Mutex<Vec<Arc<dyn Fn(Value) + Send + Sync>>>, left: Mutex<Vec<Arc<dyn Fn(String) + Send + Sync>>>, pub push: Push, pushed: Mutex<HashMap<String, Vec<String>>>, lines: Arc<super::tool_line::Lines>,
     /// What a phone did a moment ago. One that heard no answer asks the same again, and two touches come right after each other: done once, it counts once.
     answers: Mutex<HashMap<String, i64>>, fresh: Mutex<HashMap<String, i64>>, trusted: Mutex<HashMap<String, (i64, Vec<String>)>> }
 /// What a waiting agent asks, as a heading and a line below it.
@@ -229,12 +229,23 @@ fn phone_answer(q: &Value, word: &str, picked: &Value) -> Result<Value> {
 impl Mobile {
     pub fn new(dir: &Path, call: Box<Call>) -> Arc<Self> {
         let file = dir.join("mobile.json"); let config = js::read_json(&file).filter(Value::is_object).unwrap_or_else(|| json!({}));
-        Arc::new_cyclic(|me| Self { me: me.clone(), dir: dir.into(), file, st: Mutex::new(MSt { config, state: "off".into(), ..Default::default() }), supa: Mutex::new(None), call, listeners: Default::default(), push: Push::new(dir), pushed: Default::default(), lines: Default::default(), answers: Default::default(), fresh: Default::default(), trusted: Default::default() })
+        Arc::new_cyclic(|me| Self { me: me.clone(), dir: dir.into(), file, st: Mutex::new(MSt { config, state: "off".into(), ..Default::default() }), supa: Mutex::new(None), call, listeners: Default::default(), left: Default::default(), push: Push::new(dir), pushed: Default::default(), lines: Default::default(), answers: Default::default(), fresh: Default::default(), trusted: Default::default() })
+    }
+    /// Told with the name of a phone that signed out by itself.
+    pub fn on_left(&self, f: impl Fn(String) + Send + Sync + 'static) { self.left.lock().unwrap().push(Arc::new(f)); }
+    /// The phone said goodbye: it goes from the list here as if it was removed here. Not on the line's own thread, which has to send the answer.
+    fn goodbye(&self, id: &str) {
+        let name = { let mut st = self.st.lock().unwrap(); let Some(d) = st.config["devices"].as_object_mut().and_then(|o| o.shift_remove(id)) else { return }; if js::truthy(&d["name"]) { short(&s(&d["name"]), 60) } else { "Phone".into() } };
+        let (me, id) = (self.me.clone(), id.to_string());
+        std::thread::spawn(move || { let Some(m) = me.upgrade() else { return }; m.revoke(&id); for f in m.left.lock().unwrap().clone() { f(name.clone()); } });
     }
     pub fn on_status(&self, f: impl Fn(Value) + Send + Sync + 'static) { self.listeners.lock().unwrap().push(Arc::new(f)); }
     fn save(&self) { let c = self.st.lock().unwrap().config.clone(); let _ = std::fs::create_dir_all(&self.dir); let _ = std::fs::write(&self.file, serde_json::to_string_pretty(&c).unwrap_or_default()); }
     fn set_state(&self, state: Option<&str>, error: Option<&str>) { { let mut st = self.st.lock().unwrap(); if let Some(x) = state { st.state = x.into(); } if let Some(e) = error { st.error = e.into(); } } let v = self.status(); for f in self.listeners.lock().unwrap().clone() { f(v.clone()); } }
+    /// The driver of the interface plays a phone line from a file.
+    #[cfg(feature = "ui-driver")] fn acted() -> Option<Value> { std::env::var_os("DISPATCH_NATIVE_PHONE").and_then(|f| js::read_json(Path::new(&f))) }
     pub fn status(&self) -> Value {
+        #[cfg(feature = "ui-driver")] if let Some(v) = Self::acted() { return v }
         let st = self.st.lock().unwrap(); let c = &st.config;
         json!({ "state": st.state, "error": st.error, "url": s(&c["url"]), "configured": js::truthy(&c["url"]) && js::truthy(&c["key"]), "schemaOk": st.schema_ok, "machineId": s(&c["machineId"]),
             "devices": c["devices"].as_object().into_iter().flatten().map(|(id, d)| json!({ "id": id, "name": if js::truthy(&d["name"]) { s(&d["name"]) } else { "Phone".into() }, "pairedAt": s(&d["pairedAt"]), "online": st.chans.get(id).is_some_and(|c| c.joined) })).collect::<Vec<_>>(),
@@ -370,6 +381,7 @@ impl Mobile {
         { let now = js::now(); let mut st = self.st.lock().unwrap(); let Some(c) = st.chans.get_mut(id) else { return }; c.seen.retain(|_, at| now - *at <= 11 * 60_000); if c.seen.contains_key(mid) { return } c.seen.insert(mid.into(), now); }
         let reply = match self.api(ch, &msg["args"], id) { Ok(v) => json!({ "t": "res", "id": mid, "ok": true, "data": v }), Err(e) => json!({ "t": "res", "id": mid, "ok": false, "err": e.to_string() }) };
         if let Err(e) = self.send_to(id, &reply) { eprintln!("mobile reply failed {e}"); }
+        if ch == "phone:leave" { self.goodbye(id); }
     }
     fn live(&self, id: &str) -> bool { self.st.lock().unwrap().chans.get(id).is_some_and(|c| c.joined && js::now() - c.last_seen < 45_000) }
     /// An event for every paired phone. Bursts of the same event collapse into one, sent with the latest data.
@@ -423,6 +435,7 @@ impl Mobile {
         }
     }
     pub fn pair(&self) -> Result<Value> {
+        #[cfg(feature = "ui-driver")] if Self::acted().is_some() { let me = self.me.clone(); std::thread::spawn(move || for _ in 0..200 { std::thread::sleep(Duration::from_millis(100)); if let Some(m) = me.upgrade() { m.set_state(None, None); } }); return Ok(self.status()) }
         if self.st.lock().unwrap().state != "online" { bail!("Connect to Supabase first") }
         self.end_pairing(); let sp = self.supa().ok_or_else(|| anyhow!("Connect to Supabase first"))?;
         let code = wire::b64u(&wire::rand_bytes::<18>()); let key = wire::rand_bytes::<32>(); let expires_at = js::iso(js::now() + PAIR_TTL.as_millis() as i64);
@@ -569,6 +582,8 @@ impl Mobile {
         if !PROTOCOL["channels"].as_object().is_some_and(|o| o.contains_key(ch)) { bail!("Not available on this desktop: {ch}") }
         let a = |i: usize| arg(args, i); let call = |c: &str, x: Value| (self.call)(c, x);
         Ok(match ch {
+            // What follows the answer is in on_frame.
+            "phone:leave" => json!({ "ok": true }),
             "tabs:list" => self.tabs()?,
             "tabs:switch" => { let id = self.tab_id(&a(0)).ok_or_else(|| anyhow!("Project is not open"))?; call("tabs:activate", json!([id]))?; self.tabs()? }
             "tabs:open" => { call("tabs:open", json!([s(&a(0))]))?; self.tabs()? }
@@ -827,7 +842,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 13); assert_eq!(PROTOCOL["channels"]["accounts:signOut"]["since"], 13); assert_eq!(PROTOCOL["channels"]["chat:older"]["since"], 12); assert_eq!(PROTOCOL["channels"]["outputs:about"]["since"], 11); assert_eq!(PROTOCOL["channels"]["changes:diff"]["since"], 10); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 14); assert_eq!(PROTOCOL["channels"]["phone:leave"]["since"], 14); assert_eq!(PROTOCOL["channels"]["accounts:signOut"]["since"], 13); assert_eq!(PROTOCOL["channels"]["chat:older"]["since"], 12); assert_eq!(PROTOCOL["channels"]["outputs:about"]["since"], 11); assert_eq!(PROTOCOL["channels"]["changes:diff"]["since"], 10); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]
@@ -1019,6 +1034,15 @@ fn a_phone_signs_out_the_account_it_names() {
         "accounts:signOut" => { o.lock().unwrap().push(s(&a[1])); true.into() } _ => json!({}) }) });
     let go = |id: &str| m.api("accounts:signOut", &json!(["claude", id]), "phone"); assert!(go("nobody").is_err()); assert!(go("acc-2").is_err()); assert_eq!(times(&log, "accounts:signOut"), 0);
     for _ in 0..3 { let l = go("acc-1").unwrap(); assert_eq!((&l[0]["signedIn"], &l[1]["signedIn"]), (&json!(true), &json!(false))); assert_eq!(l[1]["canSignOut"], false); assert!(!l.to_string().contains("secret")); } assert_eq!(times(&log, "accounts:signOut"), 1); assert_eq!(*out.lock().unwrap(), ["acc-1"]);
+}
+#[test]
+fn a_phone_that_signs_out_goes_from_the_list() {
+    let dir = std::env::temp_dir().join(format!("dispatch-leave-{}", js::hex(6))); let m = Mobile::new(&dir, Box::new(|_, _| Ok(Value::Null))); let left = Arc::new(Mutex::new(Vec::<String>::new())); let l = left.clone(); m.on_left(move |n| l.lock().unwrap().push(n));
+    let key = vec![7u8; 32]; { let mut st = m.st.lock().unwrap(); st.config = json!({ "devices": { "a": { "key": "k", "name": "Old phone" }, "b": { "key": "k", "name": "Tablet" } } }); st.chans.insert("a".into(), Chan { decoder: wire::Decoder::new(&key, "dispatch:a"), key: key.clone(), topic: "dispatch:a".into(), seen: HashMap::new(), joined: true, last_seen: 0, asked: String::new(), again: false }); }
+    let say = |ch: &str| for p in wire::encode(&key, "dispatch:a", &json!({ "t": "req", "id": js::uuid(), "ch": ch, "args": [] })).unwrap() { m.on_frame("a", &p); };
+    say("phone:leave"); say("phone:leave"); let until = Instant::now(); while left.lock().unwrap().is_empty() && until.elapsed() < Duration::from_secs(5) { std::thread::sleep(Duration::from_millis(10)); }
+    assert_eq!(*left.lock().unwrap(), ["Old phone"]); let d = m.status()["devices"].clone(); assert_eq!((d.as_array().unwrap().len(), &d[0]["name"]), (1, &json!("Tablet"))); assert!(m.st.lock().unwrap().chans.is_empty()); assert!(js::read_json(&dir.join("mobile.json")).unwrap()["devices"]["a"].is_null());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 #[test]
 fn a_phone_waits_until_the_computer_allows_it() {

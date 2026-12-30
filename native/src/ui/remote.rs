@@ -9,23 +9,63 @@ fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 /// Working on another computer right now, or trying to.
 pub fn away(v: &Value) -> bool { matches!(v["state"].as_str(), Some("connecting" | "connected" | "lost" | "failed")) }
 
-pub struct Remote { store: Entity<Store>, status: Value, phone: Value, link: Entity<InputState>, url: Entity<InputState>, key: Entity<InputState>, busy: bool, error: [String; 2], copied: &'static str, shown: bool }
+pub struct Remote { store: Entity<Store>, status: Value, phone: Value, link: Entity<InputState>, url: Entity<InputState>, key: Entity<InputState>, busy: bool, error: [String; 2], copied: &'static str, shown: bool,
+    /// The window that pairs a phone: open, the phone that was asked about, and the phone that got in.
+    pairing: bool, asked: String, paired: Option<String> }
 impl EventEmitter<Ask> for Remote {}
 impl Remote {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut f = |p: &'static str, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).placeholder(p)); let (link, url, key) = (f("dispatch://…", cx), f("https://abcd.supabase.co", cx), f("anon or publishable key", cx));
         for i in [&link, &url, &key] { cx.observe(i, |_, _, cx| cx.notify()).detach(); } cx.subscribe_in(&link, window, |s: &mut Self, _, e: &InputEvent, w, cx| if matches!(e, InputEvent::PressEnter { .. }) { s.join(w, cx); }).detach();
-        cx.subscribe(&store, |s: &mut Self, _, e: &Feed, cx| if let Feed::Note(c, v) = e && c == "mobile:status" { s.phone = v.clone(); cx.notify(); }).detach();
+        cx.subscribe(&store, |s: &mut Self, _, e: &Feed, cx| if let Feed::Note(c, v) = e && c == "mobile:status" { s.heard(v.clone()); cx.notify(); }).detach();
         // How many computers are connected changes by itself: looked up while the page is open.
         cx.spawn_in(window, async move |this, cx| loop { cx.background_executor().timer(Duration::from_secs(4)).await; if this.update_in(cx, |s, w, cx| if s.shown { s.look(w, cx); }).is_err() { break } }).detach();
-        Self { store, status: Value::Null, phone: Value::Null, link, url, key, busy: false, error: Default::default(), copied: "", shown: false }
+        Self { store, status: Value::Null, phone: Value::Null, link, url, key, busy: false, error: Default::default(), copied: "", shown: false, pairing: false, asked: String::new(), paired: None }
     }
-    pub fn show(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) { if on && !self.shown { self.look(window, cx); ask(&self.store, "mobile:status", json!([]), window, cx, |s, r, _, _| if let Ok(v) = r { s.phone = v; }); } self.shown = on; }
+    pub fn show(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) { if on && !self.shown { self.look(window, cx); ask(&self.store, "mobile:status", json!([]), window, cx, |s, r, _, _| if let Ok(v) = r { s.heard(v); }); } self.shown = on; }
     fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) { ask(&self.store, "remote:status", json!([]), window, cx, |s, r, _, _| if let Ok(v) = r { s.status = v; }); }
     /// Part 0 is Other computers, part 1 is Mobile: each answers with its new state.
     fn run(&mut self, part: usize, channel: &'static str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
         self.busy = true; self.error[part].clear(); cx.notify();
-        ask(&self.store, channel, args, window, cx, move |s, r, w, cx| { s.busy = false; match r { Ok(v) if part == 1 => s.phone = v, Ok(_) => { if channel == "remote:join" { s.link.update(cx, |i, cx| i.set_value("", w, cx)); } s.look(w, cx); } Err(e) => s.error[part] = e.to_string() } });
+        ask(&self.store, channel, args, window, cx, move |s, r, w, cx| { s.busy = false; match r { Ok(v) if part == 1 => { s.heard(v); if channel == "mobile:pair" { s.pairing = true; } }, Ok(_) => { if channel == "remote:join" { s.link.update(cx, |i, cx| i.set_value("", w, cx)); } s.look(w, cx); } Err(e) => s.error[part] = e.to_string() } });
+    }
+    /// The state of the phone line. A phone that asks opens the window on whatever page this is; one that got in is said there.
+    fn heard(&mut self, v: Value) {
+        let p = &v["pairing"]; let dev = g(p, "device");
+        if p["phone"].is_string() { if self.asked != dev { self.asked = dev; self.pairing = true; self.paired = None; } }
+        else if !self.asked.is_empty() { let was = std::mem::take(&mut self.asked); let name = v["devices"].as_array().into_iter().flatten().find(|d| d["id"] == json!(was)).map(|d| g(d, "name")); if name.is_none() { self.pairing = false; } self.paired = name.filter(|_| self.pairing); }
+        else if p.is_null() && self.paired.is_none() { self.pairing = false; }
+        self.phone = v;
+    }
+    pub fn window_open(&self) -> bool { self.pairing }
+    /// A click beside it: an open code ends, a phone that asks goes on waiting in Settings.
+    fn shut(&mut self, window: &mut Window, cx: &mut Context<Self>) { let code = self.paired.is_none() && self.asked.is_empty() && !self.phone["pairing"].is_null(); self.pairing = false; self.paired = None; if code { self.run(1, "mobile:cancel-pair", json!([]), window, cx); } cx.notify(); }
+    /// Pairing, from the code to the phone that is in: paper beside the print of two halves that fit, so it stands out from the dark app.
+    pub fn pair_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.pairing { return None }
+        let th = t(cx); let (ink, paper) = (th.card_ink, th.card_front); let size = window.viewport_size(); let wide = size.width > px(800.); let busy = self.busy;
+        let phone = self.phone["pairing"]["phone"].as_str().map(String::from); let dev = self.phone["pairing"]["device"].clone(); let tr_on = crate::lang::turkish();
+        let press = |id: &'static str, label: &'static str, fill: Option<Hsla>, fg: Hsla| row().id(id).control(tr(label)).h(px(42.)).px(px(22.)).flex_none().justify_center().rounded_full().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).map(|d| match fill { Some(f) => d.bg(f), None => d.border_1().border_color(ink.opacity(0.25)) }).cursor_pointer().when(busy, |d| d.opacity(0.5)).hover(|s| s.opacity(0.82)).child(tr(label));
+        let say = |x: SharedString| div().text_size(px(14.)).line_height(relative(1.5)).text_color(ink.opacity(0.72)).child(x);
+        let (step, title, body, acts) = if let Some(n) = self.paired.clone() {
+            (2usize, if tr_on { format!("{n} bağlandı") } else { format!("{n} is connected") }, col().child(say(tr("It reaches this computer from anywhere now. When it signs out you are told here."))),
+                row().child(press("pw-done", "Done", Some(ink), paper).on_click(cx.listener(|s, _, w, cx| s.shut(w, cx)))))
+        } else if let Some(n) = phone {
+            let (yes, no) = (dev.clone(), dev);
+            (1, if tr_on { format!("{n} bağlanmak istiyor") } else { format!("{n} wants to connect") }, col().child(say(tr("Allow it only if it is yours: it can run commands on this computer."))),
+                row().gap(px(10.)).child(press("pw-allow", "Allow", Some(ink), paper).when(!busy, |d| d.on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([yes, true]), w, cx))))).child(press("pw-deny", "Don't allow", None, hsla(0.01, 0.7, 0.38, 1.)).when(!busy, |d| d.on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([no, false]), w, cx))))))
+        } else {
+            let qr = super::extensions::picture(self.phone["pairing"]["qr"].as_str().unwrap_or(""));
+            (0, tr("Pair a phone").to_string(), col().gap(px(18.)).child(say(tr("Open Dispatch on your phone, or its camera, and hold it to the code."))).child(div().size(px(236.)).flex_none().p(px(12.)).rounded(px(18.)).bg(white()).children(qr.map(|q| crate::pic::img(q).size(px(212.))))),
+                row().gap(px(14.)).child(press("pw-stop", "Cancel", None, ink).on_click(cx.listener(|s, _, w, cx| s.shut(w, cx)))).child(div().text_size(px(12.5)).text_color(ink.opacity(0.6)).child(tr("Works once, for 10 minutes"))))
+        };
+        let words = motion::rise(col().gap(px(14.)).child(display(title, 38., cx).w_full()).child(body), ("pair-step", step), 12., 60, cx);
+        let form = col().flex_1().min_w_0().h_full().p(px(36.)).justify_between().gap(px(20.)).text_color(ink).child(words)
+            .child(col().gap(px(10.)).when(!self.error[1].is_empty(), |d| d.child(div().text_size(px(12.5)).text_color(hsla(0.01, 0.7, 0.38, 1.)).child(self.error[1].clone()))).child(acts));
+        let card = div().flex().w(px(if wide { 760. } else { 430. })).h(px(520.)).max_h(size.height - px(32.)).rounded(px(26.)).bg(paper).shadow_lg().overflow_hidden().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(wide, |d| d.child(div().relative().w(px(340.)).h_full().flex_none().child(crate::pic::img("scene-pair.jpg").absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_l(px(26.))))).child(form);
+        let (a, b) = (cx.listener(|s: &mut Self, _: &MouseDownEvent, w, cx| s.shut(w, cx)), cx.listener(|s: &mut Self, e: &KeyDownEvent, w, cx| if e.keystroke.key == "escape" { s.shut(w, cx); cx.stop_propagation(); }));
+        Some(deferred(anchored().position(point(px(0.), px(0.))).child(div().id("pair-window").w(size.width).h(size.height).occlude().bg(black().opacity(0.7)).flex().items_center().justify_center().on_mouse_down(MouseButton::Left, a).on_key_down(b).child(motion::rise(card, "pair-window-in", 16., 0, cx)))).with_priority(4).into_any_element())
     }
     fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) { let l = self.link.read(cx).value().trim().to_string(); if !l.is_empty() && !self.busy { self.run(0, "remote:join", json!([l]), window, cx); } }
     fn copy(&mut self, what: &'static str, text: String, cx: &mut Context<Self>) { cx.write_to_clipboard(ClipboardItem::new_string(text)); self.copied = what; cx.notify(); cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_millis(1500)).await; let _ = this.update(cx, |s, cx| { s.copied = ""; cx.notify(); }); }).detach(); }
@@ -86,9 +126,8 @@ impl Remote {
                         .child(self.press("mb-allow", "Allow", true, busy, cx).on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([yes, true]), w, cx)))).into_any_element();
                     rows.push(self.line(phone.to_string(), say("This phone wants to connect. Allow it only if it is yours: it can run commands on this computer.".into()), acts, cx));
                 } else {
-                let pairing = !st["pairing"].is_null(); let qr = super::extensions::picture(st["pairing"]["qr"].as_str().unwrap_or(""));
-                let note = col().items_start().gap(px(12.)).child(if pairing { "Scan this with Dispatch Mobile (or the iPhone camera). The code works once and expires in 10 minutes." } else { "Shows a QR code for Dispatch Mobile. Each phone gets its own key and can be removed on its own." }).when_some(qr, |d, q| d.child(motion::rise(div().p(px(6.)).rounded(px(8.)).bg(white()).child(crate::pic::img(q).size(px(200.))), "mb-qr", 10., 0, cx))).into_any_element();
-                let b = if pairing { button("mb-stop", "Cancel", false, busy, cx).on_click(cx.listener(|s, _, w, cx| s.run(1, "mobile:cancel-pair", json!([]), w, cx))) } else { self.press("mb-pair", "Pair a phone", true, busy, cx).on_click(cx.listener(|s, _, w, cx| s.run(1, "mobile:pair", json!([]), w, cx))) };
+                let note = say("Shows a QR code for Dispatch Mobile. Each phone gets its own key and can be removed on its own.".into());
+                let b = self.press("mb-pair", "Pair a phone", true, busy, cx).on_click(cx.listener(|s, _, w, cx| { s.paired = None; s.run(1, "mobile:pair", json!([]), w, cx) }));
                 rows.push(self.line("Pair a phone", note, b.into_any_element(), cx));
                 }
                 for (i, d) in st["devices"].as_array().into_iter().flatten().enumerate() {

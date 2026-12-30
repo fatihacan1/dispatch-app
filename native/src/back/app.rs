@@ -134,7 +134,7 @@ impl App {
             App { me: me.clone(), st: Mutex::new(St { seen: (false, true, false), ..Default::default() }), emit, opts, bin_dir, telegram, tools, bellyflop: bf, live, whisper: Arc::new(Whisper::new(Duration::from_secs(600))), updater, guests: Default::default(), remote, away, mobile, front: Default::default(), asked: Default::default(), keys: Default::default(), notes: Default::default() }
         });
         let a = app.clone(); app.telegram.on_change(move |s| { a.broadcast("telegram", s); for t in a.tabs() { t.handle.post(|e| e.on_telegram_change()); } });
-        let a = app.clone(); let asked = Mutex::new(String::new()); app.mobile.on_status(move |v| { a.phone_note(&v, &asked); a.broadcast("mobile:status", v); });
+        let a = app.clone(); app.mobile.on_left(move |name| a.phone_left(&name)); let a = app.clone(); let asked = Mutex::new(String::new()); app.mobile.on_status(move |v| { a.phone_note(&v, &asked); a.broadcast("mobile:status", v); });
         let a = app.clone(); app.bellyflop.on_failure(move |text| a.broadcast("bellyflop:failed", json!(text)));
         app.begin(); app
     }
@@ -366,6 +366,11 @@ impl App {
         let (focus, active) = { let st = self.st.lock().unwrap(); (st.seen.0, st.active) }; if focus { return }
         let note = js::uuid(); if let Some(id) = active { self.notes.lock().unwrap().push((note.clone(), id)); }
         let tr = crate::lang::turkish(); self.tell_desk("note", json!({ "id": note, "title": if tr { "Bir telefon bağlanmak istiyor" } else { "A phone wants to connect" }, "body": s(&p["phone"]) }));
+    }
+    /// A phone signed out of this computer: said also while the window is in front, for the list it left is in Settings.
+    fn phone_left(&self, name: &str) {
+        let note = js::uuid(); if let Some(id) = self.st.lock().unwrap().active { self.notes.lock().unwrap().push((note.clone(), id)); }
+        let tr = crate::lang::turkish(); self.tell_desk("note", json!({ "id": note, "title": if tr { format!("{name} çıkış yaptı") } else { format!("{name} signed out") }, "body": if tr { "Artık bu bilgisayara ulaşamaz." } else { "It can no longer reach this computer." } }));
     }
     /// macOS can take the right to a folder away while Dispatch runs; then every agent there fails with "Operation not permitted". Looked at
     /// once a minute, on a thread of its own, and said once each time it happens.
