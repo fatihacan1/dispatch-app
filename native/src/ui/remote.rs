@@ -40,32 +40,34 @@ impl Remote {
     pub fn window_open(&self) -> bool { self.pairing }
     /// A click beside it: an open code ends, a phone that asks goes on waiting in Settings.
     fn shut(&mut self, window: &mut Window, cx: &mut Context<Self>) { let code = self.paired.is_none() && self.asked.is_empty() && !self.phone["pairing"].is_null(); self.pairing = false; self.paired = None; if code { self.run(1, "mobile:cancel-pair", json!([]), window, cx); } cx.notify(); }
-    /// Pairing, from the code to the phone that is in: paper beside the print of two halves that fit, so it stands out from the dark app.
+    /// Pairing, from the code to the phone that is in. Each step has its own print and its own paper, and is as large as what it says.
     pub fn pair_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.pairing { return None }
-        let th = t(cx); let (ink, paper) = (th.card_ink, th.card_front); let size = window.viewport_size(); let wide = size.width > px(800.); let busy = self.busy;
-        let phone = self.phone["pairing"]["phone"].as_str().map(String::from); let dev = self.phone["pairing"]["device"].clone(); let tr_on = crate::lang::turkish();
-        let press = |id: &'static str, label: &'static str, fill: Option<Hsla>, fg: Hsla| row().id(id).control(tr(label)).h(px(42.)).px(px(22.)).flex_none().justify_center().rounded_full().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).map(|d| match fill { Some(f) => d.bg(f), None => d.border_1().border_color(ink.opacity(0.25)) }).cursor_pointer().when(busy, |d| d.opacity(0.5)).hover(|s| s.opacity(0.82)).child(tr(label));
-        let say = |x: SharedString| div().text_size(px(14.)).line_height(relative(1.5)).text_color(ink.opacity(0.72)).child(x);
-        let (step, title, body, acts) = if let Some(n) = self.paired.clone() {
-            (2usize, if tr_on { format!("{n} bağlandı") } else { format!("{n} is connected") }, col().child(say(tr("It reaches this computer from anywhere now. When it signs out you are told here."))),
-                row().child(press("pw-done", "Done", Some(ink), paper).on_click(cx.listener(|s, _, w, cx| s.shut(w, cx)))))
-        } else if let Some(n) = phone {
-            let (yes, no) = (dev.clone(), dev);
-            (1, if tr_on { format!("{n} bağlanmak istiyor") } else { format!("{n} wants to connect") }, col().child(say(tr("Allow it only if it is yours: it can run commands on this computer."))),
-                row().gap(px(10.)).child(press("pw-allow", "Allow", Some(ink), paper).when(!busy, |d| d.on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([yes, true]), w, cx))))).child(press("pw-deny", "Don't allow", None, hsla(0.01, 0.7, 0.38, 1.)).when(!busy, |d| d.on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([no, false]), w, cx))))))
+        let th = t(cx); let ink = th.card_ink; let red = hsla(0.01, 0.75, 0.33, 1.); let size = window.viewport_size(); let busy = self.busy; let turkish = crate::lang::turkish();
+        let phone = self.phone["pairing"]["phone"].as_str().map(String::from); let dev = self.phone["pairing"]["device"].clone();
+        let press = |id: &'static str, label: &'static str, main: bool, fg: Hsla| row().id(id).control(tr(label)).h(px(44.)).px(px(24.)).justify_center().rounded_full().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).map(|d| if main { d.bg(ink) } else { d.border_1().border_color(ink.opacity(0.35)) }).cursor_pointer().when(busy, |d| d.opacity(0.5)).hover(|s| s.opacity(0.82)).child(tr(label));
+        let say = |x: SharedString| div().text_size(px(14.5)).line_height(relative(1.5)).text_color(ink.opacity(0.78)).child(x);
+        let wrong = (!self.error[1].is_empty()).then(|| div().text_size(px(12.5)).text_color(red).child(self.error[1].clone()));
+        let asks = phone.is_some(); let done = self.paired.is_some(); let step = if done { 2usize } else { asks as usize };
+        let card = if step == 0 {
+            // The code lies beside the print, in the middle of its paper.
+            let wide = size.width > px(780.); let paper = th.card_front; let qr = super::extensions::picture(self.phone["pairing"]["qr"].as_str().unwrap_or(""));
+            let form = col().flex_1().min_w_0().p(px(32.)).gap(px(20.)).child(col().gap(px(8.)).child(display("Pair a phone", 38., cx)).child(say(tr("Open Dispatch on your phone, or its camera, and hold it to the code."))))
+                .child(div().size(px(264.)).flex_none().p(px(14.)).rounded(px(20.)).bg(white()).children(qr.map(|q| crate::pic::img(q).size(px(236.)))))
+                .children(wrong).child(row().w(px(264.)).justify_between().child(div().text_size(px(12.5)).text_color(ink.opacity(0.65)).child(tr("Works once, for 10 minutes"))).child(press("pw-stop", "Cancel", false, ink).h(px(36.)).px(px(18.)).on_click(cx.listener(|s, _, w, cx| s.shut(w, cx)))));
+            div().flex().w(px(if wide { 700. } else { 330. })).bg(paper).when(wide, |d| d.child(div().relative().w(px(370.)).flex_none().child(crate::pic::img("scene-pair.jpg").absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_l(px(28.))))).child(form)
         } else {
-            let qr = super::extensions::picture(self.phone["pairing"]["qr"].as_str().unwrap_or(""));
-            (0, tr("Pair a phone").to_string(), col().gap(px(18.)).child(say(tr("Open Dispatch on your phone, or its camera, and hold it to the code."))).child(div().size(px(236.)).flex_none().p(px(12.)).rounded(px(18.)).bg(white()).children(qr.map(|q| crate::pic::img(q).size(px(212.))))),
-                row().gap(px(14.)).child(press("pw-stop", "Cancel", None, ink).on_click(cx.listener(|s, _, w, cx| s.shut(w, cx)))).child(div().text_size(px(12.5)).text_color(ink.opacity(0.6)).child(tr("Works once, for 10 minutes"))))
+            let (file, paper) = if done { ("scene-met.jpg", th.cards[1]) } else { ("scene-meet.jpg", th.cards[0]) }; let n = self.paired.clone().or(phone).unwrap_or_default();
+            let title = match (done, turkish) { (true, true) => format!("{n} bağlandı"), (true, false) => format!("{n} is connected"), (false, true) => format!("{n} bağlanmak istiyor"), _ => format!("{n} wants to connect") };
+            let text = tr(if done { "It reaches this computer from anywhere now. When it signs out you are told here." } else { "Allow it only if it is yours: it can run commands on this computer." });
+            let acts = if done { row().child(press("pw-done", "Done", true, white()).flex_1().on_click(cx.listener(|s, _, w, cx| s.shut(w, cx)))) } else { let (yes, no) = (dev.clone(), dev);
+                row().gap(px(10.)).child(press("pw-deny", "Don't allow", false, red).flex_1().when(!busy, |d| d.on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([no, false]), w, cx))))).child(press("pw-allow", "Allow", true, white()).flex_1().when(!busy, |d| d.on_click(cx.listener(move |s, _, w, cx| s.run(1, "mobile:allow", json!([yes, true]), w, cx))))) };
+            col().w(px(560.)).bg(paper).when(size.height > px(560.), |d| d.child(div().relative().w_full().h(px(if done { 250. } else { 290. })).flex_none().child(crate::pic::img(file).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_t(px(28.)))))
+                .child(col().p(px(28.)).gap(px(8.)).child(display(title, 36., cx).w_full()).child(say(text)).children(wrong).child(acts.mt(px(14.))))
         };
-        let words = motion::rise(col().gap(px(14.)).child(display(title, 38., cx).w_full()).child(body), ("pair-step", step), 12., 60, cx);
-        let form = col().flex_1().min_w_0().h_full().p(px(36.)).justify_between().gap(px(20.)).text_color(ink).child(words)
-            .child(col().gap(px(10.)).when(!self.error[1].is_empty(), |d| d.child(div().text_size(px(12.5)).text_color(hsla(0.01, 0.7, 0.38, 1.)).child(self.error[1].clone()))).child(acts));
-        let card = div().flex().w(px(if wide { 760. } else { 430. })).h(px(520.)).max_h(size.height - px(32.)).rounded(px(26.)).bg(paper).shadow_lg().overflow_hidden().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(wide, |d| d.child(div().relative().w(px(340.)).h_full().flex_none().child(crate::pic::img("scene-pair.jpg").absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_l(px(26.))))).child(form);
+        let card = card.max_w(size.width - px(32.)).max_h(size.height - px(32.)).rounded(px(28.)).text_color(ink).shadow_lg().overflow_hidden().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let (a, b) = (cx.listener(|s: &mut Self, _: &MouseDownEvent, w, cx| s.shut(w, cx)), cx.listener(|s: &mut Self, e: &KeyDownEvent, w, cx| if e.keystroke.key == "escape" { s.shut(w, cx); cx.stop_propagation(); }));
-        Some(deferred(anchored().position(point(px(0.), px(0.))).child(div().id("pair-window").w(size.width).h(size.height).occlude().bg(black().opacity(0.7)).flex().items_center().justify_center().on_mouse_down(MouseButton::Left, a).on_key_down(b).child(motion::rise(card, "pair-window-in", 16., 0, cx)))).with_priority(4).into_any_element())
+        Some(deferred(anchored().position(point(px(0.), px(0.))).child(div().id("pair-window").w(size.width).h(size.height).occlude().bg(black().opacity(0.7)).flex().items_center().justify_center().on_mouse_down(MouseButton::Left, a).on_key_down(b).child(motion::rise(card, ("pair-window-in", step), 16., 0, cx)))).with_priority(4).into_any_element())
     }
     fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) { let l = self.link.read(cx).value().trim().to_string(); if !l.is_empty() && !self.busy { self.run(0, "remote:join", json!([l]), window, cx); } }
     fn copy(&mut self, what: &'static str, text: String, cx: &mut Context<Self>) { cx.write_to_clipboard(ClipboardItem::new_string(text)); self.copied = what; cx.notify(); cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_millis(1500)).await; let _ = this.update(cx, |s, cx| { s.copied = ""; cx.notify(); }); }).detach(); }

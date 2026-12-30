@@ -48,8 +48,10 @@ impl Engine {
         }
     }
     fn outputs_changed(&mut self) { let items = self.read_outputs(true); if !items.is_empty() { self.notify("outputs", items.clone().into()); self.track_comfy(&items); } }
-    fn log_agent_file(&self, file: &str) {
-        let logged = js::read_text(&self.dot().join("outputs.jsonl")).unwrap_or_default(); let quoted = serde_json::to_string(file).unwrap(); if logged.contains(&quoted[1..quoted.len() - 1]) { return }
+    pub(super) fn log_agent_file(&self, file: &str) {
+        // macOS writes "film.mp4.sb-1a2b" beside a file while it saves it.
+        if Path::new(file).extension().is_some_and(|e| e.to_string_lossy().starts_with("sb-")) { return }
+        let logged = js::read_text(&self.dot().join("outputs.jsonl")).unwrap_or_default(); let quoted = serde_json::to_string(file).unwrap(); /* with its quotes: a name that only begins the same is another file */ if logged.contains(&quoted) { return }
         let Ok(m) = fs::metadata(file) else { return }; let root = self.dot().join("outputs"); let rel = Path::new(file).strip_prefix(&root).map(|r| r.to_path_buf()).unwrap_or_default();
         let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
         let mut ev = json!({ "tool": "agent", "kind": "file", "file": file, "size": m.len() }); if parts.len() > 1 { ev["agent"] = parts[0].clone().into(); } self.append_output(ev);

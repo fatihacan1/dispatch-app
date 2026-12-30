@@ -198,6 +198,11 @@ mod tests {
         }
         let _ = fs::remove_dir_all(d);
     }
+    #[test] fn a_file_is_logged_though_another_name_begins_with_its_own() {
+        let d = folder(); let (e, _) = super::super::engine::isolated_test_engine(&d, Default::default()); let dir = d.join(".dispatch/outputs/boss"); fs::create_dir_all(&dir).unwrap();
+        for n in ["film.mp4.old", "film.mp4.sb-1a2b", "film.mp4", "film.mp4"] { let f = dir.join(n); fs::write(&f, "x").unwrap(); e.log_agent_file(&f.to_string_lossy()); }
+        let t = fs::read_to_string(d.join(".dispatch/outputs.jsonl")).unwrap(); let names: Vec<String> = t.lines().map(|l| js::basename(&s(&serde_json::from_str::<Value>(l).unwrap()["file"]))).collect(); assert_eq!(names, ["film.mp4.old", "film.mp4"]); let _ = fs::remove_dir_all(d);
+    }
     #[test] fn the_outputs_are_read_again_when_there_is_a_new_one() {
         use std::io::Write as _; let d = folder(); let (mut e, _) = super::super::engine::isolated_test_engine(&d, Default::default()); let f = d.join(".dispatch").join("outputs.jsonl");
         assert_eq!(ask(&mut e, "outputs:list", json!([])).0, json!([])); fs::write(&f, "{\"id\":\"a\"}\n").unwrap();
