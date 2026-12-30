@@ -56,6 +56,12 @@ pub fn discover(url: &str, want_auth: bool) -> Result<Value> {
     let resource = prm.as_ref().map(|p| s(&p["resource"])).filter(|r| !r.is_empty()).unwrap_or_else(|| url.into());
     Ok(json!({ "auth": "oauth", "meta": meta, "scope": scope, "resource": resource }))
 }
+/// Where a service signs in whose own client is known: only the two addresses count, not whether it takes strangers.
+fn sign_in_page(url: &str) -> Result<Value> {
+    let u = url::Url::parse(url)?; let prm = get_json(&format!("{}/.well-known/oauth-protected-resource{}", u.origin().ascii_serialization(), u.path()));
+    let issuer = prm.as_ref().and_then(|p| p["authorization_servers"][0].as_str()).unwrap_or(url).trim_end_matches('/').to_string();
+    get_json(&format!("{issuer}/.well-known/oauth-authorization-server")).filter(|m| js::truthy(&m["authorization_endpoint"]) && js::truthy(&m["token_endpoint"])).ok_or_else(|| anyhow!("{} did not say where to sign in. Try again.", host_of(url)))
+}
 fn escape_html(v: &str) -> String { v.chars().map(|c| match c { '&' => "&amp;".into(), '<' => "&lt;".into(), '>' => "&gt;".into(), '"' => "&quot;".into(), '\'' => "&#39;".into(), c => c.to_string() }).collect() }
 fn landing(ok: bool, text: &str) -> String { format!("<!doctype html><meta charset=\"utf-8\"><title>Dispatch</title><style>body{{font:15px/1.5 system-ui,sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0}}@media(prefers-color-scheme:light){{body{{background:#f6f6f4;color:#111}}}}main{{max-width:420px;padding:24px}}h1{{font-size:20px;margin:0 0 8px}}p{{margin:0;opacity:.75}}</style><main><h1>{}</h1><p>{text}</p></main>", if ok { "Connected to Dispatch" } else { "Sign-in did not finish" }) }
 const OVER: [&str; 3] = ["invalid_grant", "invalid_client", "unauthorized_client"];
@@ -164,6 +170,10 @@ impl Hub {
             let r = match Self::check_key(e, &s(&self.secrets(&c)["access_token"])) { Ok(Some(f)) => json!({ "status": "connected", "error": "", "keyEnvExtra": if f["env"].is_object() { f["env"].clone() } else { json!({}) } }), Ok(None) => json!({ "status": "error", "error": "The key was refused. Check it and connect again." }), Err(err) => json!({ "status": "error", "error": format!("Could not check the key: {err}") }) };
             return self.update(id, r).unwrap_or(Value::Null)
         }
+        if Self::entry(&s(&c["catalog"])).is_some_and(|e| e["builtin"] == "outlook") {
+            let r = match self.token(id, None) { Ok(t) if t.is_empty() => json!({ "status": "expired", "error": "Sign-in expired" }), Ok(t) => match super::outlook::who(&t) { Ok(who) => json!({ "status": "connected", "error": "", "account": who, "tools": super::outlook::tools().len() }), Err(e) => json!({ "status": "error", "error": e.to_string() }) }, Err(e) => json!({ "status": "error", "error": e.to_string() }) };
+            return self.update(id, r).unwrap_or(Value::Null)
+        }
         let url = s(&c["url"]);
         let call = |msg: &Value, session: &str| -> Result<(net::Answer, Vec<(String, String)>)> {
             let mut rejected: Option<String> = None;
@@ -186,6 +196,7 @@ impl Hub {
         self.update(id, patch).unwrap_or(Value::Null)
     }
     /// Browser sign-in: register Dispatch with the server, open the consent page, catch the code on loopback.
+    /// `found.client`: the user's own app at a service that lets nobody register by itself (Google, Microsoft).
     fn sign_in(&self, found: &Value, cancel: mpsc::Receiver<()>, open: &dyn Fn(&str)) -> Result<Value> {
         let (meta, scope, resource) = (&found["meta"], s(&found["scope"]), s(&found["resource"]));
         let (tx, rx) = mpsc::channel::<std::result::Result<String, String>>(); let state = B64URL.encode(js::random(16)); let st2 = state.clone(); let tx2 = Mutex::new(Some(tx));
@@ -196,22 +207,22 @@ impl Hub {
             if let Some(t) = tx2.lock().unwrap().take() { let _ = t.send(if ok { Ok(q("code")) } else { Err(why.clone().unwrap_or_else(|| "Sign-in was not completed.".into())) }); }
             httpd::Reply::Send(200, "text/html; charset=utf-8", landing(ok, &if ok { "You can close this tab and go back to Dispatch.".into() } else { escape_html(&why.unwrap_or_else(|| "Go back to Dispatch and try again.".into())) }).into_bytes())
         });
-        let port = httpd::serve("127.0.0.1:0", 1 << 20, handler)?; let redirect = format!("http://127.0.0.1:{port}/callback");
+        let port = httpd::serve("127.0.0.1:0", 1 << 20, handler)?; let redirect = format!("http://{}:{port}/callback", if js::truthy(&found["localhost"]) { "localhost" } else { "127.0.0.1" });
         let mut reg = json!({ "client_name": "Dispatch", "redirect_uris": [redirect], "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "token_endpoint_auth_method": "none" }); if !scope.is_empty() { reg["scope"] = scope.clone().into(); }
         // A server without registration reads who Dispatch is from a page of ours.
-        let client = if js::truthy(&meta["registration_endpoint"]) { let (r, _) = post_json(&s(&meta["registration_endpoint"]), &[("accept", "application/json")], &reg, T)?; let client: Value = serde_json::from_slice(&r.body).unwrap_or(json!({}));
+        let client = if js::truthy(&found["client"]) { found["client"].clone() } else if js::truthy(&meta["registration_endpoint"]) { let (r, _) = post_json(&s(&meta["registration_endpoint"]), &[("accept", "application/json")], &reg, T)?; let client: Value = serde_json::from_slice(&r.body).unwrap_or(json!({}));
         if !r.ok() || !js::truthy(&client["client_id"]) { bail!("The server refused to register Dispatch ({}).", [s(&client["error_description"]), s(&client["error"])].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| r.status.to_string())) } client } else { if get_json(CLIENT).is_none_or(|v| v["client_id"] != CLIENT) { bail!("{} asks who Dispatch is, and the page that says it is not online yet. Try again later.", host_of(&s(&meta["authorization_endpoint"]))) } json!({ "client_id": CLIENT }) };
         let verifier = B64URL.encode(js::random(32)); let challenge = B64URL.encode(Sha256::digest(verifier.as_bytes()));
         let mut auth = url::Url::parse(&s(&meta["authorization_endpoint"]))?;
         { let mut q: Vec<(String, String)> = auth.query_pairs().map(|(a, b)| (a.into_owned(), b.into_owned())).collect(); let mut set = |k: &str, v: String| { q.retain(|x| x.0 != k); q.push((k.into(), v)); };
-          set("response_type", "code".into()); set("client_id", s(&client["client_id"])); set("redirect_uri", redirect.clone()); set("code_challenge", challenge); set("code_challenge_method", "S256".into()); set("state", state); set("resource", resource.clone()); if !scope.is_empty() { set("scope", scope.clone()); }
+          set("response_type", "code".into()); set("client_id", s(&client["client_id"])); set("redirect_uri", redirect.clone()); set("code_challenge", challenge); set("code_challenge_method", "S256".into()); set("state", state); if !resource.is_empty() { set("resource", resource.clone()); } for (k, v) in found["ask"].as_object().into_iter().flatten() { set(k, s(v)); } if !scope.is_empty() { set("scope", scope.clone()); }
           auth.query_pairs_mut().clear().extend_pairs(q.iter()); }
         open(auth.as_str());
         let end = Instant::now() + Duration::from_secs(300); let code = loop {
             if cancel.try_recv().is_ok() { bail!("cancelled") } if Instant::now() > end { bail!("Sign-in timed out. Try again.") }
             match rx.recv_timeout(Duration::from_millis(200)) { Ok(Ok(c)) => break c, Ok(Err(e)) => bail!("{e}"), Err(_) => {} }
         };
-        let mut form = vec![("grant_type", "authorization_code".to_string()), ("code", code), ("redirect_uri", redirect), ("client_id", s(&client["client_id"])), ("code_verifier", verifier), ("resource", resource)];
+        let mut form = vec![("grant_type", "authorization_code".to_string()), ("code", code), ("redirect_uri", redirect), ("client_id", s(&client["client_id"])), ("code_verifier", verifier)]; if !resource.is_empty() { form.push(("resource", resource)); }
         if js::truthy(&client["client_secret"]) { form.push(("client_secret", s(&client["client_secret"]))); }
         let (status, t) = post_form(&s(&meta["token_endpoint"]), &form, T)?;
         if !(200..300).contains(&status) || !js::truthy(&t["access_token"]) { bail!("Sign-in failed: {}", [s(&t["error_description"]), s(&t["error"])].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| status.to_string())) }
@@ -224,6 +235,7 @@ impl Hub {
     pub fn connect_away(self: &Arc<Self>, id: &str) -> Result<Value> {
         let e = Self::entry(id).ok_or_else(|| anyhow!("Connect this one in Dispatch on the computer."))?; let name = s(&e["name"]);
         if !["oauth", "none"].contains(&s(&e["auth"]).as_str()) || js::truthy(&e["keyEnv"]) { bail!("{name} needs a key. Connect it in Dispatch on the computer.") }
+        if js::truthy(&e["ownClient"]) && !js::truthy(&self.secrets(&self.read()["connections"][id])["client_id"]) { bail!("{name} is set up once in Dispatch on the computer. After that it can be renewed here.") }
         self.start_away(id, name, json!({ "catalog": e["id"], "id": id }))
     }
     fn start_away(self: &Arc<Self>, id: &str, name: String, input: Value) -> Result<Value> {
@@ -262,6 +274,12 @@ impl Hub {
                 let tk = js::trim(&s(&input["token"])).to_string(); if tk.is_empty() { bail!("{}", if js::truthy(&c["keyEnv"]) { format!("Paste your {name} {}.", if js::truthy(&c["keyLabel"]) { s(&c["keyLabel"]) } else { "API key".into() }) } else { "Paste a token.".into() }) }
                 if js::truthy(&c["keyCheck"]) { let ok = Self::check_key(&c, &tk).map_err(|e| anyhow!("Could not check the key: {e}"))?; let Some(ok) = ok else { bail!("{name} refused this key. Check it and try again.") }; c["keyEnvExtra"] = if ok["env"].is_object() { ok["env"].clone() } else { json!({}) }; }
                 secret = json!({ "access_token": tk });
+            } else if js::truthy(&c["ownClient"]) {
+                let name_of = |k: &str| js::trim(&s(&input[k])).to_string(); let kept = self.secrets(&existing[&id]);
+                let client = if !name_of("clientId").is_empty() { json!({ "client_id": name_of("clientId"), "client_secret": name_of("clientSecret") }) } else { json!({ "client_id": s(&kept["client_id"]), "client_secret": s(&kept["client_secret"]) }) };
+                if s(&client["client_id"]).is_empty() { bail!("Paste the client ID.") } if js::truthy(&c["needsSecret"]) && s(&client["client_secret"]).is_empty() { bail!("Paste the client secret.") }
+                let meta = if c["signIn"].is_object() { c["signIn"].clone() } else { sign_in_page(&s(&c["url"]))? };
+                secret = self.sign_in(&json!({ "meta": meta, "scope": c["scope"], "resource": "", "client": client, "ask": c["ask"], "localhost": c["signIn"].is_object() }), crx, open)?;
             } else if c["auth"] == "oauth" || c["auth"] == "auto" {
                 let found = discover(&s(&c["url"]), c["auth"] == "oauth")?; c["auth"] = found["auth"].clone();
                 if found["auth"] == "oauth" { secret = self.sign_in(&found, crx, open)?; c["resource"] = found["resource"].clone(); }
@@ -297,6 +315,10 @@ impl Hub {
         if cap[1] != self.token { return httpd::Reply::Send(404, "text/plain", vec![]) }
         let id = percent_decode(&cap[2]);
         let c = self.read()["connections"][&id].clone(); if c.is_null() || c["auth"] == "local" { return httpd::Reply::Send(404, "text/plain", vec![]) }
+        if Self::entry(&s(&c["catalog"])).is_some_and(|e| e["builtin"] == "outlook") {
+            if req.method != "POST" { return httpd::Reply::Send(405, "text/plain", vec![]) }
+            return match super::outlook::answer(&req.json(), &|rejected| self.token(&id, rejected)) { Some(v) => httpd::json(200, &v), None => httpd::Reply::Send(202, "text/plain", vec![]) }
+        }
         let get = req.method == "GET" || req.method == "HEAD";
         let send = |rejected: Option<&str>| -> Result<(ureq::http::Response<ureq::Body>, String)> {
             let t = self.token(&id, rejected)?; let mut b = ureq::http::Request::builder().method(req.method.as_str()).uri(s(&c["url"]));
@@ -372,5 +394,17 @@ mod from_a_phone {
         begin(); assert!(h.signed_in("custom_x", "code=right&state=other").is_err()); let v = begin(); assert!(h.signed_in("custom_x", &format!("error=access_denied&state={}", state(&v))).unwrap_err().to_string().contains("access_denied"));
         begin(); assert!(h.signed_in("custom_x", "a b\r\nX: y").is_err()); std::thread::sleep(Duration::from_millis(500)); assert!(h.pending().is_empty());
         assert!(h.connect_away("nothing-like-it").is_err()); assert!(h.connect_away("github").unwrap_err().to_string().contains("key")); let _ = fs::remove_dir_all(&dir);
+    }
+    /// Google and Microsoft take no strangers: the user's own app signs in, and a renewal does not ask for its ID again.
+    #[test]
+    fn an_app_of_the_users_own_signs_in_where_nobody_can_register() {
+        let dir = std::env::temp_dir().join(format!("dispatch-own-{}", js::hex(6))); fs::create_dir_all(&dir).unwrap(); let port = service();
+        let seen: Arc<Mutex<Vec<String>>> = Default::default(); let s2 = seen.clone();
+        let h = Hub::create(&dir.join("c.json"), Arc::new(Seal::new(&dir)), Box::new(move |u| { s2.lock().unwrap().push(u.into()); let u = url::Url::parse(u).unwrap(); let q: HashMap<String, String> = u.query_pairs().into_owned().collect(); let back = format!("{}?code=right&state={}", q["redirect_uri"], q["state"]); std::thread::spawn(move || net::get(&back, &[], T).unwrap()); }));
+        let o = format!("http://127.0.0.1:{port}"); let found = json!({ "meta": { "authorization_endpoint": format!("{o}/ask"), "token_endpoint": format!("{o}/token") }, "scope": "mail", "resource": "", "client": { "client_id": "mine", "client_secret": "s" }, "ask": { "access_type": "offline" } });
+        let (_keep, rx) = mpsc::channel(); let r = h.sign_in(&found, rx, &*h.open).unwrap(); assert_eq!((s(&r["client_id"]), s(&r["client_secret"]), s(&r["access_token"])), ("mine".into(), "s".into(), "good".into()));
+        let u = seen.lock().unwrap()[0].clone(); assert!(u.contains("client_id=mine") && u.contains("access_type=offline") && !u.contains("resource="), "{u}");
+        let e = h.connect(&json!({ "catalog": "gmail" })).unwrap_err().to_string(); assert!(e.contains("client ID"), "{e}"); let e = h.connect(&json!({ "catalog": "gmail", "clientId": "x" })).unwrap_err().to_string(); assert!(e.contains("secret"), "{e}"); assert!(h.pending().is_empty());
+        assert!(h.connect_away("outlook").unwrap_err().to_string().contains("on the computer")); let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -49,7 +49,7 @@ pub struct App {
     /// Other computers that work here: the project each one looks at, and whether it knows about tabs (0.2.11 and newer).
     guests: Mutex<HashMap<String, (u64, bool)>>, pub remote: Arc<Remote>, pub away: Arc<Away>, pub mobile: Arc<Mobile>,
     /// Held while it is decided which tab an event belongs to and it is passed on, so none lands in the project beside it.
-    front: Mutex<()>, asked: Mutex<HashMap<String, mpsc::Sender<Value>>>, keys: Mutex<HashMap<String, Arc<dyn Fn() + Send + Sync>>>, notes: Mutex<Vec<(String, u64)>>,
+    awake: Mutex<[bool; 2]>, front: Mutex<()>, asked: Mutex<HashMap<String, mpsc::Sender<Value>>>, keys: Mutex<HashMap<String, Arc<dyn Fn() + Send + Sync>>>, notes: Mutex<Vec<(String, u64)>>,
 }
 
 /// Bellyflop's strip: a small window the window draws, by its name.
@@ -98,6 +98,8 @@ impl Host for TabHost {
     fn take_pending_pack(&self) -> Option<String> { self.app()?.st.lock().unwrap().pending_pack.take() }
     fn documents(&self) -> PathBuf { crate::core::documents().unwrap_or_else(|| js::home().join("Documents")) }
 }
+/// An agent works in one of the open projects.
+fn at_work(tabs: &Value) -> bool { tabs["tabs"].as_array().into_iter().flatten().any(|t| t["working"].as_u64().unwrap_or(0) > 0) }
 fn filters_json(f: &[(&str, &[&str])]) -> Value { f.iter().map(|(n, e)| json!({ "name": n, "extensions": e })).collect::<Vec<_>>().into() }
 
 /// A picture as a data: URL, scaled to fit `size` (icons and previews). SVG and ICO stay as they are.
@@ -128,10 +130,10 @@ impl App {
             let bf = Bellyflop::new(local_ai::LocalAi::new(local_ai::Vault::sealed(&dir)), &exe);
             let live = Live::new(bf.clone(), Arc::new(AppStrip(me.clone())));
             let m = me.clone(); let updater = Updater::new(Box::new(move |c, v| { if let Some(a) = m.upgrade() { a.broadcast(c, v); } }), opts.packaged);
-            let (m, m2, m3) = (me.clone(), me.clone(), me.clone()); let remote = Remote::new(&dir, Box::new(move |c, a, client| m.upgrade().map(|x| x.serve(c, a, client)).unwrap_or_else(|| Err(anyhow!("Dispatch is closing")))), Box::new(move |c, a, client| if let Some(t) = m3.upgrade().and_then(|x| x.guest_tab(client)) { t.handle.send(c, a); }), Box::new(move |on| if let Some(a) = m2.upgrade() { a.tell_desk("awake", json!({ "on": on })); }));
+            let (m, m2, m3) = (me.clone(), me.clone(), me.clone()); let remote = Remote::new(&dir, Box::new(move |c, a, client| m.upgrade().map(|x| x.serve(c, a, client)).unwrap_or_else(|| Err(anyhow!("Dispatch is closing")))), Box::new(move |c, a, client| if let Some(t) = m3.upgrade().and_then(|x| x.guest_tab(client)) { t.handle.send(c, a); }), Box::new(move |on| if let Some(a) = m2.upgrade() { a.keep_awake(0, on); }));
             let (m, m2) = (me.clone(), me.clone()); let away = Away::new(Box::new(move |c, v| { if let Some(a) = m.upgrade() { (a.emit)(c, v); } }), Box::new(move |c, a| m2.upgrade().ok_or_else(|| anyhow!("Dispatch is closing"))?.own(c, &a, None).unwrap_or_else(|| Err(anyhow!("No handler for {c}")))));
             let m = me.clone(); let mobile = Mobile::new(&dir, Box::new(move |c, a| m.upgrade().ok_or_else(|| anyhow!("Dispatch is closing"))?.mobile_call(c, a)));
-            App { me: me.clone(), st: Mutex::new(St { seen: (false, true, false), ..Default::default() }), emit, opts, bin_dir, telegram, tools, bellyflop: bf, live, whisper: Arc::new(Whisper::new(Duration::from_secs(600))), updater, guests: Default::default(), remote, away, mobile, front: Default::default(), asked: Default::default(), keys: Default::default(), notes: Default::default() }
+            App { me: me.clone(), st: Mutex::new(St { seen: (false, true, false), ..Default::default() }), emit, opts, bin_dir, telegram, tools, bellyflop: bf, live, whisper: Arc::new(Whisper::new(Duration::from_secs(600))), updater, guests: Default::default(), remote, away, mobile, awake: Default::default(), front: Default::default(), asked: Default::default(), keys: Default::default(), notes: Default::default() }
         });
         let a = app.clone(); app.telegram.on_change(move |s| { a.broadcast("telegram", s); for t in a.tabs() { t.handle.post(|e| e.on_telegram_change()); } });
         let a = app.clone(); app.mobile.on_left(move |name| a.phone_left(&name)); let a = app.clone(); let asked = Mutex::new(String::new()); app.mobile.on_status(move |v| { a.phone_note(&v, &asked); a.broadcast("mobile:status", v); });
@@ -197,6 +199,8 @@ impl App {
     }
     fn send_to(&self, id: Option<u64>, channel: &str, value: Value) { if let Some(id) = id { self.tab_event(id, channel, value) } }
     fn send_active(&self, channel: &str, value: Value) { let id = self.st.lock().unwrap().active; self.send_to(id, channel, value) }
+    /// The computer does not fall asleep by itself while `who` needs it: 0 another computer that works here, 1 agents at work or a phone.
+    fn keep_awake(&self, who: usize, on: bool) { let mut a = self.awake.lock().unwrap(); let was = a.contains(&true); a[who] = on; let now = a.contains(&true); if was != now { self.tell_desk("awake", json!({ "on": now })); } }
     pub fn tell_desk(&self, op: &str, mut v: Value) { v["op"] = op.into(); (self.emit)("desk", v); }
     /// Asks the window and waits for its answer. `wait`: how long, then `otherwise`.
     pub fn ask_desk(&self, op: &str, mut v: Value, wait: Option<Duration>, otherwise: Value) -> Value {
@@ -626,8 +630,9 @@ impl App {
         self.away.settle(&self.remote);
         if js::dispatch_home().join("mobile.json").exists() { let m = self.mobile.clone(); std::thread::spawn(move || { m.connect(); }); }
         let me = self.me.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(1500)); if let Some(a) = me.upgrade() { a.start_rest(); } });
-        // Running / working / needs-you dots on background tabs.
-        let me = self.me.clone(); std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(1500)); let Some(a) = me.upgrade() else { return }; if a.st.lock().unwrap().quitting { return } a.refresh_all(); std::thread::sleep(Duration::from_millis(100)); let state = a.tabs_state(None); let t = state.to_string(); let changed = { let mut st = a.st.lock().unwrap(); if st.tabs.is_empty() || st.last_tabs == t { false } else { st.last_tabs = t; true } }; if changed { a.broadcast("tabs", state); } });
+        // Running / working / needs-you dots on background tabs. For some minutes after the last work the computer stays awake: the note about it
+        // has to reach the phone, and an answer often comes soon.
+        let me = self.me.clone(); let mut worked: Option<std::time::Instant> = None; std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(1500)); let Some(a) = me.upgrade() else { return }; if a.st.lock().unwrap().quitting { return } a.refresh_all(); std::thread::sleep(Duration::from_millis(100)); let state = a.tabs_state(None); if at_work(&state) || a.mobile.in_use() { worked = Some(std::time::Instant::now()); } a.keep_awake(1, worked.is_some_and(|w| w.elapsed() < Duration::from_secs(600))); let t = state.to_string(); let changed = { let mut st = a.st.lock().unwrap(); if st.tabs.is_empty() || st.last_tabs == t { false } else { st.last_tabs = t; true } }; if changed { a.broadcast("tabs", state); } });
         // Coming back from sleep shows as a jump of the clock.
         let me = self.me.clone(); std::thread::spawn(move || { let mut last = std::time::Instant::now(); loop { std::thread::sleep(Duration::from_secs(10)); let Some(a) = me.upgrade() else { return }; if last.elapsed() > Duration::from_secs(45) { a.woke(); } last = std::time::Instant::now(); } });
     }

@@ -108,6 +108,8 @@ fn asks_for(q: &Value, tr: bool) -> String {
 }
 /// The computer's own note says it the same way.
 pub fn finished(text: &str) -> String { let g = gist(text, NOTICE).0; if g.is_empty() { if crate::lang::turkish() { "Yeni mesaj" } else { "New message" }.into() } else { g } }
+/// Seconds between the tries of a notification that did not go out.
+const AGAIN: [u64; 5] = [4, 15, 60, 180, 600];
 pub struct Push { file: PathBuf, data: Mutex<Value>, last: Mutex<HashMap<String, i64>>, disabled_until: Mutex<i64> }
 impl Push {
     fn new(dir: &Path) -> Self { let file = dir.join("mobile-push.json"); Self { data: Mutex::new(js::read_json(&file).filter(Value::is_object).unwrap_or_else(|| json!({}))), file, last: Default::default(), disabled_until: Mutex::new(0) } }
@@ -124,7 +126,10 @@ impl Push {
     }
     pub fn forget(&self, device: &str) { let had = self.data.lock().unwrap().as_object_mut().and_then(|o| o.shift_remove(device)).is_some(); if had { self.save(); } }
     pub fn registered(&self) -> usize { self.data.lock().unwrap().as_object().map_or(0, |o| o.len()) }
-    fn notify(&self, kind: &str, msg: &Value, auth: Option<(String, String, String)>, live: &dyn Fn(&str) -> bool) -> usize {
+    /// What could not go out (no network for a moment, a computer that was falling asleep) is tried again for a while, unless the app was opened
+    /// meanwhile: it shows the message itself. Runs on a thread of its own.
+    fn notify(&self, kind: &str, msg: &Value, auth: &dyn Fn() -> Option<(String, String, String)>, live: &dyn Fn(&str) -> bool) -> usize { self.notify_in(kind, msg, auth, live, &AGAIN) }
+    fn notify_in(&self, kind: &str, msg: &Value, auth: &dyn Fn() -> Option<(String, String, String)>, live: &dyn Fn(&str) -> bool, again: &[u64]) -> usize {
         let Some((_, sw)) = KINDS.iter().find(|(k, _)| *k == kind) else { return 0 }; let t = js::now(); if t < *self.disabled_until.lock().unwrap() { return 0 }
         let (mut pushes, mut devices) = (vec![], vec![]);
         for (device, rec) in self.data.lock().unwrap().as_object().cloned().unwrap_or_default() {
@@ -135,19 +140,28 @@ impl Push {
             let mut p = json!({ "token": rec["token"], "env": if rec["env"] == "sandbox" { "sandbox" } else { "production" }, "title": clip(&s(&msg["title"]), 60), "body": clip(&s(&msg["body"]), 140), "data": data });
             if let Some(b) = msg["badge"].as_f64() { p["badge"] = json!(b.floor().max(0.) as i64); } pushes.push(p); devices.push(device);
         }
-        if pushes.is_empty() { return 0 } let Some((url, token, anon)) = auth else { return 0 }; let mut sent = 0;
-        for (batch, devs) in pushes.chunks(20).zip(devices.chunks(20)) {
-            let mut req = ureq::Agent::config_builder().http_status_as_error(false).tls_config(super::net::tls()).build().new_agent().post(format!("{url}/functions/v1/dispatch-push")).header("content-type", "application/json").header("accept", "application/json").header("authorization", &format!("Bearer {token}"));
-            if !anon.is_empty() { req = req.header("apikey", &anon); }
-            match req.send(json!({ "pushes": batch }).to_string()) {
-                Ok(mut r) => { let code = r.status().as_u16(); if code == 404 || code == 501 { *self.disabled_until.lock().unwrap() = t + 3_600_000; return sent } if !(200..300).contains(&code) { continue }
-                    let body: Value = r.body_mut().read_to_string().ok().and_then(|b| serde_json::from_str(&b).ok()).unwrap_or(Value::Null); let results = body["results"].as_array().cloned().unwrap_or_default();
-                    for (i, x) in results.iter().enumerate() { if x["drop"] == json!(true) && let Some(d) = devs.get(i) { self.forget(d); } }
-                    sent += if results.is_empty() { batch.len() } else { results.iter().filter(|x| x["ok"] != json!(false)).count() }; }
-                Err(e) => eprintln!("push failed {e}"),
+        let mut sent = 0;
+        for wait in std::iter::once(0).chain(again.iter().copied()) {
+            if wait > 0 {
+                std::thread::sleep(Duration::from_secs(wait)); let now = self.data.lock().unwrap().clone();
+                (pushes, devices) = pushes.into_iter().zip(devices).filter(|(p, d): &(Value, String)| now[d]["token"] == p["token"] && !(now[d]["foreground"] == json!(true) && live(d))).unzip();
             }
+            if pushes.is_empty() || js::now() < *self.disabled_until.lock().unwrap() { break }
+            let Some(auth) = auth() else { continue }; let (mut left, mut whose) = (vec![], vec![]);
+            for (batch, devs) in pushes.chunks(20).zip(devices.chunks(20)) { match self.send(batch, devs, &auth) { Some(n) => sent += n, None => { left.extend_from_slice(batch); whose.extend_from_slice(devs); } } }
+            (pushes, devices) = (left, whose);
         }
         sent
+    }
+    /// How many went out. None: the server was not reached or was busy, so it is worth another try.
+    fn send(&self, batch: &[Value], devs: &[String], (url, token, anon): &(String, String, String)) -> Option<usize> {
+        let mut req = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).tls_config(super::net::tls()).build().new_agent().post(format!("{url}/functions/v1/dispatch-push")).header("content-type", "application/json").header("accept", "application/json").header("authorization", &format!("Bearer {token}"));
+        if !anon.is_empty() { req = req.header("apikey", anon); }
+        let mut r = match req.send(json!({ "pushes": batch }).to_string()) { Ok(r) => r, Err(e) => { eprintln!("push failed {e}"); return None } }; let code = r.status().as_u16();
+        if code == 404 || code == 501 { *self.disabled_until.lock().unwrap() = js::now() + 3_600_000; return Some(0) } if code == 401 || code == 429 || code >= 500 { return None } if !(200..300).contains(&code) { return Some(0) }
+        let body: Value = r.body_mut().read_to_string().ok().and_then(|b| serde_json::from_str(&b).ok()).unwrap_or(Value::Null); let results = body["results"].as_array().cloned().unwrap_or_default();
+        for (i, x) in results.iter().enumerate() { if x["drop"] == json!(true) && let Some(d) = devs.get(i) { self.forget(d); } }
+        Some(if results.is_empty() { batch.len() } else { results.iter().filter(|x| x["ok"] != json!(false)).count() })
     }
 }
 
@@ -383,6 +397,8 @@ impl Mobile {
         if let Err(e) = self.send_to(id, &reply) { eprintln!("mobile reply failed {e}"); }
         if ch == "phone:leave" { self.goodbye(id); }
     }
+    /// A phone has the app open right now.
+    pub fn in_use(&self) -> bool { let l: Vec<String> = self.st.lock().unwrap().chans.keys().cloned().collect(); l.iter().any(|d| self.live(d)) }
     fn live(&self, id: &str) -> bool { self.st.lock().unwrap().chans.get(id).is_some_and(|c| c.joined && js::now() - c.last_seen < 45_000) }
     /// An event for every paired phone. Bursts of the same event collapse into one, sent with the latest data.
     fn event_lazy(&self, ch: &str, key: &str, data: Lazy) {
@@ -415,23 +431,23 @@ impl Mobile {
         let text = s(&value["text"]); let tr = crate::lang::turkish(); let who = { let n = s(&value["name"]); format!("{} · {project}", if n == "boss" { "Boss".into() } else { n }) };
         if channel == "message" && value["from"] == "boss" && value["to"] == "you" {
             let kind = if gist(&text, NOTICE).1 { "boss" } else { "done" };
-            self.push.notify(kind, &json!({ "title": format!("Boss · {project}"), "body": finished(&text), "data": with("chat") }), self.auth(), &live);
+            self.push.notify(kind, &json!({ "title": format!("Boss · {project}"), "body": finished(&text), "data": with("chat") }), &|| self.auth(), &live);
         } else if channel == "message" && value["from"] == "dispatch" && value["to"] == "you" && text.contains("exited unexpectedly") {
-            self.push.notify("error", &json!({ "title": format!("{} · {project}", text.split(" exited unexpectedly").next().unwrap_or("Dispatch")), "body": if tr { "Beklenmedik şekilde durdu" } else { "Stopped unexpectedly" }, "data": with("agents") }), self.auth(), &live);
+            self.push.notify("error", &json!({ "title": format!("{} · {project}", text.split(" exited unexpectedly").next().unwrap_or("Dispatch")), "body": if tr { "Beklenmedik şekilde durdu" } else { "Stopped unexpectedly" }, "data": with("agents") }), &|| self.auth(), &live);
         } else if channel == "question" && js::truthy(&value["question"]) && value["question"]["again"] != true {
-            self.push.notify("approval", &json!({ "title": who, "body": asks_for(&value["question"], tr), "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
+            self.push.notify("approval", &json!({ "title": who, "body": asks_for(&value["question"], tr), "badge": approvals(), "data": with("approvals") }), &|| self.auth(), &live);
         } else if channel == "attention" && js::truthy(&value["reason"]) && value["reason"] != "Exited" {
             std::thread::sleep(Duration::from_millis(1500)); // The question itself comes about now and says more: it goes first, and this one is then left out.
-            self.push.notify("approval", &json!({ "title": who, "body": waits_for(&s(&value["reason"]), tr), "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
+            self.push.notify("approval", &json!({ "title": who, "body": waits_for(&s(&value["reason"]), tr), "badge": approvals(), "data": with("approvals") }), &|| self.auth(), &live);
         } else if channel == "servers-log" && value["status"] == "waiting" {
             let n = s(&value["agent"]); let sv = s(&value["server"]);
-            self.push.notify("approval", &json!({ "title": format!("{} · {project}", if n == "boss" { "Boss".into() } else { n }), "body": if tr { format!("{sv} sunucusunu kullanmak için onayını bekliyor") } else { format!("Needs your OK to use the server {sv}") }, "badge": approvals(), "data": with("approvals") }), self.auth(), &live);
+            self.push.notify("approval", &json!({ "title": format!("{} · {project}", if n == "boss" { "Boss".into() } else { n }), "body": if tr { format!("{sv} sunucusunu kullanmak için onayını bekliyor") } else { format!("Needs your OK to use the server {sv}") }, "badge": approvals(), "data": with("approvals") }), &|| self.auth(), &live);
         } else if channel == "outputs" && let Some(list) = value.as_array() {
             let ids: Vec<String> = list.iter().map(|o| [&o["id"], &o["file"], &o["path"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_default()).collect();
             let seen = self.pushed.lock().unwrap().insert(project_id.into(), ids.clone()); let Some(seen) = seen else { return };
             let fresh: Vec<&Value> = list.iter().zip(&ids).filter(|(_, id)| !seen.contains(id)).map(|(o, _)| o).collect();
             if !fresh.is_empty() { let one = &fresh[0]; let name = if js::truthy(&one["name"]) { s(&one["name"]) } else { js::basename(&[&one["file"], &one["path"]].iter().map(|x| s(x)).find(|x| !x.is_empty()).unwrap_or_default()) };
-                self.push.notify("output", &json!({ "title": project, "body": match (fresh.len(), tr) { (1, false) => format!("New file: {}", short(&name, 70)), (1, true) => format!("Yeni dosya: {}", short(&name, 70)), (n, false) => format!("{n} new files"), (n, true) => format!("{n} yeni dosya") }, "data": with("outputs") }), self.auth(), &live); }
+                self.push.notify("output", &json!({ "title": project, "body": match (fresh.len(), tr) { (1, false) => format!("New file: {}", short(&name, 70)), (1, true) => format!("Yeni dosya: {}", short(&name, 70)), (n, false) => format!("{n} new files"), (n, true) => format!("{n} yeni dosya") }, "data": with("outputs") }), &|| self.auth(), &live); }
         }
     }
     pub fn pair(&self) -> Result<Value> {
@@ -1043,6 +1059,18 @@ fn a_phone_that_signs_out_goes_from_the_list() {
     say("phone:leave"); say("phone:leave"); let until = Instant::now(); while left.lock().unwrap().is_empty() && until.elapsed() < Duration::from_secs(5) { std::thread::sleep(Duration::from_millis(10)); }
     assert_eq!(*left.lock().unwrap(), ["Old phone"]); let d = m.status()["devices"].clone(); assert_eq!((d.as_array().unwrap().len(), &d[0]["name"]), (1, &json!("Tablet"))); assert!(m.st.lock().unwrap().chans.is_empty()); assert!(js::read_json(&dir.join("mobile.json")).unwrap()["devices"]["a"].is_null());
     let _ = std::fs::remove_dir_all(&dir);
+}
+#[test]
+fn a_notification_that_did_not_go_out_is_tried_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst}; let dir = std::env::temp_dir().join(format!("dispatch-push-{}", js::hex(6))); std::fs::create_dir_all(&dir).unwrap();
+    let asked = Arc::new(AtomicUsize::new(0)); let a = asked.clone(); use super::httpd;
+    let port = httpd::serve("127.0.0.1:0", 1 << 20, Arc::new(move |_, stream| if a.fetch_add(1, SeqCst) == 0 { httpd::write(stream, 503, "text/plain", b""); httpd::Reply::Kept } else { httpd::json(200, &json!({ "results": [{ "ok": true }] })) })).unwrap();
+    let p = Push::new(&dir); p.register("d", &json!({ "token": "ab".repeat(32), "prefs": {}, "foreground": false })).unwrap(); let there = Some((format!("http://127.0.0.1:{port}"), "t".to_string(), String::new()));
+    // Without a sign-in (no network), then a busy server, then it goes out: once.
+    let tries = AtomicUsize::new(0); let auth = || if tries.fetch_add(1, SeqCst) == 0 { None } else { there.clone() }; let msg = json!({ "title": "Boss", "body": "Done" });
+    assert_eq!(p.notify_in("done", &msg, &auth, &|_| false, &[1, 1, 1]), 1); assert_eq!((tries.load(SeqCst), asked.load(SeqCst)), (3, 2));
+    // The app was opened meanwhile: it is seen there.
+    let none = || { p.register("d", &json!({ "foreground": true })).unwrap(); None }; assert_eq!(p.notify_in("boss", &msg, &none, &|_| true, &[1]), 0); assert_eq!(asked.load(SeqCst), 2); let _ = std::fs::remove_dir_all(&dir);
 }
 #[test]
 fn a_phone_waits_until_the_computer_allows_it() {

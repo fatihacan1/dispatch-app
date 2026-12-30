@@ -73,10 +73,11 @@ fn trash(f: &Path) -> Result<(), String> {
 pub fn copy(text: &str) -> std::io::Result<()> { use std::io::Write as _; let mut c = Command::new("/usr/bin/pbcopy").env("LANG", "en_US.UTF-8").stdin(Stdio::piped()).spawn()?; c.stdin.take().unwrap().write_all(text.as_bytes())?; c.wait()?; Ok(()) }
 pub fn paste() -> std::io::Result<String> { let o = Command::new("/usr/bin/pbpaste").env("LANG", "en_US.UTF-8").output()?; Ok(String::from_utf8_lossy(&o.stdout).into_owned()) }
 
-/// Keeps the computer from sleeping while it is shared with another one: caffeinate, for as long as Dispatch runs.
+/// Keeps the computer from sleeping while agents work or it is shared with another one: caffeinate, for as long as Dispatch runs. -s also
+/// holds a Mac on mains power that only woke up half, for a message of the phone.
 fn awake(on: bool) {
     static HELD: Mutex<Option<std::process::Child>> = Mutex::new(None); let mut held = HELD.lock().unwrap();
-    if on && held.is_none() { *held = Command::new("/usr/bin/caffeinate").args(["-i", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).spawn().ok(); }
+    if on && held.is_none() { *held = Command::new("/usr/bin/caffeinate").args(["-i", "-s", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).spawn().ok(); }
     else if !on && let Some(mut c) = held.take() { let _ = c.kill(); let _ = c.wait(); }
 }
 
