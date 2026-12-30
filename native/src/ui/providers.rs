@@ -93,11 +93,14 @@ impl Providers {
         if MANY.contains(&p.as_str()) {
             let list = self.accounts_of(&p); let n = list.len();
             for a in &list {
-                let (me, p, id, on) = (me.clone(), p.clone(), g(a, "id"), a["active"] == json!(true));
+                let (me, p, id, on) = (me.clone(), p.clone(), g(a, "id"), a["active"] == json!(true)); let out = a["signedOut"] == json!(true);
                 let extra = [g(a, "email"), g(a, "plan")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
-                let name = if extra.is_empty() { format!("{} (not signed in yet)", g(a, "label")) } else { format!("{} · {extra}", g(a, "label")) };
+                let name = if out && !extra.is_empty() { format!("{} · {extra} (signed out)", g(a, "label")) } else if extra.is_empty() { format!("{} (not signed in yet)", g(a, "label")) } else { format!("{} · {extra}", g(a, "label")) };
                 items.push(Item::new(name, move |_, _, cx| {
-                    if on { return } let (p, id) = (p.clone(), id.clone());
+                    let (p, id) = (p.clone(), id.clone());
+                    // One that is signed out is signed in first; it is the one in use after that.
+                    if out { let _ = me.update(cx, |s, cx| { s.stop_task(cx); let q = p.clone(); s.ask("accounts:login", json!([p, id]), cx, move |s, r, cx| match r { Ok(v) => { s.load_accounts(cx); s.follow(q, "login", g(&v, "terminal"), cx) } Err(e) => s.fail(e, cx) }) }); return }
+                    if on { return }
                     let _ = me.update(cx, |s, cx| s.ask("accounts:activate", json!([p, id]), cx, move |s, r, cx| match r { Ok(_) => { s.load_accounts(cx); s.check(p, cx); } Err(e) => s.fail(e, cx) }));
                 }).on(on));
             }

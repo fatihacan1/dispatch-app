@@ -101,6 +101,11 @@ pub fn unfold(id: impl Into<ElementId>, open: bool, low: f32, full: std::rc::Rc<
     let seen = full.clone(); let meter = canvas(move |b, w, _| { let h = f32::from(b.size.height); if (h - seen.get()).abs() > 0.5 { seen.set(h); let v = w.current_view(); w.on_next_frame(move |_, cx| cx.notify(v)); } }, |_, _, _, _| {}).absolute().inset_0();
     div().relative().w_full().overflow_hidden().with_spring(id, SpringAnimation::new(SpringConfig::new(300., 34., 1.)).to(if open { 1f32 } else { 0f32 }).from(0f32), move |e, v| { let v = v.clamp(0., 1.); e.h(px(low + (full.get() - low).max(0.) * v)).opacity(if low > 0. { 1. } else { v }) }).map_element(move |e| e.child(div().relative().w_full().child(meter).child(body)))
 }
+/// The same for what opens over the last `lap` pixels of the line above it: shut, it takes exactly the room it lies over, so nothing jumps when it comes or goes.
+pub fn unfold_over(id: impl Into<ElementId>, open: bool, lap: f32, full: std::rc::Rc<std::cell::Cell<f32>>, body: AnyElement) -> impl IntoElement {
+    let seen = full.clone(); let meter = canvas(move |b, w, _| { let h = f32::from(b.size.height); if (h - seen.get()).abs() > 0.5 { seen.set(h); let v = w.current_view(); w.on_next_frame(move |_, cx| cx.notify(v)); } }, |_, _, _, _| {}).absolute().inset_0();
+    div().relative().w_full().mt(px(-lap)).overflow_hidden().with_spring(id, SpringAnimation::new(SpringConfig::new(300., 34., 1.)).to(if open { 1f32 } else { 0f32 }).from(0f32), move |e, v| { let v = v.clamp(0., 1.); e.h(px(lap + (full.get() - lap).max(0.) * v)).opacity(v) }).map_element(move |e| e.child(div().relative().w_full().child(meter).child(body)))
+}
 /// Something whose content comes and goes: its height glides to the new one instead of jumping. `full` learns it while it is drawn.
 pub fn settle(id: impl Into<ElementId>, full: std::rc::Rc<std::cell::Cell<f32>>, body: AnyElement) -> impl IntoElement {
     let now = full.get(); let seen = full; let meter = canvas(move |b, w, _| { let h = f32::from(b.size.height); if (h - seen.get()).abs() > 0.5 { seen.set(h); let v = w.current_view(); w.on_next_frame(move |_, cx| cx.notify(v)); } }, |_, _, _, _| {}).absolute().inset_0();

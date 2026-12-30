@@ -65,6 +65,13 @@ pub fn has_login(provider: &str, dir: &str) -> Option<bool> {
         _ => None,
     }
 }
+/// Whether this account still holds a login. Unlike `signedIn` it tells the truth about the first account too; None when nobody knows.
+pub fn login_left(provider: &str, a: &Value) -> Option<bool> {
+    let dir = text(&a["dir"]); if provider == "claude" && a["id"] == "default" && std::env::var_os("CLAUDE_CONFIG_DIR").is_none_or(|v| v.is_empty()) { return Some(truthy(&super::usage::claude_credentials(&dir, true).unwrap_or_default()["claudeAiOauth"]["accessToken"])) }
+    has_login(provider, &dir)
+}
+/// The list with what a person chooses from: who is really signed in, and who can be signed out by itself.
+pub fn told(mut l: Vec<Value>) -> Vec<Value> { for a in &mut l { let p = text(&a["provider"]); let left = login_left(&p, a); a["signedOut"] = (left == Some(false)).into(); a["canSignOut"] = (left == Some(true)).into(); } l }
 /// E-mail and plan from the program's own files; costs nothing.
 pub fn meta(provider: &str, dir: &str) -> (String, String) {
     let none = Default::default(); if dir.is_empty() { return none }

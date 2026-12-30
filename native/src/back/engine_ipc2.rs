@@ -118,7 +118,9 @@ impl Engine {
             "providers:update-info" => providers::update_info(&s(&arg(a, 0)), &s(&arg(a, 1)))?,
             "providers:action" => self.provider_action(&s(&arg(a, 0)), &s(&arg(a, 1)))?.into(),
             "providers:close" => { let n = s(&arg(a, 0)); if let Some(x) = self.shells.remove(&n) { x.terminal.kill(); } true.into() }
-            "accounts:list" => self.accounts().list(arg(a, 0).as_str()).into(),
+            "accounts:list" => accounts::told(self.accounts().list(arg(a, 0).as_str())).into(),
+            "accounts:login" => { let (p, id) = (s(&arg(a, 0)), s(&arg(a, 1))); let x = self.accounts().get(&p, &id).ok_or_else(|| anyhow!("Account not found."))?; self.account_login(&p, x)? }
+            "accounts:signOut" => { let (p, id) = (s(&arg(a, 0)), s(&arg(a, 1))); self.account_sign_out(&p, &id)?; true.into() }
             "accounts:add" => self.account_add(&s(&arg(a, 0)), &arg(a, 1))?,
             "accounts:activate" => { let p = s(&arg(a, 0)); self.accounts().activate(&p, &s(&arg(a, 1)))?; self.account_switched(&p); self.accounts().list(Some(&p)).into() }
             "accounts:rename" => { let p = s(&arg(a, 0)); let l = self.accounts().rename(&p, &s(&arg(a, 1)), &arg(a, 2))?; self.notify("accounts-changed", p.into()); l.into() }
@@ -277,7 +279,22 @@ impl Engine {
         Ok(name)
     }
     fn account_add(&mut self, provider: &str, label: &Value) -> Result<Value> {
-        let account = self.accounts().add(provider, label)?; self.notify("accounts-changed", provider.into());
+        let account = self.accounts().add(provider, label)?; self.notify("accounts-changed", provider.into()); self.account_login(provider, account)
+    }
+    /// Signs one account out and no other. It stays in the list with its conversations and can be signed in again; the agents on it go on with
+    /// an account that is signed in, when there is one.
+    fn account_sign_out(&mut self, provider: &str, id: &str) -> Result<()> {
+        let acc = self.accounts().get(provider, id).ok_or_else(|| anyhow!("Account not found."))?; if accounts::login_left(provider, &acc) != Some(true) { return Ok(()) }
+        let o = self.provider_opts(provider, Some(acc.clone())); let spec = providers::action_spec(&|c| providers::resolve_command(c), provider, "logout", &o)?;
+        let env: Vec<(String, String)> = o.env.iter().map(|(k, v)| (k.clone(), js::lit(Some(v)))).collect(); let p = provider.to_string();
+        self.side_terminal(&format!("provider-{provider}-logout-{id}"), &spec.file, spec.args.clone(), &js::home().to_string_lossy(), env, false, "", None, move |e, _| {
+            forget_check(&p); if accounts::login_left(&p, &acc) == Some(true) { return e.notify("accounts-changed", p.clone().into()) }
+            if js::truthy(&acc["active"]) && let Some(next) = e.accounts().list(Some(&p)).iter().find(|a| a["id"] != acc["id"] && accounts::login_left(&p, a) == Some(true)) { let _ = e.accounts().activate(&p, &s(&next["id"])); }
+            if js::truthy(&acc["active"]) { e.account_switched(&p) } else { e.notify("accounts-changed", p.clone().into()) }
+        }, None)
+    }
+    /// The sign-in page of one account; it becomes the one in use when that is done.
+    fn account_login(&mut self, provider: &str, account: Value) -> Result<Value> {
         let name = format!("provider-{provider}-login-{}", s(&account["id"]));
         let o = providers::Opts { account: Some(account.clone()), ..Default::default() };
         let spec = providers::action_spec(&|c| providers::resolve_command(c), provider, "login", &o)?;
@@ -285,7 +302,7 @@ impl Engine {
         let (p, acc, n2) = (provider.to_string(), account.clone(), name.clone());
         self.side_terminal(&name, &spec.file, spec.args.clone(), &js::home().to_string_lossy(), env, false, "", None, move |e, code| {
             let (email, plan) = accounts::meta(&p, &s(&acc["dir"])); if !email.is_empty() || !plan.is_empty() { let _ = e.accounts().update_meta(&p, &s(&acc["id"]), &json!({ "email": email, "plan": plan })); }
-            let switched = accounts::has_login(&p, &s(&acc["dir"])) != Some(false) && e.accounts().activate(&p, &s(&acc["id"])).is_ok();
+            let switched = accounts::login_left(&p, &acc) != Some(false) && e.accounts().activate(&p, &s(&acc["id"])).is_ok();
             forget_check(&p); e.notify("provider:done", json!({ "id": p, "kind": "login", "exitCode": code, "name": n2 }));
             if switched { e.account_switched(&p) } else { e.notify("accounts-changed", p.clone().into()) }
         }, None)?;

@@ -647,7 +647,7 @@ impl App {
             let id = s(&t["id"]); let quitting = || me.upgrade().is_none_or(|a| a.st.lock().unwrap().quitting);
             let log = js::dispatch_home().join("tools").join(format!("{id}-update.log"));
             if !m.managed(&s(&t["cwd"])) {
-                match super::tool_pull::pull(Path::new(&s(&t["cwd"])), &log) { super::tool_pull::Pulled::Same => {} r => eprintln!("Tool {id}: {r:?}") }
+                match super::tool_pull::pull(Path::new(&s(&t["cwd"])), &log) { super::tool_pull::Pulled::Same => {} r => { use std::io::Write as _; if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&log) { let _ = writeln!(f, "Result: {r:?}"); } eprintln!("Tool {id}: {r:?}") } }
             } else if let Some(new) = known.iter().find(|x| x["id"] == t["id"]) && m.behind(new) && !quitting() {
                 match m.update(new, &log) {
                     Ok(true) => if let Some(a) = me.upgrade() { let mut x = m.entry(new); for k in ["name", "autostart", "agents", "hidden"] { x[k] = t[k].clone(); } if let Err(e) = a.tools.save(&x) { eprintln!("Tool {id}: {e}"); } },

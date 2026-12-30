@@ -22,6 +22,9 @@ fn installer(dir: &Path) -> Option<&'static str> {
     let has = |f: &str| dir.join(f).exists(); if !has("package.json") { return None }
     Some(if has("pnpm-lock.yaml") { "pnpm install --frozen-lockfile" } else if has("yarn.lock") { "yarn install --frozen-lockfile" } else if has("bun.lock") || has("bun.lockb") { "bun install --frozen-lockfile" } else { "npm install --no-save" })
 }
+/// npm writes the lock file anew when it installs, even when nobody changed a package. That is no work of the user's: with nothing else
+/// changed the lock file goes back to how it came. A changed package.json (their own new package) keeps everything as it is.
+fn only_lock(changes: &str) -> bool { !changes.is_empty() && changes.lines().all(|l| l.trim_start().split_once(' ').is_some_and(|(how, f)| how == "M" && f.trim() == "package-lock.json")) }
 fn shell(line: &str) -> Command { let mut c; if cfg!(windows) { c = Command::new("cmd.exe"); c.args(["/d", "/c", line]); } else { c = Command::new("/bin/zsh"); c.args(["-lc", line]); } c }
 
 /// Only a folder that is the repository itself: a tool deep inside a project must not pull that whole project.
@@ -35,7 +38,7 @@ pub fn pull(dir: &Path, log: &Path) -> Pulled {
     let count = |l: &mut File, r: &str| git(dir, 8, l, &["rev-list", "--count", r]).and_then(|n| n.parse::<u32>().ok()); let (Some(new), Some(own)) = (count(l, "HEAD..@{upstream}"), count(l, "@{upstream}..HEAD")) else { return Pulled::Failed("git") };
     if new > 0 {
         if own > 0 { return Pulled::Kept("it has commits of its own") }
-        match git(dir, 20, l, &["status", "--porcelain", "--untracked-files=no"]) { Some(s) if s.is_empty() => {} Some(_) => return Pulled::Kept("it has changes that are not committed"), None => return Pulled::Failed("git") }
+        match git(dir, 20, l, &["status", "--porcelain", "--untracked-files=no"]) { Some(s) if s.is_empty() => {} Some(s) if only_lock(&s) && git(dir, 8, l, &["checkout", "--quiet", "HEAD", "--", "package-lock.json"]).is_some() => {} Some(_) => return Pulled::Kept("it has changes that are not committed"), None => return Pulled::Failed("git") }
         let Some(before) = git(dir, 8, l, &["rev-parse", "HEAD"]) else { return Pulled::Failed("git") };
         // Git itself refuses when a new file would lie over one of the user's that it does not know.
         if git(dir, 60, l, &["merge", "--ff-only", "--quiet", "@{upstream}"]).is_none() { return Pulled::Kept("a file of its own is in the way") }
@@ -62,6 +65,10 @@ mod tests {
         fs::write(dir.join("notes"), "mine").unwrap(); put("v", "4"); assert_eq!(go(), Pulled::New); put("notes", "theirs"); assert!(matches!(go(), Pulled::Kept(_))); assert_eq!(fs::read_to_string(dir.join("notes")).unwrap(), "mine"); fs::remove_file(dir.join("notes")).unwrap(); assert_eq!(go(), Pulled::New);
         // Packages are installed when they changed; a failed one is tried again.
         pack("node -e process.exit(1)"); assert_eq!(go(), Pulled::Failed("install")); assert_eq!(go(), Pulled::Failed("install"), "tried again"); pack(r#"node -e "require('fs').writeFileSync('done','1')""#); assert_eq!(go(), Pulled::New, "{}", said()); assert!(dir.join("done").exists(), "{}", said()); assert!(!dir.join("package-lock.json").exists()); assert_eq!(go(), Pulled::Same);
+        // A lock file npm wrote anew does not hold the tool back; with a package.json of the user's it does.
+        put("package-lock.json", "{}"); assert_eq!(go(), Pulled::New, "{}", said()); fs::write(dir.join("package-lock.json"), "npm").unwrap(); put("v", "4b"); assert_eq!(go(), Pulled::New, "{}", said()); assert_eq!(v(), "4b");
+        let pack_before = fs::read(dir.join("package.json")).unwrap(); fs::write(dir.join("package-lock.json"), "npm").unwrap(); fs::write(dir.join("package.json"), "{}").unwrap(); put("v", "4c"); assert!(matches!(go(), Pulled::Kept(_))); assert_eq!(fs::read_to_string(dir.join("package-lock.json")).unwrap(), "npm");
+        fs::write(dir.join("package.json"), pack_before).unwrap(); assert_eq!(go(), Pulled::New, "{}", said());
         // Commits of the user's own are never merged with others.
         fs::write(dir.join("v"), "own").unwrap(); g(&dir, &["commit", "-qam", "own"]); assert_eq!(go(), Pulled::Same); put("v", "5"); assert!(matches!(go(), Pulled::Kept(_))); assert_eq!(v(), "own");
         let inner = hub.join("tools"); fs::create_dir_all(&inner).unwrap(); assert!(!is_repo(&inner) && !is_repo(Path::new(""))); let _ = fs::remove_dir_all(&base);

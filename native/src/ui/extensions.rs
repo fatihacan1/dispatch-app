@@ -116,8 +116,9 @@ impl Extensions {
         let head = entry(SharedString::from(format!("tool-{id}")), x.name.clone(), Entry { art: Some(x.art), name: x.name, marks: mark.into_iter().collect(), text: x.line, state: x.state, off: false, acts: x.main.into_iter().collect(), open: Some(over), told: x.told, given: x.told }, cx.listener(move |s, _, _, cx| s.unfold(&i2, cx)), cx).child(place(format!("tool-{id}")));
         let full = self.tall.borrow_mut().entry(id.clone()).or_insert_with(|| Rc::new(Cell::new(0.))).clone();
         let fold = there.then(|| { let acts = row().id("fold-acts").flex_wrap().gap(px(6.)).mt(px(6.)).children(x.acts);
-            div().when(x.told, |d| d.mt(px(-20.))).child(motion::unfold(SharedString::from(format!("tool-fold-{id}")), over, 0., full, col().pl(px(56.)).pr(px(32.)).pt(px(4.)).pb(px(24.)).gap(px(10.)).text_size(px(13.5)).line_height(relative(1.55)).text_color(th.text_2).children(x.more).child(acts).into_any_element())) });
-        col().child(head).children(fold).into_any_element()
+            motion::unfold_over(SharedString::from(format!("tool-fold-{id}")), over, if x.told { 20. } else { 0. }, full, col().pl(px(70.)).pr(px(46.)).pt(px(4.)).pb(px(24.)).gap(px(10.)).text_size(px(13.5)).line_height(relative(1.55)).text_color(th.text_2).children(x.more).child(acts).into_any_element()) });
+        // One plate under the line and what is open under it; it grows outwards, so no word leaves its line.
+        col().id(SharedString::from(format!("card-{id}"))).mx(px(-14.)).rounded(px(16.)).feel(th.text.opacity(0.045), transparent_black()).child(head).children(fold).into_any_element()
     }
     fn words(&self, lines: &[String]) -> Vec<AnyElement> { lines.iter().filter(|l| !l.is_empty()).map(|l| div().flex_none().max_w(px(640.)).child(l.clone()).into_any_element()).collect() }
     /// Whisper, WhisperTurbo-FP or Qwen3-ASR. Only one listens: switching one on lets the other's knob glide off.

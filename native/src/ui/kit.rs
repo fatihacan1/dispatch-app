@@ -155,12 +155,12 @@ pub struct Entry { pub art: Option<AnyElement>, pub name: String, pub marks: Vec
     pub open: Option<bool>, /// The word about it stands in what opens under it, so it steps back there.
     pub told: bool, /// The name is not a word of the app.
     pub given: bool }
-/// The plate under the pointer grows outwards, so no word leaves its line.
+/// The plate under the pointer is drawn by what holds the line, together with what opens under it.
 pub fn entry(id: impl Into<SharedString>, label: impl Into<SharedString>, e: Entry, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, cx: &App) -> Press {
     let th = t(cx); let id = id.into(); let id2 = id.clone(); let low = if e.off { th.text_3 } else { th.text };
     let chev = e.open.map(|o| icon("chevron-down", 16., th.text_3).with_spring((id.clone(), 3usize), SpringAnimation::new(SpringConfig::new(300., 34., 1.)).to(if o { 180f32 } else { 0f32 }), |e, v| e.with_transformation(Transformation::rotate(radians(v.to_radians())))));
     let acts = (!e.acts.is_empty()).then(|| row().id("acts").flex_none().gap(px(4.)).children(e.acts).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| cx.stop_propagation()));
-    row().id(id.clone()).group(id).control(label).relative().mx(px(-14.)).px(px(14.)).min_h(px(64.)).py(px(10.)).gap(px(16.)).rounded(px(16.)).cursor_pointer().soft(th.text.opacity(0.045)).children(e.art.map(|a| row().size(px(40.)).flex_none().justify_center().child(a)))
+    row().id(id.clone()).group(id).control(label).relative().px(px(14.)).min_h(px(64.)).py(px(10.)).gap(px(16.)).cursor_pointer().children(e.art.map(|a| row().size(px(40.)).flex_none().justify_center().child(a)))
         .child(col().flex_1().min_w_0().gap(px(3.)).child(row().gap(px(8.)).child((if e.given { spelled(e.name, 19., cx) } else { display(e.name, 19., cx) }).min_w_0().truncate().text_color(low)).children(e.marks)).when(!e.text.is_empty(), |d| d.child(div().truncate().text_size(px(13.)).text_color(if e.off { th.text_3 } else { th.text_2 }).child(e.text).map(|x| if e.told { x.with_spring((id2, 4usize), SpringAnimation::new(SpringConfig::new(420., 42., 1.)).to(if e.open == Some(true) { 0f32 } else { 1f32 }), |e, v| e.opacity(v.clamp(0., 1.))).into_any_element() } else { x.into_any_element() }))))
         .when(!e.state.is_empty(), |d| d.child(div().flex_none().max_w(px(240.)).truncate().text_size(px(13.)).text_color(th.text_2).child(tr(e.state)))).children(acts).children(chev).on_click(click)
 }

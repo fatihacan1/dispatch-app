@@ -622,6 +622,15 @@ impl Mobile {
                 let (p, id) = (s(&a(0)), s(&a(1))); let list = call("accounts:list", json!([p]))?; let x = list.as_array().and_then(|l| l.iter().find(|x| x["provider"] == p.as_str() && x["id"] == id.as_str())).ok_or_else(|| anyhow!("This account is not there any more."))?;
                 if x["active"] != true { call("accounts:activate", json!([p, id]))?; self.event("accounts:changed", json!({ "provider": p })); } Self::map_accounts(&call("accounts:list", json!([]))?)
             }
+            // (provider, account): signs out exactly this one. Asked again it finds it signed out already and does nothing.
+            "accounts:signOut" => {
+                let (p, id) = (s(&a(0)), s(&a(1))); let look = || -> Result<Value> { call("accounts:list", json!([p]))?.as_array().and_then(|l| l.iter().find(|x| x["provider"] == p.as_str() && x["id"] == id.as_str()).cloned()).ok_or_else(|| anyhow!("This account is not there any more.")) };
+                let x = look()?; if x["signedOut"] != true {
+                    if x["canSignOut"] != true { bail!("Sign out of this account on the computer.") } call("accounts:signOut", json!([p, id]))?;
+                    let end = Instant::now() + Duration::from_secs(15); while look()?["signedOut"] != true { if Instant::now() > end { bail!("The account is still signed in. Try it on the computer.") } std::thread::sleep(Duration::from_millis(150)); }
+                    self.event("accounts:changed", json!({ "provider": p }));
+                } Self::map_accounts(&call("accounts:list", json!([]))?)
+            }
             // (project, key): the same agents, an empty conversation. The same wish again, or another one right behind it, does not clear the new chat too.
             "chat:new" => {
                 let (p, key) = (s(&a(0)), s(&a(1))); if p.is_empty() || key.is_empty() { bail!("Which project?") }
@@ -704,7 +713,7 @@ impl Mobile {
             _ => bail!("Not available on this desktop: {ch}"),
         })
     }
-    fn map_accounts(l: &Value) -> Value { l.as_array().into_iter().flatten().map(|x| json!({ "provider": s(&x["provider"]), "id": s(&x["id"]), "label": s(&x["label"]), "email": s(&x["email"]), "plan": s(&x["plan"]), "active": x["active"] == true, "signedIn": x["signedIn"] != false })).collect::<Vec<_>>().into() }
+    fn map_accounts(l: &Value) -> Value { l.as_array().into_iter().flatten().map(|x| json!({ "provider": s(&x["provider"]), "id": s(&x["id"]), "label": s(&x["label"]), "email": s(&x["email"]), "plan": s(&x["plan"]), "active": x["active"] == true, "signedIn": x["signedIn"] != false && x["signedOut"] != true, "canSignOut": x["canSignOut"] == true })).collect::<Vec<_>>().into() }
     fn vault_page(&self) -> Result<Value> { let r = (self.call)("vault-ui:list", json!([]))?; if js::truthy(&r["error"]) { bail!("{}", s(&r["error"])) } Ok(r) }
     /// Which of the listed notes point to each other, as their places in the list, each pair once. A link to a note the phone may not see is left out.
     fn vault_links(r: &Value, notes: &[Value]) -> Vec<[usize; 2]> {
@@ -818,7 +827,7 @@ fn a_phone_switches_the_provider_of_the_boss() {
     let go = |p: &str| m.api("boss:switch", &json!([p, ""]), "phone");
     assert!(go("").is_err()); assert!(go("nobody").is_err()); assert_eq!(go("claude").unwrap()[0]["provider"], "claude"); assert_eq!(count.load(Ordering::SeqCst), 0);
     assert_eq!(go("codex").unwrap()[0]["provider"], "codex"); assert_eq!(count.load(Ordering::SeqCst), 1);
-    assert_eq!(PROTOCOL["api"], 12); assert_eq!(PROTOCOL["channels"]["chat:older"]["since"], 12); assert_eq!(PROTOCOL["channels"]["outputs:about"]["since"], 11); assert_eq!(PROTOCOL["channels"]["changes:diff"]["since"], 10); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
+    assert_eq!(PROTOCOL["api"], 13); assert_eq!(PROTOCOL["channels"]["accounts:signOut"]["since"], 13); assert_eq!(PROTOCOL["channels"]["chat:older"]["since"], 12); assert_eq!(PROTOCOL["channels"]["outputs:about"]["since"], 11); assert_eq!(PROTOCOL["channels"]["changes:diff"]["since"], 10); assert_eq!(PROTOCOL["channels"]["chat:new"]["since"], 8); assert_eq!(PROTOCOL["channels"]["servers:stats"]["since"], 7); assert_eq!(PROTOCOL["channels"]["chat:sendFiles"]["since"], 4); assert_eq!(PROTOCOL["channels"]["boss:switch"]["since"], 3);
 }
 
 #[test]
@@ -1001,6 +1010,15 @@ fn a_phone_switches_the_account() {
     let go = |id: &str| m.api("accounts:switch", &json!(["claude", id]), "phone"); let l = m.api("accounts:list", &json!([]), "phone").unwrap(); assert!(!l.to_string().contains("secret"), "{l}");
     assert!(go("nobody").is_err()); assert!(go("default").is_ok()); assert_eq!(times(&log, "accounts:activate"), 0);
     for _ in 0..3 { assert_eq!(go("acc-1").unwrap()[1]["active"], true); } assert_eq!(times(&log, "accounts:activate"), 1);
+}
+#[test]
+fn a_phone_signs_out_the_account_it_names() {
+    let out = Arc::new(Mutex::new(Vec::<String>::new())); let o = out.clone();
+    let (m, log) = phone_with(move |ch, a| { let gone = o.lock().unwrap().clone(); Ok(match ch {
+        "accounts:list" => ["default", "acc-1", "acc-2"].map(|id| { let off = gone.iter().any(|g| g == id); json!({ "provider": "claude", "id": id, "label": id, "dir": "/secret/place", "active": id == "default", "signedIn": true, "signedOut": off, "canSignOut": !off && id != "acc-2" }) }).to_vec().into(),
+        "accounts:signOut" => { o.lock().unwrap().push(s(&a[1])); true.into() } _ => json!({}) }) });
+    let go = |id: &str| m.api("accounts:signOut", &json!(["claude", id]), "phone"); assert!(go("nobody").is_err()); assert!(go("acc-2").is_err()); assert_eq!(times(&log, "accounts:signOut"), 0);
+    for _ in 0..3 { let l = go("acc-1").unwrap(); assert_eq!((&l[0]["signedIn"], &l[1]["signedIn"]), (&json!(true), &json!(false))); assert_eq!(l[1]["canSignOut"], false); assert!(!l.to_string().contains("secret")); } assert_eq!(times(&log, "accounts:signOut"), 1); assert_eq!(*out.lock().unwrap(), ["acc-1"]);
 }
 #[test]
 fn a_phone_waits_until_the_computer_allows_it() {
