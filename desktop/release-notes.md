@@ -1,4 +1,4 @@
-0.2.75
-- Pairing a phone has a window of its own: the code, the question whether the phone may connect, and that it is connected, each with its own picture and colour.
-- A phone that signs out of this computer goes from the list by itself, and Dispatch tells you.
-- A film or picture an agent has just finished always shows up in the outputs and on the phone; one could be left out when a passing file had a longer name.
+0.2.76
+- A notification that could not go out, because the network was away for a moment, is tried again until it does.
+- The computer stays awake while agents work and for ten minutes after, so an answer and its notification still reach your phone.
+- Gmail and Outlook are among the plugins: agents find, read and sort mail and write drafts; sending stays with you. Both need an ID of your own from Google or Microsoft once, and the window leads you there.
