@@ -144,6 +144,7 @@ impl Engine {
             "screen" => self.show_screen(&name())?,
             "start" => self.start_call(&arg(a, 0), arg(a, 1).as_str())?,
             "operation:reset" => self.reset()?,
+            "boss:ensure" => self.ensure_boss(js::truthy(&arg(a, 0)))?.into(),
             "templates:save-agent" => {
                 let (an, nm, scope) = (name(), arg(a, 1), s(&arg(a, 2)));
                 let Some(sv) = self.saved(&an) else { bail!("Agent {an} is not on this team.") }; let t = sv["template"].clone();
@@ -223,6 +224,20 @@ impl Engine {
         let names: Vec<&str> = if self.demo { vec!["boss", "scout", "coder"] } else { vec!["boss"] };
         for n in &names { let t = if *n == "boss" { template.clone() } else { json!({ "provider": template["provider"], "model": "", "body": "" }) }; self.start_agent(n, &t, None, false, true)?; }
         Ok(json!(names))
+    }
+    /// A project that is open has its boss: the last chat goes on, or a first one starts with the boss that Home would offer.
+    /// `fresh`: a new chat is wanted, not the last one. True when something was started; a chat that is open stays as it is.
+    fn ensure_boss(&mut self, fresh: bool) -> Result<bool> {
+        if self.demo || !self.roster().is_empty() { return Ok(false) }
+        if self.needs_folder { bail!("Choose a project folder first.") }
+        let last = self.list_operations().into_iter().find(|o| !fresh && o["agents"].as_array().is_some_and(|l| l.iter().any(|x| x["name"] == "boss")));
+        if let Some(o) = last { self.resume(&s(&o["id"]))?; }
+        else {
+            let Some(b) = templates::list(Path::new(&self.workspace)).into_iter().find(|t| t["extra"]["role"] == "boss") else { bail!("Choose a boss template") };
+            // A chat without agents would be taken for one that is open.
+            if let Err(e) = self.start_call(&b, None) { if self.roster().is_empty() && let Some(id) = self.op_id() { self.operation = None; let _ = fs::remove_file(self.operations_dir().join(format!("{id}.json"))); } return Err(e) }
+        }
+        self.notify("operation-started", json!({ "id": self.op_id() })); Ok(true)
     }
     fn reset(&mut self) -> Result<Value> {
         if self.roster().is_empty() { bail!("No operation is open.") }
@@ -470,5 +485,16 @@ fn a_boss_is_not_stopped_for_a_provider_that_cannot_start() {
     for (p, why) in [("nobody", "Unknown provider"), ("gemini", "not installed")] {
         assert!(e.boss_switch(&json!({ "provider": p })).unwrap_err().to_string().contains(why)); let b = e.saved("boss").unwrap(); assert_eq!((s(&b["provider"]), s(&b["sessionId"])), ("claude".into(), "keep".into()));
     }
+    let _ = fs::remove_dir_all(root);
+}
+#[test]
+fn a_boss_that_cannot_start_leaves_no_empty_chat() {
+    let root = std::env::temp_dir().join(format!("dispatch-ensure-{}", js::hex(6))); let d = root.join(".dispatch").join("agents"); fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("boss.md"), "---\nname: boss\nprovider: local\nrole: boss\n---\n\nx\n").unwrap();
+    let (mut e, _) = super::engine::isolated_test_engine(&root, Default::default());
+    assert!(e.ensure_boss(false).unwrap_err().to_string().contains("Local AI")); assert!(e.operation.is_none() && e.list_operations().is_empty());
+    // One that is open stays as it is.
+    e.new_operation(); let id = e.op_id(); e.operation.as_mut().unwrap()["agents"] = json!([{ "name": "boss", "provider": "claude", "template": { "provider": "claude" } }]);
+    assert!(!e.ensure_boss(false).unwrap() && !e.ensure_boss(true).unwrap()); assert_eq!(e.op_id(), id);
     let _ = fs::remove_dir_all(root);
 }

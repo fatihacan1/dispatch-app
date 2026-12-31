@@ -417,9 +417,9 @@ impl Mobile {
         let (from, to) = (s(&value["from"]), s(&value["to"]));
         if channel == "message" && ((from == "boss" && to == "you") || (["you", "user"].contains(&from.as_str()) && to == "boss")) { self.event_api("chat:update", &format!("chat:{project}"), "chat:update", json!([project])); }
         // A new chat, started here or on another phone.
-        if channel == "operation-reset" { self.event_api("chat:update", &format!("chat:{project}"), "chat:update", json!([project])); self.event_lazy("approvals:changed", &format!("approvals:{project}"), Lazy::Value(json!({ "projectId": project }))); }
+        if channel == "operation-reset" || channel == "operation-started" { self.event_api("chat:update", &format!("chat:{project}"), "chat:update", json!([project])); self.event_lazy("approvals:changed", &format!("approvals:{project}"), Lazy::Value(json!({ "projectId": project }))); }
         if channel == "accounts-changed" { self.event("accounts:changed", json!({ "provider": s(value) })); }
-        if ["agent-action", "starting", "enlisted", "attention", "question", "activity", "operation-reset"].contains(&channel) { self.event_lazy("agents:changed", &format!("agents:{project}"), Lazy::Value(json!({ "projectId": project }))); }
+        if ["agent-action", "starting", "enlisted", "attention", "question", "activity", "operation-reset", "operation-started"].contains(&channel) { self.event_lazy("agents:changed", &format!("agents:{project}"), Lazy::Value(json!({ "projectId": project }))); }
         if channel == "attention" || channel == "question" || channel == "servers-log" { self.event_lazy("approvals:changed", &format!("approvals:{project}"), Lazy::Value(json!({ "projectId": project }))); }
         if self.push.registered() > 0 && let Some(me) = self.me.upgrade() { let (p, c, v) = (project.to_string(), channel.to_string(), value.clone()); std::thread::spawn(move || me.push_for(&p, &c, &v)); }
     }
@@ -602,12 +602,12 @@ impl Mobile {
             "phone:leave" => json!({ "ok": true }),
             "tabs:list" => self.tabs()?,
             "tabs:switch" => { let id = self.tab_id(&a(0)).ok_or_else(|| anyhow!("Project is not open"))?; call("tabs:activate", json!([id]))?; self.tabs()? }
-            "tabs:open" => { call("tabs:open", json!([s(&a(0))]))?; self.tabs()? }
+            "tabs:open" => { call("tabs:open", json!([s(&a(0))]))?; let _ = self.on(&a(0), "boss:ensure", json!([])); /* what went wrong is said with the first message */ self.tabs()? }
             "tabs:close" => { if let Some(id) = self.tab_id(&a(0)) { call("tabs:close", json!([id]))?; } self.tabs()? }
             "chat:list" => self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into(),
             // What was said before the oldest message the phone has: it asks again while somebody scrolls up. Fewer than it asked for: that was the beginning.
             "chat:older" => self.on(&a(0), "chat:recent", json!([OLDER, s(&a(1))]))?.as_array().into_iter().flatten().filter(|_| js::truthy(&a(1))).map(Self::map_chat).collect::<Vec<_>>().into(),
-            "chat:send" => { let t = js::trim(&s(&a(0))).to_string(); if t.is_empty() { bail!("Empty message") } self.on(&a(1), "send", json!(["boss", format!("[via Mobile] {t}")]))?; self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into() }
+            "chat:send" => { let t = js::trim(&s(&a(0))).to_string(); if t.is_empty() { bail!("Empty message") } self.on(&a(1), "boss:ensure", json!([]))?; self.on(&a(1), "send", json!(["boss", format!("[via Mobile] {t}")]))?; self.on(&a(1), "chat:recent", json!([80]))?.as_array().into_iter().flatten().map(Self::map_chat).collect::<Vec<_>>().into() }
             // Pictures and files from the phone: copied to the chat's attachments and named in the message, as the window does it.
             "chat:sendFiles" => {
                 let files = a(2).as_array().filter(|l| !l.is_empty() && l.iter().all(|f| f["data"].as_str().is_some_and(|d| !d.is_empty()))).cloned().ok_or_else(|| anyhow!("The file did not arrive."))?;
@@ -667,7 +667,7 @@ impl Mobile {
                 let (p, key) = (s(&a(0)), s(&a(1))); if p.is_empty() || key.is_empty() { bail!("Which project?") }
                 let mut f = self.fresh.lock().unwrap(); let t = js::now(); f.retain(|_, at| t - *at < 600_000); let mark = format!("{p}|{key}");
                 if !f.contains_key(&mark) && f.get(&p).is_none_or(|at| t - *at > 3000) {
-                    let made = self.on(&a(0), "operation:reset", json!([]))?; f.insert(mark.clone(), js::now()); f.insert(p, js::now());
+                    let made = if self.on(&a(0), "boss:ensure", json!([true]))? == true { json!([]) } else { self.on(&a(0), "operation:reset", json!([]))? }; f.insert(mark.clone(), js::now()); f.insert(p, js::now());
                     let bad: Vec<String> = made.as_array().into_iter().flatten().filter_map(|x| x["error"].as_str().map(String::from)).collect(); if !bad.is_empty() { bail!("{}", bad.join(" ")) }
                 }
                 // One that was left out counts as done too: asked again later it must not clear what was said since.
@@ -899,7 +899,7 @@ fn a_photo_from_the_phone_reaches_the_boss_as_a_file() {
     let m = Mobile::new(&std::env::temp_dir().join("dispatch-no-mobile-files"), Box::new(move |ch, args| { log.lock().unwrap().push((ch.to_string(), args.clone())); Ok(match ch { "attachments:save" => json!(["/x/attachments/1-photo.jpg"]), "chat:recent" => json!([]), _ => json!({}) }) }));
     m.api("chat:sendFiles", &json!(["Bak", "", [{ "name": "photo.jpg", "data": "AAAA" }]]), "").unwrap();
     let l = seen.lock().unwrap(); assert_eq!(l[0].0, "attachments:save"); assert_eq!(l[0].1[0][0]["name"], "photo.jpg");
-    assert_eq!(l[1].1[1], "[via Mobile] Bak\n\nAttachments (open these files):\n- /x/attachments/1-photo.jpg"); drop(l);
+    assert_eq!(l.iter().find(|x| x.0 == "send").unwrap().1[1], "[via Mobile] Bak\n\nAttachments (open these files):\n- /x/attachments/1-photo.jpg"); drop(l);
     assert!(m.api("chat:sendFiles", &json!(["Bak", "", []]), "").is_err());
 }
 
@@ -1031,6 +1031,17 @@ fn a_new_chat_from_the_phone_is_made_once() {
     std::thread::scope(|sc| { for k in ["a", "a", "b", "c"] { let new = &new; sc.spawn(move || assert_eq!(new(k).unwrap(), json!([]))); } });
     assert_eq!(times(&log, "operation:reset"), 2); m.fresh.lock().unwrap().insert("/p".into(), js::now() - 5000);
     assert!(new("a").is_ok()); assert_eq!(times(&log, "operation:reset"), 2); assert!(new("d").is_ok()); assert_eq!(times(&log, "operation:reset"), 3);
+}
+#[test]
+fn a_message_from_the_phone_finds_a_boss() {
+    let up = Arc::new(Mutex::new(false)); let u = up.clone();
+    let (m, log) = phone_with(move |ch, _| Ok(match ch { "boss:ensure" => json!(!std::mem::replace(&mut *u.lock().unwrap(), true)), _ => json!([]) }));
+    for t in ["hi", "again"] { m.api("chat:send", &json!([t, "/p"]), "phone").unwrap(); }
+    let order: Vec<String> = log.lock().unwrap().iter().map(|(c, _)| c.clone()).filter(|c| c != "chat:recent").collect(); assert_eq!(order, ["boss:ensure", "send", "boss:ensure", "send"]);
+    // A new chat where none ever was: the boss that starts is the new chat, nothing is left to clear.
+    *up.lock().unwrap() = false; m.api("chat:new", &json!(["/p", "k"]), "phone").unwrap(); assert_eq!(times(&log, "operation:reset"), 0);
+    let (m, log) = phone_with(|ch, _| if ch == "boss:ensure" { bail!("Configure Local AI in Providers first.") } else { Ok(json!([])) });
+    assert!(m.api("chat:send", &json!(["hi", "/p"]), "phone").unwrap_err().to_string().contains("Local AI")); assert_eq!(times(&log, "send"), 0);
 }
 #[test]
 fn a_phone_switches_the_account() {

@@ -1,7 +1,7 @@
 //! One open project (a tab in the window): its workspace, operation, agents and calls. One engine per tab, so every project's agents keep
 //! running while another tab is in front. Everything an engine owns lives on one thread of its own, like the old core's event loop: calls,
 //! terminal output, file changes and timers all arrive there as jobs, one after the other, so no state is ever shared between threads.
-use super::{js, small::parse_message, tasks};
+use super::{js, small::{self, parse_message}, tasks};
 use anyhow::{Result, anyhow};
 use serde_json::{Map, Value, json};
 use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::{Arc, mpsc}, time::{Duration, Instant}};
@@ -294,7 +294,7 @@ impl Engine {
         op["segments"].as_array().into_iter().flatten().flat_map(|seg| {
             let start = (seg["start"].as_u64().unwrap_or(0) as usize).min(log.len()); let end = seg["end"].as_u64().map_or(log.len(), |e| e as usize).clamp(start, log.len());
             String::from_utf8_lossy(&log[start..end]).split('\n').filter_map(parse_message).collect::<Vec<_>>()
-        }).map(|mut m| { if tg.contains(&s(&m["id"])) && !js::truthy(&m["via"]) { m["via"] = "telegram".into(); } m }).collect()
+        }).map(|mut m| { if tg.contains(&s(&m["id"])) && !js::truthy(&m["via"]) { m["via"] = "telegram".into(); } if m["to"] == "you" && let (true, t) = small::no_reply(&s(&m["text"])) { m["text"] = t.into(); } m }).filter(|m| m["to"] != "you" || m["text"] != "").collect()
     }
     /// A reply also sent to Telegram: marked on the message and remembered by id.
     pub fn mark_telegram(&mut self, msg: &mut Value) {

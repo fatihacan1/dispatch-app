@@ -82,7 +82,7 @@ impl Store {
                         if let Some(w) = info["workspace"].as_str() { s.project = w.into(); crate::core::set_project(Some(&s.project)); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
                         s.needs_folder = info["needsFolder"] == json!(true) || std::env::var_os("DISPATCH_NATIVE_GATE").is_some(); cx.emit(Feed::Note("opened".into(), json!(!r.is_null()))); if !r.is_null() { s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } }
                         for a in s.agents.clone() { s.started(a.name, cx); }
-                        s.refresh(cx); true
+                        s.refresh(cx); if r.is_null() && !s.needs_folder { s.act("boss:ensure", json!([]), cx); } true
                     }
                     Err(e) if e.to_string() == crate::core::OTHER => { cx.quit(); false }
                     Err(e) => { s.link = Link::Failed(e.to_string()); cx.notify(); false }
@@ -209,6 +209,8 @@ impl Store {
             "question" => { if v["question"].is_null() { self.questions.remove(&name); } else { self.questions.insert(name, v["question"].clone()); } }
             // The same team in a new chat. Without its id the next look at this project took the chat for another one and dropped what was going on in it.
             "operation-reset" => { self.operation = v["id"].as_str().map(Into::into); self.title = v["title"].as_str().unwrap_or("").into(); self.clear_chat(); }
+            // A boss that started by itself, here or because the phone wrote. A project behind is read when it is shown.
+            "operation-started" => { self.reopen(cx); return }
             "core:gone" => { cx.quit(); return }
             "tab-shown" => { self.show_tab(&v, cx); return }
             "tab-loaded" => {
@@ -351,6 +353,7 @@ impl Store {
             let first = s.operation.is_none() && any; if !same { s.operation = None; cx.emit(Feed::Note("opened".into(), json!(any))); if !any { s.opening = None; }
             if let Some(w) = info["workspace"].as_str() { s.take_folder(w.into()); }
             s.agents.clear(); if first { s.messages.clear(); } else { s.clear_chat(); } s.pages.clear(); s.templates = Value::Null; s.selected = "boss".into(); } s.refresh(cx);
+            if !any && !s.needs_folder { s.act("boss:ensure", json!([]), cx); }
             if let Some(id) = info["operations"][0]["id"].as_str() { if s.opening.is_some() { s.opening = Some("Resuming operation"); } s.call("operations:resume", json!([id]), cx, move |s, r, cx| { if s.turn != turn { return } s.opening = None; s.take_operation(&r["operation"]); s.take_messages(&r["messages"]); if !same { for a in s.agents.clone() { s.started(a.name, cx); } } }); }
         });
     }

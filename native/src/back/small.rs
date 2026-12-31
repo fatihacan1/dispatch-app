@@ -37,6 +37,19 @@ pub fn migrate(base: &str) -> Result<String> {
 }
 
 /// A bus message must have an id, a sender, a receiver and a text, all of them text.
+/// NO_REPLY tells Dispatch that a turn has nothing for the user. Agents also put it under or over a sentence: (was it there, the text without it).
+pub fn no_reply(text: &str) -> (bool, String) {
+    use std::sync::LazyLock; static MARK: LazyLock<[regex::Regex; 2]> = LazyLock::new(|| [r"(^|\n|[.!?…:)]\s)\s*[`*]*NO_REPLY[`*]*\.?\s*$", r"^\s*[`*]*NO_REPLY[`*]*\.?[ \t]*(?:\r?\n|$)"].map(|r| regex::Regex::new(r).unwrap()));
+    if !text.contains("NO_REPLY") { return (false, text.into()) }
+    let t = MARK[0].replace(text, "$1"); let t = MARK[1].replace(&t, ""); if t == text { (false, text.into()) } else { (true, t.trim().into()) }
+}
+#[test]
+fn the_silent_mark_is_never_part_of_a_text() {
+    let is = |t: &str, m: bool, r: &str| assert_eq!(no_reply(t), (m, r.to_string()), "{t}");
+    for t in ["NO_REPLY", " NO_REPLY.\n", "`NO_REPLY`", "**NO_REPLY**"] { is(t, true, ""); }
+    is("Tests go on.\n\nNO_REPLY", true, "Tests go on."); is("Tests go on. NO_REPLY", true, "Tests go on."); is("NO_REPLY\n\nTests go on.", true, "Tests go on.");
+    for t in ["", "Hello", "Agents end with NO_REPLY", "NO_REPLY is a mark.", "The mark NO_REPLY was shown."] { is(t, false, t); }
+}
 pub fn parse_message(text: &str) -> Option<Value> { let m: Value = serde_json::from_str(text).ok()?; ["id", "from", "to", "text"].iter().all(|k| m[*k].is_string()).then_some(m) }
 
 /// What JavaScript's `Number(v)` makes of a JSON value (NaN when it is not a number).

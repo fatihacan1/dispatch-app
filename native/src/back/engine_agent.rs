@@ -1,5 +1,5 @@
 //! An agent of the engine: its CLI in a terminal of its own, what its screen and transcript say, and how messages get into its prompt.
-use super::{accounts, activity, attention, engine::{Engine, Item, TimerId, now}, js, providers, pty, screen, small::parse_message, templates, workflows};
+use super::{accounts, activity, attention, engine::{Engine, Item, TimerId, now}, js, providers, pty, screen, small::{self, parse_message}, templates, workflows};
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -164,7 +164,7 @@ impl Engine {
             format!("{} and {name}",enlisted_by.unwrap_or("user"))
         } else { roster.iter().map(|n| format!("{n} ({})", if self.saved(n).is_some_and(|a| js::truthy(&a["stopped"])) { "stopped" } else if self.processes.has(n) || n == name { "running" } else { "starting" })).collect::<Vec<_>>().join(", ") };
         let report_to = if name == "boss" { "you (the user)".to_string() } else { match enlisted_by { Some(b) if !b.is_empty() && b != "user" => b.into(), _ => "boss".into() } };
-        let how = if direct { format!("The user reads your replies in the Dispatch chat exactly as you write them here, rendered as Markdown. {}, simply write your answer as your normal final reply: use short paragraphs, headings, lists, tables and code blocks where they help. When a turn was started by another agent's message or a background event (a monitor, a task notification) and there is nothing new the user needs to know, end the turn with exactly NO_REPLY and nothing else: Dispatch does not show it. Never use NO_REPLY to answer the user's own message. Never run dispatch send --to you; that would show the user a second, unformatted copy. Use dispatch send only for other agents: when another agent gave you the task or you need its input, report with dispatch send --to <agent> \"<report>\".", if name == "boss" { "To talk to the user" } else { "When a message is from you (the user)" }) }
+        let how = if direct { format!("The user reads your replies in the Dispatch chat exactly as you write them here, rendered as Markdown. {}, simply write your answer as your normal final reply: use short paragraphs, headings, lists, tables and code blocks where they help. When a turn was started by another agent's message or a background event (a monitor, a task notification) and there is nothing new the user needs to know, end the turn with exactly NO_REPLY and nothing else, no status line before it: Dispatch does not show it. Never use NO_REPLY to answer the user's own message. Never run dispatch send --to you; that would show the user a second, unformatted copy. Use dispatch send only for other agents: when another agent gave you the task or you need its input, report with dispatch send --to <agent> \"<report>\".", if name == "boss" { "To talk to the user" } else { "When a message is from you (the user)" }) }
             else { "When you finish a task or need input, report to the requester using dispatch send --to <requester> \"<short report>\". For a message from you, run dispatch send --to you \"<short report>\"; for a message from another agent, use that agent's name.".into() };
         let ui = self.ui();
         let boss_part = if name == "boss" { format!("\n{}\nAvailable providers (plan and notes are supplied by the user):\n{provider_text}\nTemplate catalogue:\n{catalogue}\nUse the exact scope:name shown above for dispatch spawn --template <scope:name> --name <id> --task <task> and dispatch template create --name <name> --provider <provider> --description <description> --role <prompt>.{}{}", boss_delegation(&s(&ui.get("bossDelegation").cloned().unwrap_or_default())), workflows::catalogue_for(&all_workflows), self.telegram_help("boss")) } else if self.tg_owner().as_deref() == Some(name) { self.telegram_help(name) } else { String::new() };
@@ -858,7 +858,7 @@ impl Engine {
     // ── Turns ──
     pub fn on_turn(&mut self, name: &str, serial: u64, mut e: Value) {
         if !self.same(name, serial) { return }
-        let steps = e["steps"].as_array().cloned().unwrap_or_default();
+        let mut steps = e["steps"].as_array().cloned().unwrap_or_default();
         { let a = self.agent(name).unwrap(); if e.get("turn").is_none() && !steps.is_empty() && a.turn_known && !a.turn { e["turn"] = true.into(); } }
         let turn = e.get("turn").and_then(Value::as_bool);
         let tools = steps.iter().filter(|x| x["kind"] == "tool").count() as i64; let answered = e["answered"].as_array().map_or(0, Vec::len) as i64;
@@ -877,14 +877,15 @@ impl Engine {
             if self.agent(name).unwrap().question.as_ref().is_some_and(|q| js::truthy(&q["kind"])) { self.clear_question(name); }
             let went = if js::truthy(&e["interrupted"]) { "Stopped before it finished".to_string() } else if js::truthy(&e["error"]) { let f = s(&e["final"]); if f.is_empty() { "The agent reported an error".into() } else { f } } else { String::new() };
             for r in self.runs.iter_mut().filter(|r| r.to == name && r.delivered != 0) { r.why = went.clone(); }
-            let fin = s(&e["final"]); let no_reply = re!(r"^\s*NO_REPLY\s*\.?\s*$").is_match(&fin);
-            let quiet = name == "boss" && no_reply;
+            let raw = s(&e["final"]); let (marked, fin) = small::no_reply(&raw);
             let (direct, last_from, last_text, told) = { let a = self.agent(name).unwrap(); (a.direct, a.last_from.clone(), a.last_text.clone(), a.told_you) };
+            // With words beside the mark: the user's own question still gets them, a check that ran by itself stays silent.
+            let quiet = marked && (fin.is_empty() || (name == "boss" && last_from != "you" && last_from != "user"));
             let for_you = !quiet && (name == "boss" || last_from == "you" || last_from == "user");
             if name == "boss" && !quiet && !js::truthy(&e["interrupted"]) && self.ui().get("notifyBossDone") != Some(&json!(false)) { self.host.boss_done(super::telegram::asked_long(if fin.is_empty() { &last_text } else { &fin }).1); }
-            if direct && !fin.is_empty() && for_you && !told { drop_last = last_text == fin; self.emit_message(name, "you", &fin, "send"); }
+            if direct && !fin.is_empty() && for_you && !told { drop_last = last_text == raw; self.emit_message(name, "you", &fin, "send"); }
             let shown = direct && !fin.is_empty() && for_you;
-            if no_reply { let owes = self.agent_mut(name).and_then(|a| a.owes.take()); if let Some((to, _)) = owes && to != "you" && to != "user" { self.emit_message(name, &to, &format!("(Dispatch: {name} ended its turn without sending a report.)"), "quiet"); } }
+            if quiet { let owes = self.agent_mut(name).and_then(|a| a.owes.take()); if let Some((to, _)) = owes && to != "you" && to != "user" { self.emit_message(name, &to, &format!("(Dispatch: {name} ended its turn without sending a report.)"), "quiet"); } }
             else if !shown && self.agent(name).is_some_and(|a| a.owes.is_some()) && (!fin.is_empty() || cli == "codex") {
                 let owes = self.agent(name).unwrap().owes.clone().unwrap(); let fin = if fin.is_empty() { format!("{name} ended its turn without a reply or a report.") } else { fin };
                 let n = name.to_string();
@@ -896,6 +897,7 @@ impl Engine {
             }
         }
         if !self.same(name, serial) { return }
+        steps.retain_mut(|x| { if x["kind"] != "text" { return true } let (marked, t) = small::no_reply(&s(&x["text"])); if marked { x["text"] = t.clone().into(); } !marked || !t.is_empty() });
         let att = self.agent(name).unwrap().attention.clone().unwrap_or_default();
         if attention::should_clear(&att, turn, !steps.is_empty(), "") { self.clear_attention(name); }
         let mut ev = json!({ "name": name, "steps": steps, "turn": e.get("turn").cloned().unwrap_or(Value::Null), "dropLastText": drop_last });
@@ -1408,6 +1410,23 @@ fn the_boss_runs_with_its_template_file_text() {
     assert!(fresh_from_file(&json!({ "body": "A temporary agent's own role." })).is_none());
     assert!(fresh_from_file(&json!({ "scope": "project", "file": dir.join("gone.md").to_string_lossy(), "body": "kept" })).is_none());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_silent_mark_never_reaches_the_user() {
+    let root = std::env::temp_dir().join(format!("dispatch-silent-{}", js::hex(6))); fs::create_dir_all(&root).unwrap();
+    let (mut e, _) = super::engine::isolated_test_engine(&root, Default::default()); e.demo = true;
+    e.new_operation(); e.start_agent("boss", &json!({ "provider": "claude", "model": "", "body": "x" }), None, false, false).unwrap(); let serial = e.agent("boss").unwrap().serial; e.agent_mut("boss").unwrap().direct = true;
+    let mut turn = |from: &str, text: &str| { e.agent_mut("boss").unwrap().last_from = from.into(); e.on_turn("boss", serial, json!({ "steps": [{ "kind": "text", "text": text }], "turn": true })); e.on_turn("boss", serial, json!({ "steps": [], "turn": false, "final": text }));
+        fs::read_to_string(e.log_path()).unwrap_or_default().lines().filter_map(parse_message).filter(|m| m["to"] == "you").map(|m| s(&m["text"])).collect::<Vec<_>>() };
+    // A check that ran by itself: a status line over the mark is no message either.
+    assert!(turn("scheduler", "NO_REPLY").is_empty()); assert!(turn("scheduler", "Tests go on.\n\nNO_REPLY").is_empty());
+    assert_eq!(turn("scheduler", "Tests failed."), ["Tests failed."]);
+    // The user asked: the words arrive, the mark does not.
+    assert_eq!(turn("you", "Tests go on.\n\nNO_REPLY"), ["Tests failed.", "Tests go on."]);
+    // One that an older version let through is shown without it.
+    e.emit_message("boss", "you", "Old one.\n\nNO_REPLY", "send"); let op = e.operation.clone().unwrap(); assert_eq!(e.history(&op).last().unwrap()["text"], "Old one.");
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]

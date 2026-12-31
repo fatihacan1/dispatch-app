@@ -287,7 +287,7 @@ impl App {
             let dir = base.join(format!("Chat {n}")); let d = dir.to_string_lossy().into_owned();
             if self.open_tabs().iter().any(|t| same(&t.info().workspace, &d)) { continue }
             if dir.exists() {
-                let used = match std::fs::read_dir(&dir) { Ok(r) => r.flatten().any(|f| ![".dispatch", ".claude"].contains(&f.file_name().to_string_lossy().as_ref())) || std::fs::read_dir(dir.join(".dispatch").join("operations")).map(|r| r.count() > 0).unwrap_or_else(|e| e.kind() != std::io::ErrorKind::NotFound), Err(e) => e.kind() != std::io::ErrorKind::NotFound };
+                let used = match std::fs::read_dir(&dir) { Ok(r) => r.flatten().any(|f| ![".dispatch", ".claude"].contains(&f.file_name().to_string_lossy().as_ref())) || std::fs::read_dir(dir.join(".dispatch").join("operations")).map(|r| r.count() > 0 && std::fs::metadata(dir.join(".dispatch").join("log.jsonl")).is_ok_and(|m| m.len() > 0) /* its boss starts by itself: only what was said counts */).unwrap_or_else(|e| e.kind() != std::io::ErrorKind::NotFound), Err(e) => e.kind() != std::io::ErrorKind::NotFound };
                 if used { continue }
             }
             std::fs::create_dir_all(&dir)?; return Ok(d)
@@ -672,7 +672,7 @@ impl App {
         { let mut st = self.st.lock().unwrap(); if st.restored { return false } st.restored = true; }
         let active = self.st.lock().unwrap().active;
         for t in self.tabs().into_iter().filter(|t| Some(t.id) != active) {
-            if let Ok(info) = t.handle.invoke("info", json!([])) { let id = s(&info["operations"][0]["id"]); if !id.is_empty() && info["needsFolder"] != json!(true) { match t.handle.invoke("operations:resume", json!([id])) { Ok(r) => self.tab_loaded(t.id, r), Err(e) => eprintln!("restore {e}") } } }
+            if let Ok(info) = t.handle.invoke("info", json!([])) { let id = s(&info["operations"][0]["id"]); if !id.is_empty() && info["needsFolder"] != json!(true) { match t.handle.invoke("operations:resume", json!([id])) { Ok(r) => self.tab_loaded(t.id, r), Err(e) => eprintln!("restore {e}") } } else if id.is_empty() && info["needsFolder"] != json!(true) && let Err(e) = t.handle.invoke("boss:ensure", json!([])) { eprintln!("restore {e}") } }
             std::thread::sleep(Duration::from_millis(800));
         }
         true
