@@ -623,6 +623,11 @@ func main() {
 				}
 			}
 		}
+	case "unasked":
+		// Claude Code's hook before it asks for permission.
+		if data, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20)); err == nil {
+			fmt.Print(unasked(data))
+		}
 	case "tasks":
 		// The task board of the current operation (kept by the app in tasks.json): open cards, one per line.
 		// --results adds what each worker reported back to the caller, read from the message log as soon as it is sent.

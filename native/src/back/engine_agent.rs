@@ -256,7 +256,9 @@ impl Engine {
         if provider == "claude" && !self.demo {
             let own = self.own_status_line(account_dir.as_deref()); let file = dot.join(if own { "claude-hooks.json" } else { "claude-statusline.json" }); let _ = fs::create_dir_all(&dot);
             // Started directly, not through a shell: a hook whose shell fails would block the question.
-            let mut set = json!({ "hooks": { "PreToolUse": [{ "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": self.bin().to_string_lossy(), "args": ["asks"], "timeout": 5 }] }] } });
+            let mut set = json!({ "hooks": { "PreToolUse": [{ "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": self.bin().to_string_lossy(), "args": ["asks"], "timeout": 5 }] }],
+                // Bypass means no questions. Claude still asks about removals it cannot follow and refuses them itself after two minutes: said no to at once.
+                "PermissionRequest": [{ "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": self.bin().to_string_lossy(), "args": ["unasked"], "timeout": 5 }] }] } });
             if !own { set["statusLine"] = json!({ "type": "command", "command": "dispatch statusline", "padding": 0 }); }
             // Chosen in Dispatch, in red: the warning about it would only hold the agent up at its start.
             if permission == "bypassPermissions" || args.iter().any(|a| a == "--dangerously-skip-permissions") { set["skipDangerousModePermissionPrompt"] = true.into(); }
@@ -1466,8 +1468,8 @@ fn an_agent_put_on_an_account_stays_there_when_the_others_move() {
         assert!(!same_menu(&asked(&menu("rm -rf a", false)), &menu("rm -rf b", false)));
     }
     /// What Claude Code 2.1.358 drew for one long command while its terminal got other sizes: one question from the first to the last.
-    #[test] fn a_recorded_approval_stays_one_question() {
-        let d: Value = serde_json::from_str(include_str!("../../tests/approval.json")).unwrap(); let n = |v: &Value| v.as_u64().unwrap() as usize; let mut v = screen::Screen::new(n(&d["cols"]), n(&d["rows"]), false); let (mut q, mut seen) = (Value::Null, 0);
+    fn stays_one(file: &str) {
+        let d: Value = serde_json::from_str(file).unwrap(); let n = |v: &Value| v.as_u64().unwrap() as usize; let mut v = screen::Screen::new(n(&d["cols"]), n(&d["rows"]), false); let (mut q, mut seen) = (Value::Null, 0);
         for x in d["log"].as_array().unwrap() {
             if let Some(t) = x[1].as_str() { v.write(t.as_bytes()); } else { v.resize(n(&x[1][1]), n(&x[1][0])); }
             let Some(m) = screen::parse_menu(&v.lines()).filter(|m| m.question.contains("proceed")) else { continue }; seen += 1;
@@ -1475,4 +1477,8 @@ fn an_agent_put_on_an_account_stays_there_when_the_others_move() {
         }
         assert!(seen > 5, "{seen}");
     }
+    #[test] fn a_recorded_approval_stays_one_question() { stays_one(include_str!("../../tests/approval.json")); }
+    /// A removal Claude cannot follow is asked also in bypass, with a clock that counts down in the question: each second was a new question,
+    /// and an answer from the phone never met the one it was given to.
+    #[test] fn a_question_that_counts_down_stays_one_question() { stays_one(include_str!("../../tests/countdown.json")); }
 }

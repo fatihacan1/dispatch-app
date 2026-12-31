@@ -92,8 +92,15 @@ pub fn parse_menu(raw: &[String]) -> Option<Menu> {
         about = said(i + 1, high); note = said(low + 1, top + 1); let width = lines.iter().map(|l| js::len(l)).max().unwrap_or(0);
         code = inner(&lines[(high + 1) as usize..low as usize], if about.lines().next().is_some_and(|l| l.ends_with("command")) { width } else { 0 });
     }
-    body.extend(between); let menu = Menu { title, body: body.join("\n"), question, options, selected, numbered, about, code, note, clipped };
+    body.extend(between); let menu = Menu { title, body: still_clock(&body.join("\n")), question, options, selected, numbered, about, code, note: still_clock(&note), clipped };
     if bare && !is_account_menu(Some(&menu)) { return None } Some(menu)
+}
+/// Claude counts down to its own no inside the question ("will automatically block this request in 1:59, ..."), over as many lines as it takes.
+/// The words would be others every second, and the question another one with them.
+fn still_clock(t: &str) -> String {
+    // A narrower window breaks the line in the middle of a word too, so between any two letters there may be a new line.
+    static SAID: LazyLock<Regex> = LazyLock::new(|| { let loose = |w: &str| w.chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect::<Vec<_>>().join(r"\s*"); Regex::new(&format!(r"(?s)\s*⚠\s*{}.*?(?:{}|$)", loose("Claude Code will automatically block this request in"), loose("unattended session"))).unwrap() });
+    if t.contains('⚠') { SAID.replace_all(t, "").into_owned() } else { t.into() }
 }
 /// A line that changes by itself while the menu stands: a spinner, a clock, "Running…".
 pub fn live(l: &str) -> bool { re!(r"…|\(<d>+<s>?[hms]|<d>+s(?-u:\b)|^<s>*[·✢✳✱✶✻✽*⠁-⣿]<s>").is_match(l) }
