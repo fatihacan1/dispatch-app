@@ -1,6 +1,6 @@
 {
   "name": "dispatch-desktop",
-  "version": "0.2.76",
+  "version": "0.2.78",
   "license": "AGPL-3.0-only",
   "private": true,
   "scripts": {
