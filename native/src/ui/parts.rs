@@ -159,7 +159,8 @@ fn put_vars(s: &str, v: &HashMap<String, String>) -> String {
 fn between<'a>(s: &'a str, a: &str, b: &str) -> Vec<&'a str> { let mut out = vec![]; let mut rest = s; while let Some(i) = rest.find(a) { let t = &rest[i + a.len()..]; let Some(g) = t.find('>') else { break }; let Some(e) = t.find(b) else { break }; if g < e { out.push(&t[g + 1..e]); } rest = &t[e + b.len()..]; } out }
 /// The drawing inside a page: its svg with the page's colours and rules written into it, on `paper`.
 pub fn drawing(text: &str, paper: &str) -> Option<String> {
-    let low = text.to_lowercase(); let start = low.find("<svg")?; let mut deep = 0; let mut at = start; let end = loop { let (o, c) = (low[at..].find("<svg"), low[at..].find("</svg>")?); if let Some(o) = o && o < c { deep += 1; at += o + 4; } else { deep -= 1; at += c + 6; if deep == 0 { break at } } };
+    // Places found in `low` cut `text`, so both must be equally long: to_lowercase makes "İ" a byte longer.
+    let low = text.to_ascii_lowercase(); let start = low.find("<svg")?; let mut deep = 0; let mut at = start; let end = loop { let (o, c) = (low[at..].find("<svg"), low[at..].find("</svg>")?); if let Some(o) = o && o < c { deep += 1; at += o + 4; } else { deep -= 1; at += c + 6; if deep == 0 { break at } } };
     let css = between(&text[..start], "<style", "</style>").join("\n"); let inner = between(&text[start..end], "<style", "</style>").join("\n"); let mut v = vars(&format!("{css}\n{inner}")); for k in ["--color-paper", "--paper"] { v.insert(k.into(), paper.into()); }
     let mut svg = put_vars(&text[start..end], &v); for (a, b) in [("&nbsp;", "\u{a0}"), ("&middot;", "·"), ("&rarr;", "→"), ("&larr;", "←"), ("&ndash;", "–"), ("&mdash;", "—"), ("&hellip;", "…"), ("&times;", "×"), ("#2d3142", paper), ("#2D3142", paper)] { svg = svg.replace(a, b); }
     let head = svg.find('>')?; let mut extra = String::new(); if !svg[..head].contains("xmlns=") { extra.push_str(" xmlns=\"http://www.w3.org/2000/svg\""); } if svg.contains("xlink:") && !svg[..head].contains("xmlns:xlink") { extra.push_str(" xmlns:xlink=\"http://www.w3.org/1999/xlink\""); } if !svg[..head].contains(" color=") { extra.push_str(" color=\"#f2f2f2\""); }
@@ -198,6 +199,10 @@ mod tests {
         assert_eq!(local_target("file:///D:/a%20b.md#L4").as_deref(), Some("D:/a b.md")); assert_eq!(local_target("https://x.y"), None); assert_eq!(local_target("D:/x.rs:10:4").as_deref(), Some("D:/x.rs"));
     }
     #[::core::prelude::v1::test] fn a_long_report_folds_to_its_first_sentence() { assert_eq!(first_sentence("## Rapor\n**Bitti**: iki dosya değişti. Sonra"), "Rapor Bitti: iki dosya değişti."); assert!(first_sentence(&"a".repeat(400)).chars().count() == 180); }
+    #[::core::prelude::v1::test] fn a_capital_dotted_i_does_not_move_the_cut() {
+        let d = drawing("<svg viewBox=\"0 0 10 10\"><text>İptal</text></svg>", "#123456").unwrap(); assert!(d.contains("İptal") && d.ends_with("</svg>"), "{d}");
+        let d = drawing("<p>İİİ</p><SVG viewBox=\"0 0 10 10\"><text>İptal</text></SVG><p>son</p>", "#123456").unwrap(); assert!(d.starts_with("<SVG") && d.ends_with("</SVG>"), "{d}");
+    }
     #[::core::prelude::v1::test] fn a_page_gives_its_drawing_with_its_colours() {
         let d = drawing("<html><style>:root{--color-ink:#fff;--color-paper:#000} @media (prefers-color-scheme: light){:root{--color-ink:#111}} .n{fill:var(--color-paper)}</style><svg viewBox=\"0 0 10 10\"><rect class=\"n\" stroke=\"var(--color-ink)\"/></svg></html>", "#123456").unwrap();
         assert!(d.contains("stroke=\"#fff\"") && d.contains(".n{fill:#123456}") && d.contains("xmlns="), "{d}");
