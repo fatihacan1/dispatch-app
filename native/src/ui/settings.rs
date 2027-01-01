@@ -237,7 +237,7 @@ impl Render for Settings {
                     .on_click(cx.listener(move |s,_,_,cx| s.route(json!({(key):!on}),cx))).into_any_element();
                 if key == "coordination" { coord.push(self.line(title,note,control,cx)); } else { rows.push(self.line(title,note,control,cx)); }
             }
-            if let Some(g) = groups.last_mut() { g.1.push(self.line("Track my live usage","Shows how much of each plan is left, in the top bar. Off, the limits read 0%. Model selection needs it too.",track,cx)); }
+            if let Some(g) = groups.last_mut() { g.1.push(self.line("Track my live usage","Shows how much of each plan is used, in the top bar. Off, the limits read 0%. Model selection needs it too.",track,cx)); }
             groups.push(("Model routing",rows));
             groups.push(("Task coordination",coord));
         }

@@ -30,7 +30,7 @@ fn picture_at(line: &str) -> Option<Piece> { let (alt, src) = alone(line, true)?
 
 /// A link's target as a file or folder; None for web links and anchors. "file:///D:/a%20b.md:12" is "D:/a b.md".
 pub fn local_target(dest: &str) -> Option<String> {
-    let mut d = unwrap(dest).to_string(); let low = d.to_lowercase();
+    let mut d = unwrap(dest).to_string(); let low = d.to_ascii_lowercase(); // as long as d: its places cut d
     if let Some(r) = low.strip_prefix("file://") { let at = d.len() - r.len(); let rest = d[at..].strip_prefix("localhost").unwrap_or(&d[at..]).to_string(); let b = rest.as_bytes(); d = plain_percent(if b.len() > 2 && b[0] == b'/' && b[2] == b':' { &rest[1..] } else { &rest }); }
     else if scheme(&d) || d.starts_with('#') || ["mailto:", "javascript:", "tel:"].iter().any(|p| low.starts_with(p)) { return None }
     else if !d.contains(['/', '\\', '.']) { return None }
@@ -200,6 +200,7 @@ mod tests {
     }
     #[::core::prelude::v1::test] fn a_long_report_folds_to_its_first_sentence() { assert_eq!(first_sentence("## Rapor\n**Bitti**: iki dosya değişti. Sonra"), "Rapor Bitti: iki dosya değişti."); assert!(first_sentence(&"a".repeat(400)).chars().count() == 180); }
     #[::core::prelude::v1::test] fn a_capital_dotted_i_does_not_move_the_cut() {
+        assert_eq!(local_target("file:///Users/a/İİİİİİİİ.md").as_deref(), Some("/Users/a/İİİİİİİİ.md"));
         let d = drawing("<svg viewBox=\"0 0 10 10\"><text>İptal</text></svg>", "#123456").unwrap(); assert!(d.contains("İptal") && d.ends_with("</svg>"), "{d}");
         let d = drawing("<p>İİİ</p><SVG viewBox=\"0 0 10 10\"><text>İptal</text></SVG><p>son</p>", "#123456").unwrap(); assert!(d.starts_with("<SVG") && d.ends_with("</SVG>"), "{d}");
     }

@@ -1,5 +1,5 @@
 {
-"Shows how much of each plan is left, in the top bar. Off, the limits read 0%. Model selection needs it too.": "Üst barda her planın ne kadarının kaldığını gösterir. Kapalıyken limitler %0 görünür. Model seçimi de buna ihtiyaç duyar.",
+"Shows how much of each plan is used, in the top bar. Off, the limits read 0%. Model selection needs it too.": "Üst barda her planın ne kadarının kullanıldığını gösterir. Kapalıyken limitler %0 görünür. Model seçimi de buna ihtiyaç duyar.",
 "Window size": "Pencere boyutu",
 "Changing it restarts the agent in the same chat.": "Değiştirince ajan aynı sohbette yeniden başlar.",
 "Wait until it finishes": "İşi bitene kadar bekle",
