@@ -1,3 +1,4 @@
-0.2.79
-- In bypass nothing is asked any more. Claude Code still held back some file removals there and waited two minutes for a yes; now the agent is told no at once and goes on another way.
-- An answer to such a question arrives: a clock counting down inside it made it a new question every second, and the phone said "asks something else now".
+0.2.80
+- A drawing with a capital "İ" in it no longer closes the app, and no longer keeps it from opening again.
+- A link to a file with a capital "İ" in its path opens the right file.
+- The setting for live usage says what the top bar shows: how much of each plan is used.
