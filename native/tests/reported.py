@@ -2,7 +2,7 @@
 Off screen, with two made-up projects and stand-in agents; `sh tools/check.sh` runs all of them."""
 import sys,os,time,json,shutil,subprocess
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0,os.path.join(root,'tools'))
-names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','tools-off','model','new-chat','first-look','moving','late-step','leave-new-chat','live-card','account-question','long-chat','trust']
+names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','tools-off','model','new-chat','first-look','moving','late-step','leave-new-chat','live-card','account-question','long-chat','trust','picture-cross']
 if len(sys.argv)!=2:
     todo=sys.argv[1:] or names; bad=0; runs={}
     while todo or runs:
@@ -67,6 +67,10 @@ if name=='model': put(A+'/.dispatch/agents/boss.md','---\nname: boss\ndescriptio
 if name=='model': put(H+'/.claude/cache/model-catalog/test-cc.json',{'fetchedAt':9e12,'catalog':{'config':{'models':[{'id':'claude-'+m,'section':'main' if i<4 else 'overflow'} for i,m in enumerate(('opus-5-6','sonnet-5-6','fable-5-2','haiku-5-5','opus-5-5','sonnet-5-5','fable-5-1','sonnet-5','opus-5'))]}}})
 import drive
 from PIL import ImageChops
+if name=='picture-cross':
+    from PIL import Image
+    for n,c in(('bir','red'),('iki','blue')): Image.new('RGB',(300,300),c).save(f'{H}/{n}.png')
+    os.environ['DISPATCH_TEST_FILES']=f'{H}/bir.png|{H}/iki.png'
 a=drive.App(); st=a.step; BOX='label:"Message boss…"'
 def check(what,ok,more=''): a.bad+=not ok; print('ok  ' if ok else 'FAIL',what,more,flush=True)
 def pic(x,y,w,h): return drive.grab(a.hwnd()).crop(tuple(round(v*a.k) for v in (x,y,x+w,y+h)))
@@ -177,6 +181,14 @@ def tools():
     check('a tool from the Market gets its newest version at the start',git('-C',T+'/warden','rev-parse','HEAD')==newest); check('and keeps its name and stays off',(w['name'],w['autostart'],w['page'])==('My Warden',False,'http://127.0.0.1:3250'),w)
     check('one without news starts as always',os.path.exists(T+'/plain/ran.txt')); st('click label:"Extensions"'); st('see id:tool-updates'); time.sleep(1); drive.grab(a.hwnd()).save(H+'/tools.png'); st('click label:"Market"'); st('see id:tool-updates'); time.sleep(2); st('shot tools-market'); st('click id:tool-updates'); time.sleep(1)
     check('the switch turns it off',json.load(open(H+'/.dispatch/ui.json',encoding='utf8')).get('toolUpdates') is False)
+def picture_cross():
+    # The cross lies in the part of an open picture that stands out over the row: going there must not shut the picture.
+    for n,left in(('bir',1),('iki',0)):
+        card=f'label:"Open {n}.png"'; cross=f'label:"Remove {n}.png"'; st('away'); time.sleep(.6); small=a.bounds(card); st('move '+card); time.sleep(.8); big=a.bounds(card)
+        check(f'{n} opens under the pointer',big[3]>small[3]*1.4,(small,big)); x,y,w,h=a.bounds(cross); x+=w/2; y+=h/2; fx,fy=big[0]+big[2]/2,small[1]+small[3]/2
+        for k in range(1,9): a.cmd(f'move {fx+(x-fx)*k/8} {fy+(y-fy)*k/8}'); time.sleep(.1)
+        time.sleep(.6); now=a.bounds(card); check(f'{n} stays open on its cross',abs(now[3]-big[3])<2 and abs(now[0]-big[0])<2,(big,now))
+        a.cmd(f'click {x} {y}'); time.sleep(.8); check(f'{n} is removed',a.bounds(card) is None); check('the other stays',(a.bounds('label:"Open iki.png"') is not None)==bool(left))
 try:
     st('see '+BOX); time.sleep(2.5); st('shot rep-'+name); globals()[name.replace('-','_')]()
     st('shot rep-'+name)

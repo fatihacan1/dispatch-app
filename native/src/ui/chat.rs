@@ -87,8 +87,12 @@ impl Chat {
             cx.subscribe_in(&input, window, |s: &mut Self, _, e: &InputEvent, w, cx| match e { InputEvent::PressEnter { shift: false, .. } => s.submit(w, cx), InputEvent::Change => s.typed(cx), _ => {} }),
         ];
         let place = store.read(cx).project.clone(); let mut s = Self { film: None, takes: HashMap::new(), live: None, place, drafts: HashMap::new(), sending: false, ticking: false, bare: true, drop: None, store, agent: String::new(), rows: vec![], scroller, input, next: 0, tail: false, opened: Instant::now(), sent: 0, copied: None, files: vec![], strip: None, voice: Voice::default(), shown: HashSet::new(), shut: HashMap::new(), heights: RefCell::default(), notes: HashMap::new(), pics: HashMap::new(), question: None, mention, at_sign: None, jump: 0, _subs: subs };
-        s.sync(window, cx); s
+        s.sync(window, cx);
+        #[cfg(feature = "ui-driver")] s.test_files(cx);
+        s
     }
+    /// A test puts files in the message without the clipboard.
+    #[cfg(feature = "ui-driver")] fn test_files(&mut self, cx: &mut Context<Self>) { if let Ok(l) = std::env::var("DISPATCH_TEST_FILES") { self.files = l.split('|').map(PathBuf::from).collect(); self.set_files(cx); } }
     pub fn focus(&self, window: &mut Window, cx: &mut App) { self.input.update(cx, |i, cx| i.focus(window, cx)); }
 
     /// Another project is in front: what was being written stays with its own project, and so do words that were still being spoken.
@@ -96,6 +100,7 @@ impl Chat {
         if self.voice.phase != Phase::Off { let turn = self.voice.turn + 1; let wave = self.voice.wave.clone(); self.voice = Voice { turn, wave, ..Default::default() }; }
         let old = { let i = self.input.read(cx); Draft { text: i.value().to_string(), caret: i.cursor(), files: std::mem::take(&mut self.files) } }; let from = std::mem::replace(&mut self.place, place); if old.text.is_empty() && old.files.is_empty() { self.drafts.remove(&from); } else { self.drafts.insert(from, old); }
         let new = self.drafts.remove(&self.place).unwrap_or_default(); self.files = new.files; self.set_files(cx); self.input.update(cx, |i, cx| { i.set_value(new.text, window, cx); i.set_selected_range(new.caret..new.caret, cx); });
+        #[cfg(feature = "ui-driver")] self.test_files(cx);
     }
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let place = self.store.read(cx).project.clone(); let moved = place != self.place; if moved { self.move_to(place, window, cx); }
